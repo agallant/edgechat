@@ -147,21 +147,27 @@ async function prefill(m: PreTrainedModel, inputs: { input_ids: Tensor; attentio
   const n = inputs.input_ids.dims.at(-1) ?? 0;
   if (n <= PREFILL_CHUNK + 1) return null;
   let cache: DynamicCache | null = null;
-  for (let end = Math.min(PREFILL_CHUNK, n - 1); ; end = Math.min(end + PREFILL_CHUNK, n - 1)) {
-    const out = (await m.generate({
-      input_ids: inputs.input_ids.slice(null, [0, end]),
-      attention_mask: inputs.attention_mask.slice(null, [0, end]),
-      ...(cache ? { past_key_values: cache } : {}),
-      max_new_tokens: 1,
-      do_sample: false,
-      return_dict_in_generate: true,
-    })) as unknown as { past_key_values: DynamicCache };
-    cache = out.past_key_values;
-    if (stopping.interrupted) {
-      await cache.dispose();
-      return null;
+  let done = false;
+  try {
+    for (let end = Math.min(PREFILL_CHUNK, n - 1); ; end = Math.min(end + PREFILL_CHUNK, n - 1)) {
+      const out = (await m.generate({
+        input_ids: inputs.input_ids.slice(null, [0, end]),
+        attention_mask: inputs.attention_mask.slice(null, [0, end]),
+        ...(cache ? { past_key_values: cache } : {}),
+        max_new_tokens: 1,
+        do_sample: false,
+        return_dict_in_generate: true,
+      })) as unknown as { past_key_values: DynamicCache };
+      cache = out.past_key_values;
+      if (stopping.interrupted) return null;
+      if (end >= n - 1) {
+        done = true;
+        return cache;
+      }
     }
-    if (end >= n - 1) return cache;
+  } finally {
+    // Stopped or failed partway: the cache is ours to release. Once returned, the caller owns it.
+    if (!done) await cache?.dispose().catch(() => undefined);
   }
 }
 
