@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const store = vi.hoisted(() => ({
   failSave: new Set<string>(),
   failClear: false,
+  failList: false,
+  cleared: 0,
   stored: [] as { id: string; title: string; createdAt: number; updatedAt: number; messages: never[] }[],
 }));
 
@@ -17,8 +19,12 @@ vi.mock('../src/chat/store', async (orig) => {
     deleteConversation: async () => undefined,
     clearConversations: async () => {
       if (store.failClear) throw new Error('blocked');
+      store.cleared++;
     },
-    listConversations: async () => store.stored,
+    listConversations: async () => {
+      if (store.failList) throw new Error('unavailable');
+      return store.stored;
+    },
   };
 });
 
@@ -33,6 +39,7 @@ describe('chat persistence', () => {
     store.failSave.clear();
     store.failClear = false;
     store.stored = [];
+    store.failList = false;
     await session.removeAllConversations();
   });
 
@@ -72,5 +79,15 @@ describe('chat persistence', () => {
     await session.loadConversations();
     const byId = Object.fromEntries(session.conversations.value.map((c) => [c.id, c.title]));
     expect(byId).toEqual({ u: 'new', s: 's' });
+  });
+
+  it('still clears storage after a failed load, and reports a failed clear', async () => {
+    store.failList = true;
+    await session.loadConversations();
+    const before = store.cleared;
+    await session.removeAllConversations();
+    expect(store.cleared).toBe(before + 1);
+    store.failClear = true;
+    await expect(session.removeAllConversations()).rejects.toThrow('blocked');
   });
 });
