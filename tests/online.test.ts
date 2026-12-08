@@ -1,0 +1,232 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getExchange } from '../src/onebox/currency';
+import { getDefinition } from '../src/onebox/dictionary';
+import { excerptAnswer, withContext } from '../src/onebox/prompt';
+import { AmbiguousPlace, detectWeather, geocode, getWeather } from '../src/onebox/weather';
+import { searchWikipedia } from '../src/onebox/wikipedia';
+
+function mockFetch(routes: Record<string, unknown | ((url: string) => Response)>) {
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', async (input: string) => {
+    calls.push(input);
+    const key = Object.keys(routes).find((k) => input.includes(k));
+    if (!key) return new Response('not found', { status: 404 });
+    const v = routes[key];
+    return typeof v === 'function' ? (v as (u: string) => Response)(input) : Response.json(v);
+  });
+  return calls;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('weather', () => {
+  it('geocodes and summarises a forecast', async () => {
+    const calls = mockFetch({
+      'geocoding-api': { results: [{ name: 'Paris', latitude: 48.85, longitude: 2.35, country: 'France', admin1: 'Île-de-France' }] },
+      'api.open-meteo.com': {
+        current: { temperature_2m: 11.4, apparent_temperature: 9.6, relative_humidity_2m: 80, wind_speed_10m: 14.2, weather_code: 3 },
+        current_units: { temperature_2m: '°C', wind_speed_10m: 'km/h' },
+        daily: {
+          time: ['2026-12-08', '2026-12-09', '2026-12-10'],
+          weather_code: [3, 61, 0],
+          temperature_2m_max: [12, 10.6, 8],
+          temperature_2m_min: [6, 5.2, 1],
+          precipitation_probability_max: [10, 80, null],
+        },
+      },
+    });
+    const a = await getWeather({ place: 'paris', day: 'tomorrow' });
+    expect(calls[0]).toContain('name=paris');
+    expect(calls[1]).toContain('latitude=48.85');
+    // The scale follows the browser's locale: °F in the US, °C elsewhere.
+    const unit = calls[1]?.includes('fahrenheit') ? 'F' : 'C';
+    expect(a.card?.label).toBe(`Weather · Paris, Île-de-France, France · °${unit}`);
+    expect(a.card?.lead).toBe('Tomorrow');
+    expect(a.card?.headline).toBe(`11° / 5°${unit} · Rain`);
+    expect(a.card?.sub).toBe('80% chance of rain · now 11°, overcast');
+    expect(a.card?.rows?.map((r) => r.label)).toEqual(['Today', 'Tomorrow', expect.any(String)]);
+    expect(a.markdown).toContain('**Tomorrow**: Rain');
+    expect(a.sources?.[0]?.title).toBe('Open-Meteo');
+  });
+
+  it('uses a qualifier to pick among places with the same name', async () => {
+    const springfields = {
+      results: [
+        { name: 'Springfield', latitude: 37.2, longitude: -93.3, country: 'United States', country_code: 'US', admin1: 'Missouri' },
+        { name: 'Springfield', latitude: 39.8, longitude: -89.6, country: 'United States', country_code: 'US', admin1: 'Illinois' },
+        { name: 'Springfield', latitude: 42.1, longitude: -72.6, country: 'United States', country_code: 'US', admin1: 'Massachusetts' },
+      ],
+    };
+    const calls = mockFetch({ 'geocoding-api': springfields });
+    expect((await geocode('springfield, il'))?.name).toBe('Springfield, Illinois, United States');
+    expect((await geocode('Springfield, Massachusetts'))?.latitude).toBe(42.1);
+    expect(await geocode('springfield, ontario')).toBeNull();
+    expect((await geocode('Springfield, IL, USA'))?.latitude).toBe(39.8);
+    expect(await geocode('Springfield, IL, Canada')).toBeNull();
+    expect((await geocode('springfield'))?.name).toBe('Springfield, Missouri, United States');
+    // A qualifier that fits several places asks which one instead of guessing.
+    const ambiguous = geocode('springfield, us');
+    await expect(ambiguous).rejects.toBeInstanceOf(AmbiguousPlace);
+    await expect(ambiguous).rejects.toThrow('Which one?');
+    // Two different places with the same label are still two places.
+    mockFetch({
+      'geocoding-api': {
+        results: [
+          { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Williamson' },
+          { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Williamson' },
+          { name: 'Fairview', latitude: 36.3, longitude: -83.5, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Union' },
+        ],
+      },
+    });
+    await expect(geocode('fairview, tn')).rejects.toThrow(
+      '"fairview, tn" could be Fairview, Williamson, Tennessee, United States or Fairview, Union, Tennessee, United States',
+    );
+    // An offered option can be typed straight back, county included.
+    expect((await geocode('Fairview, Union, Tennessee, United States'))?.latitude).toBe(36.3);
+    expect((await geocode('fairview, williamson, tn'))?.latitude).toBe(35.9);
+    mockFetch({
+      'geocoding-api': {
+        results: [
+          { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee' },
+          { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee' },
+        ],
+      },
+    });
+    expect((await geocode('fairview, tn'))?.latitude).toBe(35.9);
+    mockFetch({ 'geocoding-api': springfields });
+    const weather = getWeather({ place: 'Springfield, US', day: 'now' });
+    await expect(weather).rejects.toThrow('"Springfield, US" could be Springfield, Missouri, United States; Springfield, Illinois');
+    expect(calls[0]?.endsWith('name=springfield')).toBe(true);
+  });
+
+  it('takes an offered county option back through the weather route', async () => {
+    const fairviews = {
+      results: [
+        { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Williamson' },
+        { name: 'Fairview', latitude: 36.3, longitude: -83.5, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Union' },
+      ],
+    };
+    const calls = mockFetch({
+      'geocoding-api': fairviews,
+      'api.open-meteo.com': {
+        current: { temperature_2m: 5, apparent_temperature: 3, relative_humidity_2m: 70, wind_speed_10m: 8, weather_code: 0 },
+        current_units: { temperature_2m: '°F', wind_speed_10m: 'mph' },
+        daily: { time: ['2026-12-08'], weather_code: [0], temperature_2m_max: [9], temperature_2m_min: [1], precipitation_probability_max: [0] },
+      },
+    });
+    const asked = detectWeather('weather in Fairview, TN');
+    const err = await getWeather({ place: asked?.place ?? null, day: 'now' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AmbiguousPlace);
+    const option = (err as AmbiguousPlace).options.find((o) => o.includes('Union'));
+    expect(option).toBe('Fairview, Union, Tennessee, United States');
+    const followUp = detectWeather(`weather in ${option}`);
+    expect(followUp?.place).toBe('fairview, union, tennessee, united states');
+    calls.length = 0;
+    const a = await getWeather({ place: followUp?.place ?? null, day: 'now' });
+    expect(calls.find((c) => c.startsWith('https://api.open-meteo.com/'))).toContain('latitude=36.3');
+    expect(a.card?.label).toContain('Fairview');
+  });
+
+  it('says so when a place is unknown', async () => {
+    mockFetch({ 'geocoding-api': { results: [] } });
+    const a = await getWeather({ place: 'nowhereville', day: 'now' });
+    expect(a.markdown).toContain("couldn't find a place");
+    expect(a.card).toBeUndefined();
+  });
+
+  it('explains a busy service', async () => {
+    mockFetch({ 'geocoding-api': () => new Response('{}', { status: 503 }) });
+    await expect(getWeather({ place: 'oslo', day: 'now' })).rejects.toThrow('busy');
+  });
+});
+
+describe('currency', () => {
+  it('converts with the published rate', async () => {
+    mockFetch({ 'api.frankfurter.dev': { amount: 1, base: 'USD', date: '2026-12-07', rates: { EUR: 0.92039 } } });
+    const a = await getExchange({ amount: 100, from: 'USD', to: 'EUR' });
+    expect(a.card?.headline).toBe('100 USD = 92.04 EUR');
+    expect(a.markdown).toContain('2026-12-07');
+  });
+});
+
+describe('dictionary', () => {
+  it('lists meanings', async () => {
+    mockFetch({
+      dictionaryapi: [
+        {
+          word: 'lucid',
+          phonetic: '/ˈluːsɪd/',
+          meanings: [{ partOfSpeech: 'adjective', definitions: [{ definition: 'Clear.', example: 'a lucid account' }] }],
+        },
+      ],
+    });
+    const a = await getDefinition('lucid');
+    expect(a.card?.rows).toEqual([{ label: 'adjective', value: 'Clear. — “a lucid account”' }]);
+  });
+
+  it('handles unknown words', async () => {
+    mockFetch({});
+    expect((await getDefinition('qwzx')).markdown).toContain("couldn't find");
+  });
+});
+
+describe('wikipedia', () => {
+  const pages = [
+    { pageid: 1, index: 2, title: 'Analytical Engine', extract: 'The Analytical Engine was a proposed mechanical computer designed by Charles Babbage. Ada Lovelace wrote programs for it.', fullurl: 'https://en.wikipedia.org/wiki/Analytical_Engine' },
+    { pageid: 2, index: 1, title: 'Ada Lovelace', extract: 'Augusta Ada King, Countess of Lovelace, was an English mathematician. She is chiefly known for her work on the Analytical Engine.', fullurl: 'https://en.wikipedia.org/wiki/Ada_Lovelace' },
+    { pageid: 3, index: 3, title: 'Unrelated Band', extract: 'A rock band from Ohio.', fullurl: 'https://en.wikipedia.org/wiki/Unrelated_Band' },
+  ];
+
+  it('keeps relevant articles in search order', async () => {
+    const calls = mockFetch({ 'en.wikipedia.org': { query: { pages } } });
+    const ctx = await searchWikipedia('ada lovelace');
+    expect(calls[0]).toContain('gsrsearch=ada+lovelace');
+    expect(ctx.passages.map((p) => p.title)).toEqual(['Ada Lovelace', 'Analytical Engine']);
+    expect(excerptAnswer(ctx)).toBe(
+      '**Ada Lovelace**: Augusta Ada King, Countess of Lovelace, was an English mathematician. She is chiefly known for her work on the Analytical Engine.',
+    );
+  });
+
+  it('feeds passages to the model with the question', () => {
+    const turns = withContext(
+      [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: 'Who was Ada Lovelace?' },
+      ],
+      [{ tool: 'wikipedia', query: 'ada lovelace', passages: [{ title: 'Ada Lovelace', text: 'A mathematician.', url: 'u' }] }],
+    );
+    expect(turns[0]).toEqual({ role: 'system', content: 'sys' });
+    expect(turns[1]?.content).toContain('[1] Ada Lovelace\nA mathematician.');
+    expect(turns[1]?.content.endsWith('Question: Who was Ada Lovelace?')).toBe(true);
+  });
+});
+
+describe('wikipedia fallback', () => {
+  it('fetches a summary by title when search is refused', async () => {
+    const calls = mockFetch({
+      'w/api.php': () => new Response('', { status: 429 }),
+      'summary/Berlin_Wall_Fall': () => new Response('', { status: 404 }),
+      'summary/Berlin_wall_fall': () => new Response('', { status: 404 }),
+      'summary/Berlin_Wall': {
+        type: 'standard',
+        title: 'Berlin Wall',
+        extract: 'The Berlin Wall was a guarded concrete barrier. It fell on 9 November 1989.',
+        content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Berlin_Wall' } },
+      },
+    });
+    const ctx = await searchWikipedia('berlin wall fall');
+    expect(ctx.passages).toEqual([
+      {
+        title: 'Berlin Wall',
+        text: 'The Berlin Wall was a guarded concrete barrier. It fell on 9 November 1989.',
+        url: 'https://en.wikipedia.org/wiki/Berlin_Wall',
+      },
+    ]);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('reports the original problem when nothing is found', async () => {
+    mockFetch({ 'w/api.php': () => new Response('', { status: 429 }) });
+    await expect(searchWikipedia('zzqx')).rejects.toThrow('busy');
+  });
+});

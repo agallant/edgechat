@@ -1,0 +1,235 @@
+/**
+ * The "one box": before a message reaches the language model, check whether plain code can
+ * answer it exactly (arithmetic, unit conversions, dates, dice) or a free public service can
+ * (weather, exchange rates, definitions). Factual questions get Wikipedia passages to answer
+ * from. Each detector is a strict pattern with its own argument extraction, so ordinary chat
+ * passes straight through to the model.
+ *
+ * Detection is pure and synchronous (`route`); running a tool is async (`runTool`).
+ */
+import { detectCalc, formatNumber } from './calc';
+import { detectCurrency, getExchange, type CurrencyIntent } from './currency';
+import { daysBetween, detectDate, formatTimeIn, zoneForCity, type DateIntent } from './datetime';
+import { detectDefine, getDefinition } from './dictionary';
+import { detectRandom, randomInt, type RandomIntent } from './random';
+import type { ToolAnswer, ToolId } from './types';
+import { detectConversion, type Conversion } from './units';
+import { detectWeather, geocode, getWeather, type WeatherIntent } from './weather';
+import { detectLookup } from './wikipedia';
+
+export interface ToolSettings {
+  /** Calculator, conversions, dates and random: all on-device. */
+  offline: boolean;
+  weather: boolean;
+  currency: boolean;
+  dictionary: boolean;
+  wikipedia: boolean;
+}
+
+export const DEFAULT_TOOLS: ToolSettings = {
+  offline: true,
+  weather: true,
+  currency: true,
+  dictionary: true,
+  wikipedia: true,
+};
+
+export type Route =
+  | { tool: 'calculator'; expression: string; value: number }
+  | { tool: 'units'; conversion: Conversion }
+  | { tool: 'datetime'; intent: DateIntent; lookup: boolean }
+  | { tool: 'random'; intent: RandomIntent }
+  | { tool: 'weather'; intent: WeatherIntent }
+  | { tool: 'currency'; intent: CurrencyIntent }
+  | { tool: 'dictionary'; word: string }
+  | { tool: 'wikipedia'; query: string };
+
+/** Which tool, if any, should handle this message. */
+export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now = new Date()): Route | null {
+  const text = message.trim();
+  if (!text || text.length > 300) return null;
+  if (tools.offline) {
+    const random = detectRandom(text);
+    if (random) return { tool: 'random', intent: random };
+    const date = detectDate(text, now);
+    // Towns the browser doesn't know by name are looked up on Open-Meteo, so only with Weather on.
+    if (date) return { tool: 'datetime', intent: date, lookup: tools.weather };
+    const conversion = detectConversion(text);
+    if (conversion) return { tool: 'units', conversion };
+  }
+  if (tools.currency) {
+    const currency = detectCurrency(text);
+    if (currency) return { tool: 'currency', intent: currency };
+  }
+  if (tools.offline) {
+    const calc = detectCalc(text);
+    if (calc) return { tool: 'calculator', ...calc };
+  }
+  if (tools.weather) {
+    const weather = detectWeather(text);
+    if (weather) return { tool: 'weather', intent: weather };
+  }
+  if (tools.dictionary) {
+    const word = detectDefine(text);
+    if (word) return { tool: 'dictionary', word };
+  }
+  // A request for a tool that is switched off goes to the model, not to a Wikipedia search.
+  if (!tools.weather && detectWeather(text)) return null;
+  if (!tools.currency && detectCurrency(text)) return null;
+  if (!tools.dictionary && detectDefine(text)) return null;
+  if (tools.wikipedia) {
+    const query = detectLookup(text);
+    if (query) return { tool: 'wikipedia', query };
+  }
+  return null;
+}
+
+export const TOOL_LABELS: Record<ToolId, string> = {
+  calculator: 'Calculator',
+  units: 'Unit converter',
+  datetime: 'Date & time',
+  random: 'Random',
+  weather: 'Weather',
+  currency: 'Currency',
+  dictionary: 'Dictionary',
+  wikipedia: 'Wikipedia',
+};
+
+/** Answer a routed message with a tool. (Wikipedia is retrieval for the model; see session.) */
+export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = new Date()): Promise<ToolAnswer> {
+  switch (r.tool) {
+    case 'calculator':
+      return calculator(r.expression, r.value);
+    case 'units':
+      return units(r.conversion);
+    case 'datetime':
+      return datetime(r.intent, now, r.lookup);
+    case 'random':
+      return random(r.intent);
+    case 'weather':
+      return getWeather(r.intent);
+    case 'currency':
+      return getExchange(r.intent);
+    case 'dictionary':
+      return getDefinition(r.word);
+  }
+}
+
+function calculator(expression: string, value: number): ToolAnswer {
+  const result = formatNumber(value);
+  return {
+    tool: 'calculator',
+    markdown: `${expression} = **${result}**`,
+    card: { label: 'Calculator', lead: `${expression} =`, headline: result },
+  };
+}
+
+function units(c: Conversion): ToolAnswer {
+  const v = formatNumber(c.value);
+  const r = formatNumber(c.result, 6);
+  return {
+    tool: 'units',
+    markdown: `${v} ${c.fromName} = **${r} ${c.toName}**`,
+    card: { label: 'Unit converter', lead: `${v} ${c.fromName} =`, headline: `${r} ${c.toName}` },
+  };
+}
+
+async function datetime(intent: DateIntent, now: Date, lookup: boolean): Promise<ToolAnswer> {
+  const long: Intl.DateTimeFormatOptions = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+  switch (intent.kind) {
+    case 'now': {
+      const time = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      const date = now.toLocaleDateString(undefined, long);
+      const headline = intent.what === 'time' ? time : intent.what === 'day' ? now.toLocaleDateString(undefined, { weekday: 'long' }) : date;
+      return {
+        tool: 'datetime',
+        markdown: `It's **${headline}** (${intent.what === 'time' ? date : time}, on this device's clock).`,
+        card: { label: 'Date & time', headline, sub: intent.what === 'time' ? date : time },
+      };
+    }
+    case 'time-in': {
+      let zone = zoneForCity(intent.place);
+      let name = titleCase(intent.place);
+      if (!zone && lookup) {
+        // Not a city the browser knows by name: look it up (works for most towns worldwide).
+        const place = await geocode(intent.place);
+        zone = place?.timezone ?? null;
+        if (place) name = place.name;
+      }
+      if (!zone) {
+        return {
+          tool: 'datetime',
+          markdown: lookup
+            ? `I couldn't find a time zone for "${intent.place}".`
+            : `I don't know the time zone for "${intent.place}" on this device. Turn on Weather in Settings to look places up online.`,
+        };
+      }
+      const t = formatTimeIn(zone, now);
+      return {
+        tool: 'datetime',
+        markdown: `It's **${t.time}** in ${name} (${t.date}, ${t.offset}).`,
+        card: { label: `Time · ${name}`, headline: t.time, sub: `${t.date} · ${t.offset} · ${zone.replace(/_/g, ' ')}` },
+      };
+    }
+    case 'until': {
+      const days = daysBetween(now, intent.date);
+      const when = intent.date.toLocaleDateString(undefined, long);
+      const headline = days === 0 ? 'Today!' : days === 1 ? '1 day' : `${formatNumber(Math.abs(days))} days${days < 0 ? ' ago' : ''}`;
+      return {
+        tool: 'datetime',
+        markdown: days === 0 ? `${titleCase(intent.label)} is today (${when}).` : `**${headline}** until ${titleCase(intent.label)} (${when}).`,
+        card: { label: 'Date & time', headline, sub: `until ${titleCase(intent.label)} · ${when}` },
+      };
+    }
+    case 'weekday': {
+      const day = intent.date.toLocaleDateString(undefined, { weekday: 'long' });
+      const when = intent.date.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+      const past = daysBetween(now, intent.date) < 0;
+      return {
+        tool: 'datetime',
+        markdown: `${when} ${past ? 'was' : 'is'} a **${day}**.`,
+        card: { label: 'Date & time', headline: day, sub: when },
+      };
+    }
+  }
+}
+
+function random(intent: RandomIntent): ToolAnswer {
+  switch (intent.kind) {
+    case 'coin': {
+      const flips = Array.from({ length: intent.count }, () => (randomInt(0, 1) ? 'Heads' : 'Tails'));
+      return { tool: 'random', markdown: `🪙 **${flips.join(', ')}**`, card: { label: 'Coin flip', headline: flips.join(' · ') } };
+    }
+    case 'dice': {
+      const rolls = Array.from({ length: intent.count }, () => randomInt(1, intent.sides));
+      const total = rolls.reduce((a, b) => a + b, 0);
+      const label = `${intent.count > 1 ? intent.count : ''}d${intent.sides}`;
+      const sub = rolls.length > 1 ? `${rolls.join(' + ')} = ${total}` : undefined;
+      return {
+        tool: 'random',
+        markdown: `🎲 ${label}: **${rolls.length > 1 ? `${rolls.join(', ')} (total ${total})` : total}**`,
+        card: { label: `Dice · ${label}`, headline: String(total), sub },
+      };
+    }
+    case 'number': {
+      const n = randomInt(intent.min, intent.max);
+      return {
+        tool: 'random',
+        markdown: `Random number between ${intent.min} and ${intent.max}: **${n}**`,
+        card: { label: 'Random number', headline: String(n), sub: `between ${intent.min} and ${intent.max}` },
+      };
+    }
+    case 'pick': {
+      const choice = intent.options[randomInt(0, intent.options.length - 1)] ?? '';
+      return {
+        tool: 'random',
+        markdown: `I pick: **${choice}**`,
+        card: { label: 'Random pick', headline: choice, sub: `from ${intent.options.join(', ')}` },
+      };
+    }
+  }
+}
+
+function titleCase(s: string): string {
+  return s.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+}

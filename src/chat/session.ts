@@ -1,6 +1,10 @@
 import { computed, signal } from '@preact/signals';
 import { engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
+import { excerptAnswer, withContext } from '../onebox/prompt';
+import { route, runTool, TOOL_LABELS, type Route } from '../onebox/router';
+import type { RetrievedContext } from '../onebox/types';
+import { searchWikipedia } from '../onebox/wikipedia';
 import { settings } from '../settings';
 import {
   clearConversations,
@@ -106,12 +110,12 @@ export function upsert(c: Conversation): void {
 }
 
 export function newChat(): void {
-  if (streaming.value) interrupt();
+  if (streaming.value) cancelReply();
   activeId.value = null;
 }
 
 export async function removeConversation(id: string): Promise<void> {
-  if (streaming.value?.conversationId === id) interrupt();
+  if (streaming.value?.conversationId === id) cancelReply();
   conversations.value = conversations.value.filter((c) => c.id !== id);
   if (activeId.value === id) activeId.value = null;
   persist(id, deleteConversation(id), 'delete');
@@ -123,7 +127,7 @@ export async function removeConversation(id: string): Promise<void> {
  * deleted (they would come back on reload), so the caller can say so and offer a retry.
  */
 export async function removeAllConversations(): Promise<void> {
-  if (streaming.value) interrupt();
+  if (streaming.value) cancelReply();
   conversations.value = [];
   activeId.value = null;
   clears++;
@@ -158,10 +162,34 @@ export function toTurns(systemPrompt: string, messages: ChatMessage[]): ChatTurn
   return turns;
 }
 
+const NO_MODEL =
+  'No model is loaded yet, so I can only answer with my built-in tools right now: math, unit ' +
+  'conversions, dates and times, dice, weather, exchange rates, definitions and Wikipedia lookups. ' +
+  'Choose a model under **Models** to chat about anything.';
+
+/** Aborted by Stop: ends a tool or lookup still in flight, before any generation starts. */
+let replyControl: AbortController | null = null;
+
+function cancelReply(): void {
+  replyControl?.abort();
+  interrupt();
+}
+
+class Stopped extends Error {}
+
+/** Settle with `work`, or reject with Stopped as soon as `signal` aborts (the request is then ignored). */
+function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Stopped());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Stopped());
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 export async function send(text: string): Promise<void> {
   const content = text.trim();
-  const state = engine.value;
-  if (!content || state.kind !== 'ready' || streaming.value) return;
+  if (!content || streaming.value) return;
 
   const now = Date.now();
   let convo = active.value;
@@ -172,36 +200,112 @@ export async function send(text: string): Promise<void> {
   const user = message('user', content);
   convo = { ...convo, updatedAt: now, messages: [...convo.messages, user] };
   upsert(convo);
+  const id = convo.id;
 
   const reply = message('assistant', '');
-  const model = loadedModel.value?.name ?? state.modelId;
-  reply.meta = { model };
-  streaming.value = { conversationId: convo.id, message: reply };
-
+  const show = (m: ChatMessage) => (streaming.value = { conversationId: id, message: m });
   const s = settings.value;
-  const contextTokens = Math.max(512, Math.min(state.contextLimit, 4096) - s.maxNewTokens);
+  const routed = route(content, s.tools);
+  show({ ...reply, meta: routed ? { tool: routed.tool, status: `${TOOL_LABELS[routed.tool]}…` } : {} });
+  const control = new AbortController();
+  replyControl = control;
+
   try {
-    const result = await generate(
-      toTurns(s.systemPrompt, convo.messages),
-      { maxNewTokens: s.maxNewTokens, temperature: s.temperature, contextTokens },
-      (partial) => {
-        streaming.value = { conversationId: convo.id, message: { ...reply, content: partial } };
-      },
-    );
-    reply.content = result.text.trim();
-    reply.meta = { model, tokens: result.tokens, seconds: result.seconds, interrupted: result.interrupted };
+    if (routed && routed.tool !== 'wikipedia') {
+      // A tool answers by itself, with or without a model.
+      await answerWithTool(reply, routed, control.signal);
+    } else if (routed?.tool === 'wikipedia') {
+      await answerWithLookup(reply, routed.query, convo.messages, show, control.signal);
+    } else if (engine.value.kind === 'ready') {
+      await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show);
+    } else {
+      reply.content = engine.value.kind === 'loading' ? `Your model is still loading. ${NO_MODEL}` : NO_MODEL;
+    }
   } catch (err) {
-    reply.content = streaming.value?.message.content ?? '';
-    reply.meta = { model, error: err instanceof Error ? err.message : String(err) };
+    reply.content ||= streaming.peek()?.message.content ?? '';
+    if (err instanceof Stopped) reply.meta = { ...reply.meta, interrupted: true };
+    else reply.meta = { ...reply.meta, error: err instanceof Error ? err.message : String(err) };
   }
+  if (replyControl === control) replyControl = null;
   streaming.value = null;
-  const latest = conversations.value.find((c) => c.id === convo.id);
-  // The chat may have been deleted while the reply was streaming.
+  const latest = conversations.value.find((c) => c.id === id);
+  // The chat may have been deleted while the reply was being written.
   if (latest) upsert({ ...latest, updatedAt: Date.now(), messages: [...latest.messages, reply] });
 }
 
+async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wikipedia' }>, signal: AbortSignal): Promise<void> {
+  reply.meta = { tool: r.tool };
+  try {
+    const answer = await unlessStopped(runTool(r), signal);
+    reply.content = answer.markdown;
+    reply.meta = { tool: answer.tool, card: answer.card, sources: answer.sources };
+  } catch (err) {
+    if (err instanceof Stopped) throw err;
+    // Offline or a service problem: say so plainly rather than let a model guess at live data.
+    reply.content = err instanceof Error ? err.message : String(err);
+    reply.meta = { tool: r.tool };
+  }
+}
+
+async function answerWithLookup(
+  reply: ChatMessage,
+  query: string,
+  history: ChatMessage[],
+  show: (m: ChatMessage) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const s = settings.value;
+  let ctx: RetrievedContext | null = null;
+  let note: string | undefined;
+  reply.meta = { tool: 'wikipedia' };
+  try {
+    ctx = await unlessStopped(searchWikipedia(query), signal);
+    if (!ctx.passages.length) note = `Nothing relevant on Wikipedia for “${query}”.`;
+  } catch (err) {
+    // Stop during the lookup ends the reply here: no generation starts afterwards.
+    if (err instanceof Stopped) throw err;
+    note = `Wikipedia lookup skipped: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  const sources = ctx?.passages.map((p) => ({ title: `${p.title} — Wikipedia`, url: p.url }));
+  const meta = { tool: 'wikipedia' as const, sources: sources?.length ? sources : undefined, note };
+
+  if (engine.value.kind !== 'ready') {
+    const excerpt = ctx ? excerptAnswer(ctx) : null;
+    reply.content = excerpt ?? `${note ?? ''}\n\n${NO_MODEL}`.trim();
+    reply.meta = { ...meta, note: excerpt ? note : undefined };
+    return;
+  }
+  if (signal.aborted) throw new Stopped();
+  reply.meta = meta;
+  show({ ...reply, meta: { ...meta, status: 'Writing an answer from the sources…' } });
+  const turns = toTurns(s.systemPrompt, history);
+  await answerWithModel(reply, ctx ? withContext(turns, [ctx]) : turns, show);
+}
+
+async function answerWithModel(reply: ChatMessage, turns: ChatTurn[], show: (m: ChatMessage) => void): Promise<void> {
+  const state = engine.value;
+  if (state.kind !== 'ready') return;
+  const s = settings.value;
+  const model = loadedModel.value?.name ?? state.modelId;
+  const base = { ...reply.meta, model };
+  reply.meta = base;
+  const contextTokens = Math.max(512, Math.min(state.contextLimit, 4096) - s.maxNewTokens);
+  try {
+    const result = await generate(
+      turns,
+      { maxNewTokens: s.maxNewTokens, temperature: s.temperature, contextTokens },
+      (partial) => show({ ...reply, content: partial, meta: base }),
+    );
+    reply.content = result.text.trim();
+    reply.meta = { ...base, tokens: result.tokens, seconds: result.seconds, interrupted: result.interrupted };
+  } catch (err) {
+    reply.content = streaming.value?.message.content ?? '';
+    throw err;
+  }
+}
+
 export function stop(): void {
-  interrupt();
+  cancelReply();
 }
 
 /** Drop the last reply and answer the same question again. */

@@ -1216,3 +1216,138 @@ a {
   border-top: 1px solid var(--border);
   padding-top: 10px;
 }
+
+/* ---------- One-box answers ---------- */
+
+.tool-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  background: var(--surface);
+  margin-bottom: 8px;
+  max-width: 560px;
+}
+
+.tool-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.tool-headline {
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.tool-sub {
+  color: var(--text-soft);
+  font-size: 0.9375rem;
+}
+
+.tool-rows {
+  margin: 10px 0 0;
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.tool-rows div {
+  display: grid;
+  grid-template-columns: minmax(84px, max-content) 1fr;
+  gap: 12px;
+}
+
+.tool-rows dt {
+  font-weight: 600;
+}
+
+.tool-rows dd {
+  margin: 0;
+  color: var(--text-soft);
+}
+
+.sources {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sources a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 2px 10px 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  color: var(--text-soft);
+  text-decoration: none;
+  max-width: 100%;
+}
+
+.sources a:hover {
+  background: var(--bg-soft);
+  color: var(--text);
+}
+
+.source-n {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.msg-note {
+  font-size: 0.8125rem;
+  color: var(--text-faint);
+  margin: 6px 0 0;
+}
+
+.typing-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.status-text {
+  font-size: 0.875rem;
+  color: var(--text-faint);
+}
+
+.tool-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.tools-hint {
+  margin-bottom: 8px;
+}
+
+.suggestions.compact {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  max-width: 520px;
+  margin-bottom: 16px;
+}
+
+.suggestions.compact .suggestion {
+  min-height: 44px;
+  padding: 8px 12px;
+  text-align: center;
+}
