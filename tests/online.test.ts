@@ -79,8 +79,11 @@ describe('weather', () => {
       },
     });
     await expect(geocode('fairview, tn')).rejects.toThrow(
-      '"fairview, tn" could be Fairview, Tennessee, United States (Williamson) or Fairview, Tennessee, United States (Union)',
+      '"fairview, tn" could be Fairview, Williamson, Tennessee, United States or Fairview, Union, Tennessee, United States',
     );
+    // An offered option can be typed straight back, county included.
+    expect((await geocode('Fairview, Union, Tennessee, United States'))?.latitude).toBe(36.3);
+    expect((await geocode('fairview, williamson, tn'))?.latitude).toBe(35.9);
     mockFetch({
       'geocoding-api': {
         results: [

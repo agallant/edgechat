@@ -210,6 +210,7 @@ describe('weather', () => {
     ['what is the temperature outside', null, 'now'],
     ['what temperature is it in Paris?', 'paris', 'now'],
     ["what's the temperature tomorrow", null, 'tomorrow'],
+    ['weather in Fairview, Williamson, Tennessee, United States', 'fairview, williamson, tennessee, united states', 'now'],
   ])('%s', (q, place, day) => {
     expect(detectWeather(q)).toEqual({ place, day });
   });

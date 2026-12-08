@@ -95,7 +95,7 @@ type GeoHit = NonNullable<GeoResult['results']>[number];
 function matchesQualifier(r: GeoHit, qualifier: string): boolean {
   const q = qualifier.toLowerCase().replace(/\./g, '').trim();
   const state = US_STATES[q];
-  const fields = [r.admin1, r.country, r.country_code].filter(Boolean).map((f) => (f as string).toLowerCase());
+  const fields = [r.admin1, r.admin2, r.country, r.country_code].filter(Boolean).map((f) => (f as string).toLowerCase());
   if (state && fields.includes(state)) return true;
   if (q === 'uk' && r.country_code?.toLowerCase() === 'gb') return true;
   if (q === 'usa' || q === 'us') return r.country_code?.toLowerCase() === 'us';
@@ -112,7 +112,9 @@ function distinctLabels(places: GeoHit[]): string[] {
   return places.map((p, i) => {
     const label = base[i] ?? p.name;
     if (base.indexOf(label) === base.lastIndexOf(label)) return label;
-    return p.admin2 ? `${label} (${p.admin2})` : `${label} (${p.latitude.toFixed(2)}, ${p.longitude.toFixed(2)})`;
+    // Comma form, so the option can be typed straight back as "weather in <option>".
+    if (p.admin2) return [p.name, p.admin2, p.admin1, p.country].filter(Boolean).join(', ');
+    return `${label} (${p.latitude.toFixed(2)}, ${p.longitude.toFixed(2)})`;
   });
 }
 
@@ -147,7 +149,12 @@ export async function geocode(name: string): Promise<Place | null> {
     const pool = exact.length ? exact : matches;
     // Distinct places are told apart by coordinates, not labels: two Springfields in one state
     // share a label. Duplicate hits for the same spot count once.
-    const places = [...new Map(pool.map((hit) => [`${hit.latitude},${hit.longitude}`, hit])).values()];
+    const byCoords = new Map<string, GeoHit>();
+    for (const hit of pool) {
+      const key = `${hit.latitude},${hit.longitude}`;
+      if (!byCoords.has(key)) byCoords.set(key, hit);
+    }
+    const places = [...byCoords.values()];
     if (places.length > 1) throw new AmbiguousPlace(name, distinctLabels(places));
     r = places[0];
   }
