@@ -52,25 +52,29 @@ const WEIGHT_SUFFIX: Record<string, string> = {
   bnb4: '_bnb4',
 };
 
-/** Whether Cache Storage holds the weight file for this model and dtype. */
-async function weightsCached(id: string, dtype: string): Promise<boolean> {
+/** Files every model needs besides its weights; transformers.js won't start without them. */
+const REQUIRED_FILES = ['config.json', 'tokenizer.json', 'tokenizer_config.json'];
+
+/** Whether Cache Storage holds everything needed to start this model in this dtype offline. */
+async function filesCached(id: string, dtype: string): Promise<boolean> {
   const cache = await openCache();
   if (!cache) return false;
   const suffix = WEIGHT_SUFFIX[dtype] ?? '';
-  return (await cache.keys()).some((req) => {
-    if (repoFromUrl(req.url) !== id) return false;
-    const file = new URL(req.url).pathname.split('/').pop() ?? '';
-    return req.url.includes('/onnx/') && file.endsWith(`${suffix}.onnx`);
-  });
+  const files = (await cache.keys())
+    .filter((req) => repoFromUrl(req.url) === id)
+    .map((req) => new URL(req.url).pathname.split('/resolve/')[1]?.split('/').slice(1).join('/') ?? '');
+  const weights = files.some((f) => f.startsWith('onnx/') && f.endsWith(`${suffix}.onnx`));
+  return weights && REQUIRED_FILES.every((f) => files.includes(f));
 }
 
 /**
  * Record that a model's weights in this dtype are fully cached, once it has loaded. transformers.js
- * carries on when a cache write fails, so a model can load without being stored: check first.
+ * carries on when a cache write fails, so a model can load without being stored: check that
+ * the weights and the config and tokenizer files are all there first.
  */
 export async function markComplete(id: string, dtype: string): Promise<boolean> {
   const generation = generations.get(id) ?? 0;
-  if (!(await weightsCached(id, dtype))) return false;
+  if (!(await filesCached(id, dtype))) return false;
   // Deleted while we looked: the cache listing may predate the delete, so don't bring it back.
   if ((generations.get(id) ?? 0) !== generation) return false;
   const all = readComplete();
