@@ -68,6 +68,29 @@ describe('weather', () => {
     const ambiguous = geocode('springfield, us');
     await expect(ambiguous).rejects.toBeInstanceOf(AmbiguousPlace);
     await expect(ambiguous).rejects.toThrow('Which one?');
+    // Two different places with the same label are still two places.
+    mockFetch({
+      'geocoding-api': {
+        results: [
+          { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Williamson' },
+          { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Williamson' },
+          { name: 'Fairview', latitude: 36.3, longitude: -83.5, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Union' },
+        ],
+      },
+    });
+    await expect(geocode('fairview, tn')).rejects.toThrow(
+      '"fairview, tn" could be Fairview, Tennessee, United States (Williamson) or Fairview, Tennessee, United States (Union)',
+    );
+    mockFetch({
+      'geocoding-api': {
+        results: [
+          { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee' },
+          { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee' },
+        ],
+      },
+    });
+    expect((await geocode('fairview, tn'))?.latitude).toBe(35.9);
+    mockFetch({ 'geocoding-api': springfields });
     const weather = getWeather({ place: 'Springfield, US', day: 'now' });
     await expect(weather).rejects.toThrow('"Springfield, US" could be Springfield, Missouri, United States; Springfield, Illinois');
     expect(calls[0]?.endsWith('name=springfield')).toBe(true);

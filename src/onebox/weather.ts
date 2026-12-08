@@ -66,6 +66,7 @@ interface GeoResult {
     country?: string;
     country_code?: string;
     admin1?: string;
+    admin2?: string;
     timezone?: string;
   }[];
 }
@@ -105,6 +106,16 @@ function placeLabel(r: GeoHit): string {
   return [r.name, r.admin1 && r.admin1 !== r.name ? r.admin1 : null, r.country].filter(Boolean).join(', ');
 }
 
+/** Labels for a list of different places, adding the county (or coordinates) where labels clash. */
+function distinctLabels(places: GeoHit[]): string[] {
+  const base = places.map(placeLabel);
+  return places.map((p, i) => {
+    const label = base[i] ?? p.name;
+    if (base.indexOf(label) === base.lastIndexOf(label)) return label;
+    return p.admin2 ? `${label} (${p.admin2})` : `${label} (${p.latitude.toFixed(2)}, ${p.longitude.toFixed(2)})`;
+  });
+}
+
 /** A place name with a qualifier that still fits more than one place ("Springfield, US"). */
 export class AmbiguousPlace extends Error {
   constructor(
@@ -134,9 +145,11 @@ export async function geocode(name: string): Promise<Place | null> {
     // Prefer places with exactly the name asked for over fuzzy matches ("Springfield Gardens").
     const exact = matches.filter((hit) => hit.name.toLowerCase() === query.toLowerCase());
     const pool = exact.length ? exact : matches;
-    const labels = [...new Set(pool.map(placeLabel))];
-    if (labels.length > 1) throw new AmbiguousPlace(name, labels);
-    r = pool[0];
+    // Distinct places are told apart by coordinates, not labels: two Springfields in one state
+    // share a label. Duplicate hits for the same spot count once.
+    const places = [...new Map(pool.map((hit) => [`${hit.latitude},${hit.longitude}`, hit])).values()];
+    if (places.length > 1) throw new AmbiguousPlace(name, distinctLabels(places));
+    r = places[0];
   }
   if (!r) return null;
   return { name: placeLabel(r), latitude: r.latitude, longitude: r.longitude, timezone: r.timezone };
