@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { detectCalc, evaluate, formatNumber } from '../src/onebox/calc';
 import { detectCurrency } from '../src/onebox/currency';
+import { escapeRegExp } from '../src/onebox/regex';
 import { daysBetween, detectDate, parseDate, zoneForCity } from '../src/onebox/datetime';
 import { detectDefine } from '../src/onebox/dictionary';
 import { detectRandom, randomInt } from '../src/onebox/random';
@@ -270,5 +271,14 @@ describe('router', () => {
     const until = route('how many days until christmas', DEFAULT_TOOLS, today);
     if (!until || until.tool === 'wikipedia') throw new Error('expected datetime');
     expect((await runTool(until, today)).card?.headline).toBe('17 days');
+  });
+});
+
+describe('escapeRegExp', () => {
+  it('escapes every metacharacter, backslash included', () => {
+    for (const s of ['a\\b', '$5.00', '(x)|[y]*+?^{1}', 'km/h']) {
+      expect(new RegExp(`^${escapeRegExp(s)}$`).test(s)).toBe(true);
+    }
+    expect(new RegExp(escapeRegExp('a.c')).test('abc')).toBe(false);
   });
 });

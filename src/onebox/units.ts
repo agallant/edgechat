@@ -2,6 +2,7 @@
  * Unit conversion for questions like "5 km in miles", "72f to c" or "how many ounces in a pound".
  * Every unit is defined by a factor to its category's base unit (temperature has offsets).
  */
+import { escapeRegExp } from './regex';
 
 interface Unit {
   category: string;
@@ -84,7 +85,7 @@ def('time', 31557600, 'years', ['yr', 'yrs', 'year', 'years']);
 
 const UNIT_NAMES = Object.keys(U)
   .sort((a, b) => b.length - a.length)
-  .map((n) => n.replace(/[.*+?^${}()|[\]\\/'"]/g, '\\$&'))
+  .map(escapeRegExp)
   .join('|');
 
 const NUM = '(-?\\d[\\d,]*(?:\\.\\d+)?|-?\\.\\d+)';

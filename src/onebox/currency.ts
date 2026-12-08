@@ -1,5 +1,6 @@
 import { formatNumber } from './calc';
 import { getJSON } from './net';
+import { escapeRegExp } from './regex';
 import type { ToolAnswer } from './types';
 
 /** Exchange rates from Frankfurter (European Central Bank reference rates, free, no key). */
@@ -91,7 +92,7 @@ export interface CurrencyIntent {
 
 const NAME_ALT = Object.keys(NAMES)
   .sort((a, b) => b.length - a.length)
-  .map((n) => n.replace(/[$€£¥₹₩.]/g, '\\$&'))
+  .map(escapeRegExp)
   .join('|');
 const CUR = `([a-z]{3}|${NAME_ALT})`;
 const AMOUNT = '(\\d[\\d,]*(?:\\.\\d+)?)';
