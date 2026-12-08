@@ -46,24 +46,13 @@ export function parseMarkdown(src: string): Block[] {
 }
 
 /**
- * Where a reasoning block starts: a <think> tag at the start of a line, outside any code fence.
- * One inside code (say, a program that prints the tag) is just code. Returns -1 if there's none.
+ * Where a reasoning block starts. Reasoning models open their reply with a <think> tag, so only a
+ * tag at the very start counts; one anywhere later (in a code fence, an inline code span that runs
+ * over several lines, or prose about the tag) is just text. Returns -1 if there's none.
  */
 function thinkStart(src: string): number {
-  let offset = 0;
-  let fence: string | null = null;
-  for (const line of src.split('\n')) {
-    const marker = FENCE.exec(line)?.[1];
-    if (fence) {
-      if (line.trim().startsWith(fence) && line.trim().replace(/[`~]/g, '') === '') fence = null;
-    } else if (marker) {
-      fence = marker;
-    } else if (line.trimStart().startsWith('<think>')) {
-      return offset + line.indexOf('<think>');
-    }
-    offset += line.length + 1;
-  }
-  return -1;
+  const lead = /^\s*<think>/.exec(src);
+  return lead ? lead[0].length - '<think>'.length : -1;
 }
 
 function parseBlocks(lines: string[]): Block[] {

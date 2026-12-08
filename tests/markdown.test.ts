@@ -31,6 +31,13 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown('<think>still going')[0]).toMatchObject({ t: 'think', open: true });
   });
 
+  it('only treats a leading <think> as reasoning', () => {
+    const src = 'Use `example\n<think>demo</think>\ncontinued`.';
+    expect(parseMarkdown(src).some((b) => b.t === 'think')).toBe(false);
+    expect(parseMarkdown('Intro\n<think>x</think>').some((b) => b.t === 'think')).toBe(false);
+    expect(parseMarkdown('\n  <think>x</think>\nok')[0]).toMatchObject({ t: 'think' });
+  });
+
   it('leaves <think> tags inside code alone', () => {
     const src = '```python\nprint("<think>demo</think>")\n```\nDone, and `<think>` inline too.';
     const blocks = parseMarkdown(src);
