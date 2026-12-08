@@ -208,6 +208,8 @@ describe('weather', () => {
     ["what's the temperature in Paris", 'paris', 'now'],
     ['temperature in Madrid tomorrow', 'madrid', 'tomorrow'],
     ['what is the temperature outside', null, 'now'],
+    ['what temperature is it in Paris?', 'paris', 'now'],
+    ["what's the temperature tomorrow", null, 'tomorrow'],
   ])('%s', (q, place, day) => {
     expect(detectWeather(q)).toEqual({ place, day });
   });

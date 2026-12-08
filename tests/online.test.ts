@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getExchange } from '../src/onebox/currency';
 import { getDefinition } from '../src/onebox/dictionary';
 import { excerptAnswer, withContext } from '../src/onebox/prompt';
-import { geocode, getWeather } from '../src/onebox/weather';
+import { AmbiguousPlace, geocode, getWeather } from '../src/onebox/weather';
 import { searchWikipedia } from '../src/onebox/wikipedia';
 
 function mockFetch(routes: Record<string, unknown | ((url: string) => Response)>) {
@@ -61,7 +61,15 @@ describe('weather', () => {
     expect((await geocode('springfield, il'))?.name).toBe('Springfield, Illinois, United States');
     expect((await geocode('Springfield, Massachusetts'))?.latitude).toBe(42.1);
     expect(await geocode('springfield, ontario')).toBeNull();
+    expect((await geocode('Springfield, IL, USA'))?.latitude).toBe(39.8);
+    expect(await geocode('Springfield, IL, Canada')).toBeNull();
     expect((await geocode('springfield'))?.name).toBe('Springfield, Missouri, United States');
+    // A qualifier that fits several places asks which one instead of guessing.
+    const ambiguous = geocode('springfield, us');
+    await expect(ambiguous).rejects.toBeInstanceOf(AmbiguousPlace);
+    await expect(ambiguous).rejects.toThrow('Which one?');
+    const weather = getWeather({ place: 'Springfield, US', day: 'now' });
+    await expect(weather).rejects.toThrow('"Springfield, US" could be Springfield, Missouri, United States; Springfield, Illinois');
     expect(calls[0]?.endsWith('name=springfield')).toBe(true);
   });
 

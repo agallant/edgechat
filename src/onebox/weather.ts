@@ -14,7 +14,7 @@ const WEATHER_WORDS =
 const TIME_WORDS = /\s*\b(today|tonight|tomorrow|this week(?:end)?|right now|now|currently|this morning|this afternoon|this evening|later|outside)\b\s*/g;
 
 const TEMPERATURE_ASK =
-  /^(?:(?:what|how)(?:'s| is| will)? )?(?:the )?(?:current )?(?:temp|temperature)(?: (?:be|outside|today|tonight|tomorrow|now|right now|currently|this (?:morning|afternoon|evening|week(?:end)?)))*(?: (?:in|at|near|for) [a-z][a-z .,'-]{1,60})?(?: (?:today|tonight|tomorrow|now|right now|this week(?:end)?))?$/;
+  /^(?:(?:what|how)(?:'s| is| will)? )?(?:the )?(?:current )?(?:temp|temperature)(?: is it)?(?: (?:be|outside|today|tonight|tomorrow|now|right now|currently|this (?:morning|afternoon|evening|week(?:end)?)))*(?: (?:in|at|near|for) [a-z][a-z .,'-]{1,60})?(?: (?:today|tonight|tomorrow|now|right now|this week(?:end)?))?$/;
 
 export function detectWeather(message: string): WeatherIntent | null {
   const s = message
@@ -101,17 +101,45 @@ function matchesQualifier(r: GeoHit, qualifier: string): boolean {
   return fields.some((f) => f === q || (q.length > 3 && f.startsWith(q)));
 }
 
+function placeLabel(r: GeoHit): string {
+  return [r.name, r.admin1 && r.admin1 !== r.name ? r.admin1 : null, r.country].filter(Boolean).join(', ');
+}
+
+/** A place name with a qualifier that still fits more than one place ("Springfield, US"). */
+export class AmbiguousPlace extends Error {
+  constructor(
+    readonly asked: string,
+    readonly options: string[],
+  ) {
+    const list = options.slice(0, 4);
+    const shown = list.length > 1 ? `${list.slice(0, -1).join('; ')} or ${list.at(-1)}` : (list[0] ?? '');
+    super(`"${asked}" could be ${shown}${options.length > 4 ? ', among others' : ''}. Which one? Add the state or region, like "${list[0] ?? asked}".`);
+  }
+}
+
+/**
+ * Find a place by name. Without a qualifier, Open-Meteo's best match wins ("Paris"). With one
+ * ("Springfield, IL"), the qualifier picks among the candidates: none matching means no answer,
+ * and several different places matching throws AmbiguousPlace so the user can say which.
+ */
 export async function geocode(name: string): Promise<Place | null> {
-  // Open-Meteo matches on the name only, so "springfield, il" searches "springfield" and the
-  // qualifier picks among the candidates. No candidate matching it means no answer, not a guess.
   const [query = name, ...rest] = name.split(',').map((p) => p.trim());
-  const qualifier = rest.filter(Boolean).join(' ');
-  const url = `https://geocoding-api.open-meteo.com/v1/search?count=${qualifier ? 20 : 1}&language=en&format=json&name=${encodeURIComponent(query)}`;
+  const qualifiers = rest.filter(Boolean);
+  const url = `https://geocoding-api.open-meteo.com/v1/search?count=${qualifiers.length ? 20 : 1}&language=en&format=json&name=${encodeURIComponent(query)}`;
   const data = await getJSON<GeoResult>(url, 'Open-Meteo');
-  const r = qualifier ? data.results?.find((hit) => matchesQualifier(hit, qualifier)) : data.results?.[0];
+  let r = data.results?.[0];
+  if (qualifiers.length) {
+    // "Portland, OR, USA": every qualifier must match the same candidate.
+    const matches = (data.results ?? []).filter((hit) => qualifiers.every((q) => matchesQualifier(hit, q)));
+    // Prefer places with exactly the name asked for over fuzzy matches ("Springfield Gardens").
+    const exact = matches.filter((hit) => hit.name.toLowerCase() === query.toLowerCase());
+    const pool = exact.length ? exact : matches;
+    const labels = [...new Set(pool.map(placeLabel))];
+    if (labels.length > 1) throw new AmbiguousPlace(name, labels);
+    r = pool[0];
+  }
   if (!r) return null;
-  const label = [r.name, r.admin1 && r.admin1 !== r.name ? r.admin1 : null, r.country].filter(Boolean).join(', ');
-  return { name: label, latitude: r.latitude, longitude: r.longitude, timezone: r.timezone };
+  return { name: placeLabel(r), latitude: r.latitude, longitude: r.longitude, timezone: r.timezone };
 }
 
 function deviceLocation(): Promise<Place | null> {

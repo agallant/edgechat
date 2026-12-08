@@ -9,7 +9,8 @@ const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
   {
     key: 'offline',
     name: 'Calculator, conversions, dates and dice',
-    detail: 'Answered on this device, exactly, without the model.',
+    detail:
+      'Answered on this device, exactly, without the model. The time in a town this device doesn’t know is looked up on Open-Meteo, and only while Weather is on.',
   },
   {
     key: 'weather',

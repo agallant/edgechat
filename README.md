@@ -21,7 +21,8 @@ on it runs on your own device, even offline. Your chats never leave it.
 - **Smart answers** (the "one box"): before a message reaches the model, EdgeChat checks whether
   plain code or a free public service can answer it exactly. Arithmetic, unit conversions, dates
   and time zones, and dice run on the device; weather (Open-Meteo), exchange rates (Frankfurter,
-  ECB data) and definitions (Free Dictionary) need a connection. Factual questions ("who was…",
+  ECB data) and definitions (Free Dictionary) need a connection. The time in a town the browser
+  doesn't know by name is looked up on Open-Meteo too, and only while Weather is turned on. Factual questions ("who was…",
   "what is…") fetch a few Wikipedia passages that the model answers from, with numbered
   sources. These work even before a model is downloaded. Each can be turned off in Settings.
   A lookup sends only what it needs (the place, currency codes, word or search phrase, or for
