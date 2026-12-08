@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const store = vi.hoisted(() => ({
   failSave: new Set<string>(),
   failClear: false,
+  failDelete: false,
   failList: false,
   holdList: null as Promise<void> | null,
   holdSave: null as Promise<void> | null,
@@ -19,7 +20,9 @@ vi.mock('../src/chat/store', async (orig) => {
       if (store.holdSave) await store.holdSave;
       if (store.failSave.has(c.id)) throw new Error('quota');
     },
-    deleteConversation: async () => undefined,
+    deleteConversation: async () => {
+      if (store.failDelete) throw new Error('blocked');
+    },
     clearConversations: async () => {
       if (store.failClear) throw new Error('blocked');
       store.cleared++;
@@ -43,6 +46,7 @@ describe('chat persistence', () => {
   beforeEach(async () => {
     store.failSave.clear();
     store.failClear = false;
+    store.failDelete = false;
     store.stored = [];
     store.failList = false;
     store.holdList = null;
@@ -114,5 +118,19 @@ describe('chat persistence', () => {
     expect(session.conversations.value.find((c) => c.id === 'r')?.title).toBe('with reply');
     expect((await session.exportChats()).conversations.find((c) => c.id === 'r')?.title).toBe('with reply');
     expect(session.saveError.value).not.toBeNull();
+  });
+
+  it('warns differently when a delete fails, until it is retried', async () => {
+    session.upsert(convo('d'));
+    await settle();
+    store.failDelete = true;
+    await session.removeConversation('d');
+    await settle();
+    expect(session.saveError.value).toMatch(/may come back/);
+    expect(session.saveError.value).not.toMatch(/couldn't be saved/);
+    store.failDelete = false;
+    await session.removeConversation('d');
+    await settle();
+    expect(session.saveError.value).toBeNull();
   });
 });

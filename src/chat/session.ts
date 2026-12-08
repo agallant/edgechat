@@ -19,20 +19,30 @@ export const activeId = signal<string | null>(null);
 /** The assistant message currently streaming, rendered live without saving every token. */
 export const streaming = signal<{ conversationId: string; message: ChatMessage } | null>(null);
 
+type Failure = 'save' | 'delete';
 /** Chats whose latest save or delete failed, by id. Cleared when a later one succeeds. */
-const failed = signal<ReadonlySet<string>>(new Set());
+const failed = signal<ReadonlyMap<string, Failure>>(new Map());
 /** IndexedDB couldn't even be opened (e.g. some private modes): chats live in memory only. */
 const storageDown = signal(false);
 
 /**
- * Set while some chats aren't safely stored. Chats then live only in memory, so the UI warns that
- * they'll be gone after closing and points to Export.
+ * Set while what's on the device doesn't match what's shown. Unsaved chats live only in memory, so
+ * the warning says they'll be gone after closing and points to Export; chats whose delete failed
+ * are still stored, so it says they may come back.
  */
-export const saveError = computed(() =>
-  storageDown.value || failed.value.size > 0
-    ? "Some chats couldn't be saved on this device, so they'll be gone when EdgeChat closes. Export them from Settings to keep them."
-    : null,
-);
+export const saveError = computed(() => {
+  const kinds = new Set(failed.value.values());
+  const parts: string[] = [];
+  if (storageDown.value || kinds.has('save')) {
+    parts.push(
+      "Some chats couldn't be saved on this device, so they'll be gone when EdgeChat closes. Export them from Settings to keep them.",
+    );
+  }
+  if (kinds.has('delete')) {
+    parts.push("Some deleted chats couldn't be removed from this device and may come back next time EdgeChat opens. Delete them again if they do.");
+  }
+  return parts.length ? parts.join(' ') : null;
+});
 
 export const active = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
 
@@ -65,21 +75,21 @@ export async function loadConversations(): Promise<void> {
   }
 }
 
-function markFailed(id: string, isFailed: boolean): void {
-  if (failed.value.has(id) === isFailed) return;
-  const next = new Set(failed.value);
-  if (isFailed) next.add(id);
+function markFailed(id: string, failure: Failure | null): void {
+  if ((failed.value.get(id) ?? null) === failure) return;
+  const next = new Map(failed.value);
+  if (failure) next.set(id, failure);
   else next.delete(id);
   failed.value = next;
 }
 
 
-function persist(id: string, op: Promise<void>): void {
+function persist(id: string, op: Promise<void>, kind: Failure): void {
   const mine = ++opCount;
   latestOp.set(id, mine);
   op.then(
-    () => latestOp.get(id) === mine && markFailed(id, false),
-    () => latestOp.get(id) === mine && markFailed(id, true),
+    () => latestOp.get(id) === mine && markFailed(id, null),
+    () => latestOp.get(id) === mine && markFailed(id, kind),
   );
 }
 
@@ -87,7 +97,7 @@ function persist(id: string, op: Promise<void>): void {
 export function upsert(c: Conversation): void {
   const others = conversations.value.filter((x) => x.id !== c.id);
   conversations.value = [c, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
-  persist(c.id, saveConversation(c));
+  persist(c.id, saveConversation(c), 'save');
 }
 
 export function newChat(): void {
@@ -99,7 +109,7 @@ export async function removeConversation(id: string): Promise<void> {
   if (streaming.value?.conversationId === id) interrupt();
   conversations.value = conversations.value.filter((c) => c.id !== id);
   if (activeId.value === id) activeId.value = null;
-  persist(id, deleteConversation(id));
+  persist(id, deleteConversation(id), 'delete');
 }
 
 /**
@@ -112,7 +122,7 @@ export async function removeAllConversations(): Promise<void> {
   conversations.value = [];
   activeId.value = null;
   latestOp.clear();
-  failed.value = new Set();
+  failed.value = new Map();
   // Even if listing failed at startup, chats may still be stored: always try the clear.
   await clearConversations();
   storageDown.value = false;
