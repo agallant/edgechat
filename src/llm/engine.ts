@@ -144,8 +144,16 @@ export function planForDevice(model: CatalogModel, c: DeviceCaps, preferCpu: boo
   return planFor(model, c, preferCpu);
 }
 
+let selections = 0;
+
+/** How many times a model has been asked for, counting requests still waiting on device checks. */
+export function modelRequests(): number {
+  return selections;
+}
+
 /** Download (if needed) and start a model. Resolves once it's ready to chat. */
 export async function loadModel(modelId: string, preferCpu = false): Promise<void> {
+  selections++;
   const model = findModel(modelId);
   const c = caps.value ?? (await initCaps());
   if (!model) throw new Error(`Unknown model ${modelId}`);
