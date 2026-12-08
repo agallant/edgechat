@@ -5,6 +5,8 @@ const store = vi.hoisted(() => ({
   failSave: new Set<string>(),
   failClear: false,
   failList: false,
+  holdList: null as Promise<void> | null,
+  holdSave: null as Promise<void> | null,
   cleared: 0,
   stored: [] as { id: string; title: string; createdAt: number; updatedAt: number; messages: never[] }[],
 }));
@@ -14,6 +16,7 @@ vi.mock('../src/chat/store', async (orig) => {
   return {
     ...real,
     saveConversation: async (c: { id: string }) => {
+      if (store.holdSave) await store.holdSave;
       if (store.failSave.has(c.id)) throw new Error('quota');
     },
     deleteConversation: async () => undefined,
@@ -23,7 +26,9 @@ vi.mock('../src/chat/store', async (orig) => {
     },
     listConversations: async () => {
       if (store.failList) throw new Error('unavailable');
-      return store.stored;
+      const snapshot = store.stored;
+      if (store.holdList) await store.holdList;
+      return snapshot;
     },
   };
 });
@@ -40,6 +45,8 @@ describe('chat persistence', () => {
     store.failClear = false;
     store.stored = [];
     store.failList = false;
+    store.holdList = null;
+    store.holdSave = null;
     await session.removeAllConversations();
   });
 
@@ -89,5 +96,23 @@ describe('chat persistence', () => {
     expect(store.cleared).toBe(before + 1);
     store.failClear = true;
     await expect(session.removeAllConversations()).rejects.toThrow('blocked');
+  });
+
+  it('keeps a reply that lands while a reload is reading storage', async () => {
+    store.stored = [{ ...convo('r'), title: 'before reply' }];
+    let release = () => undefined as void;
+    let releaseSave = () => undefined as void;
+    store.holdList = new Promise<void>((r) => (release = r));
+    store.holdSave = new Promise<void>((r) => (releaseSave = r));
+    const reload = session.loadConversations();
+    store.failSave.add('r');
+    session.upsert({ ...convo('r'), title: 'with reply', updatedAt: 2 });
+    release();
+    await reload; // the save is still pending here, so 'r' isn't marked failed yet
+    releaseSave();
+    await settle();
+    expect(session.conversations.value.find((c) => c.id === 'r')?.title).toBe('with reply');
+    expect((await session.exportChats()).conversations.find((c) => c.id === 'r')?.title).toBe('with reply');
+    expect(session.saveError.value).not.toBeNull();
   });
 });

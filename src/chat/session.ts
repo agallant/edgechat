@@ -36,22 +36,27 @@ export const saveError = computed(() =>
 
 export const active = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
 
+// Only the latest save or delete of a chat decides whether it's stored, whatever order they settle in.
+const latestOp = new Map<string, number>();
+let opCount = 0;
+
 let markLoaded: () => void = () => undefined;
 /** Settles once the first load from storage has finished, whether or not it worked. */
 const firstLoad = new Promise<void>((resolve) => (markLoaded = resolve));
 
 /**
- * Read the chats from storage. Chats whose latest change failed to save keep their in-memory
- * version (or stay deleted), so a reload, say after an import, can't undo unsaved work.
+ * Read the chats from storage. A chat whose latest change failed to save, or that changed while
+ * the read was running (the read may predate it), keeps its in-memory version (or stays deleted),
+ * so a reload, say after an import, can't undo unsaved or newer work.
  */
 export async function loadConversations(): Promise<void> {
+  const started = opCount;
   try {
     const stored = await listConversations();
     const unsaved = failed.value;
-    const kept = conversations.value.filter((c) => unsaved.has(c.id));
-    conversations.value = [...stored.filter((c) => !unsaved.has(c.id)), ...kept].sort(
-      (a, b) => b.updatedAt - a.updatedAt,
-    );
+    const mine = (id: string) => unsaved.has(id) || (latestOp.get(id) ?? 0) > started;
+    const kept = conversations.value.filter((c) => mine(c.id));
+    conversations.value = [...stored.filter((c) => !mine(c.id)), ...kept].sort((a, b) => b.updatedAt - a.updatedAt);
     storageDown.value = false;
   } catch {
     storageDown.value = true;
@@ -68,9 +73,6 @@ function markFailed(id: string, isFailed: boolean): void {
   failed.value = next;
 }
 
-// Only the latest save or delete of a chat decides whether it's stored, whatever order they settle in.
-const latestOp = new Map<string, number>();
-let opCount = 0;
 
 function persist(id: string, op: Promise<void>): void {
   const mine = ++opCount;
