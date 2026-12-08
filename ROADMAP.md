@@ -35,28 +35,54 @@ Checked on real devices by the owner: long chats and Wikipedia answers on iPad a
 
 Weather and exchange rates need the network by nature; looking things up doesn't, given a corpus
 on the device. Add an **optional** offline knowledge source, in the [ZIM](https://wiki.openzim.org/wiki/ZIM_file_format)
-format used by [Kiwix](https://kiwix.org), whose library covers Wikipedia in many languages and
-sizes, Wiktionary, Stack Exchange sites, WikiMed, Gutenberg and more. Live Wikipedia stays the
-default and keeps working as it does now; offline mode is for people who want lookups without the
-network, or without any lookup leaving the device.
+format used by [Kiwix](https://kiwix.org), whose [library](https://library.kiwix.org) covers
+Wikipedia in many languages and sizes, Wiktionary, Stack Exchange sites, WikiMed, Gutenberg and
+more.
+
+It works like models: a **Knowledge** list in the app shows a curated set of collections, each
+with its size, what it covers and whether it fits this device, and a button that downloads it
+into EdgeChat itself, where it stays for offline use until you delete it. Live Wikipedia stays
+the default and keeps working as it does now. Offline knowledge is for people who want lookups
+without the network, or without any lookup leaving the device.
+
+The curated list, at first (English; other languages to follow, from the same catalog):
+
+| Collection | Roughly | For |
+| --- | --- | --- |
+| Wikipedia, top 100 articles, no pictures | a few MB | trying it out on any device |
+| Wikipedia, top articles (`top_mini`), introductions only | hundreds of MB | phones |
+| Wikipedia, all articles, introductions only (`all_mini`) | ~10 GB | tablets and laptops |
+| Wikipedia, all articles, full text, no pictures (`all_nopic`) | ~50 GB | desktops with room to spare |
+| Simple English Wikipedia | about 1 GB | plain-language answers, smaller devices |
+| WikiMed (medical encyclopedia) | about 1 GB | health questions |
+| Wiktionary | a few GB | definitions offline, alongside the Dictionary tool |
+| Wikivoyage | about 1 GB | travel |
+| A few Stack Exchange sites (e.g. Super User, Ask Ubuntu) | about 1 GB each | how-to questions |
+
+Sizes are placeholders until checked against the Kiwix catalog; the list shows live sizes from it.
+Each entry links to its page in the Kiwix library, and the files come from Kiwix's own download
+servers, as in the Kiwix apps.
 
 Steps, each its own PR:
 
 1. **Investigate and prototype**: the ZIM format (compressed clusters, URL and title indexes,
-   optional full-text index), existing browser readers (Kiwix JS, libzim compiled to WebAssembly),
-   decompression (xz and zstd) cost, and how to read a multi-gigabyte file without loading it:
-   a file the person picks, or one stored in the Origin Private File System. Pick the approach and
-   write it up in the PR.
-2. **Use a ZIM file you already have**: pick a `.zim` file on the device; factual questions are
-   answered from it the same way they're answered from Wikipedia now, with sources that open the
-   article inside EdgeChat.
-3. **Download one in the app**: a short, curated list of ZIM files with their sizes (from a few
-   megabytes for a top-articles selection to tens of gigabytes for all of English Wikipedia),
-   stored on the device, resumable, deletable from the same place as models. Check what iOS Safari
-   allows for storage this large, and say so in the list.
+   optional full-text index), existing browser readers (Kiwix JS, libzim compiled to
+   WebAssembly), decompression (xz and zstd) cost, and reading a multi-gigabyte file without
+   loading it whole, from the Origin Private File System. Check that the browser can download
+   from Kiwix's servers and mirrors (CORS, redirects, range requests for resuming) and what iOS
+   Safari allows for storage this large. If downloads can't work from the browser, fall back to
+   a link to the file plus "Add a file you've downloaded". Write the findings up in the PR.
+2. **Answer from a collection**: factual questions are answered from an offline collection the
+   same way they're answered from Wikipedia now, with sources that open the article inside
+   EdgeChat. The first collection comes from a file picked on the device, which needs no download
+   support.
+3. **The Knowledge list**: the curated catalog above with sizes, a fit-for-this-device check,
+   download with progress, pause and resume, and delete; the same layout as the Models screen.
+   The Content-Security-Policy gains Kiwix's catalog and download hosts, and only this screen
+   contacts them.
 4. **Search quality**: title search first; full-text search, using the file's own index or a
    small one built on the device, if the first steps show it's needed.
-5. **Settings**: choose live Wikipedia, offline knowledge, or both (offline first), per source.
+5. **Settings**: choose live Wikipedia, offline knowledge, or both (offline first).
 
 ## 3. More smart answers
 
