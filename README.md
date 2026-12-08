@@ -1,49 +1,96 @@
-<!--
-TEMPLATE-README: this file still describes the template, not an app.
-Claude: in the first PR that adds the app, replace this whole file with a README for the app
-(see "Bootstrapping a new repo" in CLAUDE.md), and delete this comment.
--->
+# EdgeChat
 
-# Claude + CodeRabbit PWA template
+A private AI chatbot that runs open-weight language models **entirely in your browser**. No
+account, no server, no API keys: pick a model, it downloads once from Hugging Face, and from then
+on it runs on your own device, even offline. Your chats never leave it.
 
-A GitHub template for TypeScript progressive web apps aimed at phones and tablets, built by
-Claude, reviewed by CodeRabbit, and deployed to GitHub Pages. No backend.
+**Live app: https://agallant.github.io/edgechat/**
 
-Claude opens every change as a pull request. CI, CodeQL, zizmor, Dependency review, a Lighthouse
-mobile audit of a live preview, and CodeRabbit's review all have to pass, and then the PR merges
-by itself and `main` deploys.
+## What it does
 
-The template commits to **TypeScript** and **GitHub Pages**, nothing else: no framework, bundler,
-test runner or package manager is chosen for you. CI calls `package.json` scripts by name
-(`build`, `typecheck`, `lint`, `test`) and detects npm, pnpm, Yarn or Bun from the lockfile.
+- **Chat like you're used to**: streaming replies, Markdown and code blocks with copy buttons,
+  stop and regenerate, and a chat history saved on the device.
+- **Curated models for every device**, from SmolLM2 135M (about 140 MB, fine on any phone)
+  through Qwen3, Gemma 3 and Llama 3.2 to Phi-3.5 mini (2.3 GB, desktop GPUs). EdgeChat checks
+  what your device can do and suggests a model. Each model card shows its download size, whether
+  it runs on the GPU or the CPU, and whether it will run well on this device.
+- **Uses the GPU when it can**: models run on WebGPU where the browser supports it (with 16-bit
+  weights when the GPU allows), and fall back to WebAssembly on the CPU everywhere else. A model
+  that fails to start on the GPU retries on the CPU by itself.
+- **Works offline**: the app installs to the home screen, and downloaded models load from the
+  device's storage with no network.
+- **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face, the
+  ONNX runtime ships with the app rather than coming from a CDN, and there's no analytics.
+  Export your chats as a JSON file from Settings, and import them on another device.
 
-## Start a new app from this template
+## Install it
 
-**Once:** mark this repo as a template, create a setup token and store it, and install the
-CodeRabbit and Claude GitHub Apps. About five minutes, following
-[Setting up repos](.github/setup/README.md#setting-up-repos).
+Open the live app, then:
 
-**Then, for each app:** start a session at [claude.ai/code](https://claude.ai/code) on this
-template repo and ask for it, e.g. *"Create a new app repo <your-account>/space-dodge: a one-thumb
-arcade game for phones. Then develop it: …"*. Claude has the **Repo setup** workflow create and
-configure the repo (settings, merge gates, GitHub Pages, Claude app access), then builds the app
-in the same session.
+- **iPhone / iPad (Safari)**: Share → *Add to Home Screen*. This also stops Safari clearing
+  downloaded models when you haven't visited for a while.
+- **Android (Chrome)**: menu → *Install app* (or *Add to Home screen*).
+- **Desktop (Chrome, Edge)**: the install icon in the address bar.
 
-The guide also covers why settings and app access can't be baked into the template, what the
-setup token can do, and how to set up a repo without it: **[.github/setup/README.md](.github/setup/README.md)**.
+Then download a model from the welcome screen or **Models**. The first download needs a
+connection, and after that it works offline.
 
-## What's in here
+## Develop
 
-| Path | Purpose |
+Requires Node 24 (see `.nvmrc`).
+
+```sh
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # static site in dist/
+npm run preview    # serve dist/
+npm run typecheck
+npm run lint
+npm test
+```
+
+The service worker is only built by `npm run build`. To try the production build at the same
+path as GitHub Pages, run `BASE_PATH=/edgechat/ npm run build && BASE_PATH=/edgechat/ npm run preview`
+and open http://localhost:4173/edgechat/.
+
+`node scripts/icons.mjs` regenerates the PNG icons from `public/icons/icon.svg`.
+
+## How it works
+
+| Part | Where |
 | --- | --- |
-| [`CLAUDE.md`](CLAUDE.md) | How Claude works in the repo: PR workflow, CI contract, PWA and mobile guidance, first-run bootstrap |
-| [`.coderabbit.yaml`](.coderabbit.yaml) | CodeRabbit review settings: request changes, then approve |
-| [`.github/workflows/`](.github/workflows) | CI, CodeQL, zizmor, Dependency review, PR preview + Lighthouse, deploy; plus Repo setup, which runs only in the template |
-| [`.github/setup/`](.github/setup) | Setup script, `main` ruleset JSON, and the setup guide |
-| [`.github/actions/setup/`](.github/actions/setup) | Shared step: detect package manager, install Node and dependencies |
-| [`.github/lighthouserc.json`](.github/lighthouserc.json) | Lighthouse thresholds for the preview audit |
-| `.editorconfig`, `.gitattributes`, `.gitignore`, `.nvmrc` | Editor and Git defaults; Node version for CI |
+| UI (Preact + signals) | `src/ui/` |
+| Chat state, history (IndexedDB), prompt trimming, Markdown parser | `src/chat/` |
+| Model catalog, device checks and recommendations | `src/llm/catalog.ts`, `src/llm/device.ts` |
+| Inference worker (transformers.js) | `src/llm/llm.worker.ts`, driven by `src/llm/engine.ts` |
+| Downloaded-model management (Cache Storage) | `src/llm/cache.ts`, `src/llm/library.ts` |
+| Build, PWA manifest, service worker, CSP | `vite.config.ts` |
 
-Changes to this template go through the same PR flow once it's set up (step 5 of the one-time
-setup). There's no app here to build, so CI, CodeQL's JS/TS analysis, previews and Lighthouse
-pass without doing anything until a `package.json` exists.
+- Models run in a Web Worker with [transformers.js](https://huggingface.co/docs/transformers.js)
+  v4 and ONNX Runtime Web. transformers.js keeps model files in Cache Storage
+  (`transformers-cache`) and reads that before the network, which is what makes models work
+  offline. The Models screen lists and deletes them from there.
+- ONNX Runtime's WebAssembly files are copied into `dist/ort/` at build time instead of coming
+  from jsDelivr. They're fetched the first time a model loads (not precached: about 40 MB), then
+  cached alongside the models.
+- The service worker (Workbox, via `vite-plugin-pwa`) precaches the app shell, including the
+  inference worker. When a new version is ready, the app offers a reload rather than reloading
+  mid-reply.
+- Long chats are trimmed to fit the model's context, oldest question-and-answer pairs first.
+
+## Stack
+
+TypeScript, [Vite](https://vite.dev), [Preact](https://preactjs.com) with
+[signals](https://preactjs.com/guide/v10/signals/), [transformers.js](https://github.com/huggingface/transformers.js),
+[idb](https://github.com/jakearchibald/idb), [vite-plugin-pwa](https://vite-pwa-org.netlify.app),
+[Vitest](https://vitest.dev) and ESLint.
+
+Why: the app is one screen of chat plus two settings-style pages, so a 4 KB UI library
+keeps the first load small (about 25 KB of JavaScript, gzipped, before a model is chosen), while
+the heavy inference code lives in its own worker chunk that only runs when a model loads.
+
+## Pull requests and deploys
+
+Changes land through pull requests that CI, CodeQL, zizmor, Dependency review, a Lighthouse audit
+of a live preview, and CodeRabbit all have to pass; `main` then deploys to GitHub Pages. See
+[`.github/setup/README.md`](.github/setup/README.md).

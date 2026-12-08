@@ -1,0 +1,170 @@
+import { computed, signal } from '@preact/signals';
+import { CATALOG, findModel, type CatalogModel, type Dtype } from './catalog';
+import { detectCaps, planFor, type Backend, type DeviceCaps } from './device';
+import type { ChatTurn, GenerationOptions, WorkerEvent, WorkerRequest } from './protocol';
+
+export type EngineState =
+  | { kind: 'idle' }
+  | { kind: 'loading'; modelId: string; loaded: number; total: number; message: string }
+  | { kind: 'ready'; modelId: string; backend: Backend; dtype: Dtype; contextLimit: number }
+  | { kind: 'error'; modelId: string; message: string };
+
+export const caps = signal<DeviceCaps | null>(null);
+export const engine = signal<EngineState>({ kind: 'idle' });
+export const generating = signal(false);
+
+export const loadedModel = computed<CatalogModel | undefined>(() => {
+  const s = engine.value;
+  return s.kind === 'ready' ? findModel(s.modelId) : undefined;
+});
+
+export interface GenerationResult {
+  text: string;
+  tokens: number;
+  seconds: number;
+  dropped: number;
+  interrupted: boolean;
+}
+
+interface Pending {
+  text: string;
+  onToken: (text: string) => void;
+  resolve: (r: GenerationResult) => void;
+  reject: (e: Error) => void;
+}
+
+let worker: Worker | null = null;
+const pending = new Map<string, Pending>();
+let loadWaiters: { resolve: () => void; reject: (e: Error) => void } | null = null;
+
+function getWorker(): Worker {
+  if (worker) return worker;
+  worker = new Worker(new URL('./llm.worker.ts', import.meta.url), { type: 'module', name: 'edgechat-llm' });
+  worker.addEventListener('message', (e: MessageEvent<WorkerEvent>) => handle(e.data));
+  worker.addEventListener('error', (e) => {
+    const message = e.message || 'The model worker crashed. The device may be out of memory.';
+    failAll(message);
+  });
+  return worker;
+}
+
+function failAll(message: string): void {
+  const s = engine.value;
+  if (s.kind === 'loading' || s.kind === 'ready') engine.value = { kind: 'error', modelId: s.modelId, message };
+  loadWaiters?.reject(new Error(message));
+  loadWaiters = null;
+  for (const p of pending.values()) p.reject(new Error(message));
+  pending.clear();
+  generating.value = false;
+  worker?.terminate();
+  worker = null;
+}
+
+function handle(ev: WorkerEvent): void {
+  const s = engine.value;
+  switch (ev.type) {
+    case 'progress':
+      if (s.kind === 'loading') engine.value = { ...s, loaded: ev.loaded, total: ev.total, message: 'Downloading…' };
+      break;
+    case 'status':
+      if (s.kind === 'loading') engine.value = { ...s, message: ev.message };
+      break;
+    case 'loaded':
+      engine.value = {
+        kind: 'ready',
+        modelId: ev.modelId,
+        backend: ev.backend,
+        dtype: ev.dtype,
+        contextLimit: ev.contextLimit,
+      };
+      loadWaiters?.resolve();
+      loadWaiters = null;
+      break;
+    case 'load-error':
+      engine.value = { kind: 'error', modelId: s.kind === 'loading' ? s.modelId : '', message: ev.message };
+      loadWaiters?.reject(new Error(ev.message));
+      loadWaiters = null;
+      break;
+    case 'token': {
+      const p = pending.get(ev.id);
+      if (p) {
+        p.text += ev.text;
+        p.onToken(p.text);
+      }
+      break;
+    }
+    case 'done': {
+      const p = pending.get(ev.id);
+      pending.delete(ev.id);
+      generating.value = pending.size > 0;
+      p?.resolve({ text: p.text, tokens: ev.tokens, seconds: ev.seconds, dropped: ev.dropped, interrupted: ev.interrupted });
+      break;
+    }
+    case 'generate-error': {
+      const p = pending.get(ev.id);
+      pending.delete(ev.id);
+      generating.value = pending.size > 0;
+      p?.reject(new Error(ev.message));
+      break;
+    }
+  }
+}
+
+function send(req: WorkerRequest): void {
+  getWorker().postMessage(req);
+}
+
+export async function initCaps(): Promise<DeviceCaps> {
+  const c = await detectCaps();
+  caps.value = c;
+  return c;
+}
+
+/** Download (if needed) and start a model. Resolves once it's ready to chat. */
+export async function loadModel(modelId: string, preferCpu = false): Promise<void> {
+  const model = findModel(modelId);
+  const c = caps.value ?? (await initCaps());
+  if (!model) throw new Error(`Unknown model ${modelId}`);
+  const plan = planFor(model, c, preferCpu);
+  if (!plan) throw new Error(`${model.name} can't run on this device.`);
+  const cpu = plan.backend === 'webgpu' && model.wasm ? { backend: 'wasm' as const, dtype: model.wasm.dtype } : undefined;
+
+  loadWaiters?.reject(new Error('Cancelled'));
+  engine.value = { kind: 'loading', modelId, loaded: 0, total: 0, message: 'Starting…' };
+  const done = new Promise<void>((resolve, reject) => (loadWaiters = { resolve, reject }));
+  send({
+    type: 'load',
+    modelId,
+    backend: plan.backend,
+    dtype: plan.variant.dtype,
+    fallback: cpu,
+    ortBase: new URL(`${import.meta.env.BASE_URL}ort/`, location.href).href,
+    plainWasm: c.oldSafari && !c.webgpu,
+    disableThinking: !!model.disableThinking,
+  });
+  return done;
+}
+
+export function unloadModel(): void {
+  if (worker) send({ type: 'unload' });
+  engine.value = { kind: 'idle' };
+}
+
+export function generate(
+  messages: ChatTurn[],
+  options: GenerationOptions,
+  onToken: (text: string) => void,
+): Promise<GenerationResult> {
+  const id = crypto.randomUUID();
+  generating.value = true;
+  return new Promise<GenerationResult>((resolve, reject) => {
+    pending.set(id, { text: '', onToken, resolve, reject });
+    send({ type: 'generate', id, messages, options });
+  });
+}
+
+export function interrupt(): void {
+  if (worker) send({ type: 'interrupt' });
+}
+
+export { CATALOG };

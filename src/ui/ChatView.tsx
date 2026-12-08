@@ -1,0 +1,177 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { active, regenerate, send, stop, streaming } from '../chat/session';
+import { formatBytes } from '../llm/cache';
+import { CATALOG } from '../llm/catalog';
+import { recommendModel } from '../llm/device';
+import { caps, engine, generating, loadedModel } from '../llm/engine';
+import { downloaded } from '../llm/library';
+import { settings } from '../settings';
+import { Composer } from './Composer';
+import { ChevronIcon, LockIcon, MenuIcon, PlusIcon } from './icons';
+import { MessageView } from './MessageView';
+import { ModelCard } from './ModelCard';
+import { go, sidebarOpen } from './nav';
+import { newChat } from '../chat/session';
+
+const SUGGESTIONS = [
+  'Explain how a rainbow forms, simply',
+  'Write a short, friendly out-of-office reply',
+  'Give me three ideas for a quick vegetarian dinner',
+  'What is the difference between a list and a tuple in Python?',
+];
+
+function ModelChip() {
+  const s = engine.value;
+  const model = loadedModel.value;
+  let label = 'Choose a model';
+  if (s.kind === 'ready') label = model?.name ?? s.modelId;
+  else if (s.kind === 'loading') {
+    const pct = s.total > 0 ? ` ${Math.round((s.loaded / s.total) * 100)}%` : '';
+    label = `Loading${pct}…`;
+  } else if (s.kind === 'error') label = 'Model failed — choose again';
+  return (
+    <button type="button" class="model-chip" onClick={() => go('models')} aria-label={`Model: ${label}. Change model`}>
+      <span class={`dot ${s.kind}`} aria-hidden="true" />
+      <span class="chip-label">{label}</span>
+      {s.kind === 'ready' && <span class="chip-backend">{s.backend === 'webgpu' ? 'GPU' : 'CPU'}</span>}
+      <ChevronIcon size={16} />
+    </button>
+  );
+}
+
+function Welcome({ onPick }: { onPick: (t: string) => void }) {
+  const s = engine.value;
+  const c = caps.value;
+  const rec = c ? recommendModel(CATALOG, c) : null;
+  const ready = s.kind === 'ready';
+
+  return (
+    <div class="welcome">
+      <img class="welcome-logo" src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={64} height={64} />
+      <h2>{ready ? 'How can I help?' : 'Private AI, on your device'}</h2>
+      <p class="privacy">
+        <LockIcon size={16} /> Runs entirely in your browser. No account, no server, works offline.
+      </p>
+      {ready ? (
+        <div class="suggestions">
+          {SUGGESTIONS.map((t) => (
+            <button key={t} type="button" class="suggestion" onClick={() => onPick(t)}>
+              {t}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div class="onboard">
+          {rec ? (
+            <>
+              <p>
+                {downloaded.value.size
+                  ? 'Pick up where you left off, or try another model.'
+                  : `Start by downloading a model. We suggest this one for your device${
+                      c?.webgpu ? ' (your GPU will speed it up)' : ''
+                    }:`}
+              </p>
+              <ModelCard model={rec} recommended />
+            </>
+          ) : (
+            <p>Checking what this device can do…</p>
+          )}
+          <button type="button" class="link-btn" onClick={() => go('models')}>
+            See all {CATALOG.length} models
+            {downloaded.value.size ? ` (${downloaded.value.size} downloaded)` : ''}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ChatView() {
+  const convo = active.value;
+  const live = streaming.value;
+  const s = engine.value;
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const [prefill, setPrefill] = useState<{ text: string; n: number }>();
+
+  const messages = convo?.messages ?? [];
+  const showLive = live && live.conversationId === convo?.id;
+
+  // Follow the reply as it streams, unless the reader has scrolled up.
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [messages.length, live?.message.content, convo?.id]);
+
+  const placeholder =
+    s.kind === 'ready'
+      ? `Message ${loadedModel.value?.name ?? 'EdgeChat'}`
+      : s.kind === 'loading'
+        ? 'Loading model…'
+        : 'Choose a model to start';
+
+  const lastAssistant = messages.at(-1)?.role === 'assistant' ? messages.at(-1)?.id : undefined;
+
+  return (
+    <div class="chat">
+      <header class="topbar">
+        <button
+          type="button"
+          class="icon-btn only-mobile"
+          onClick={() => (sidebarOpen.value = true)}
+          aria-label="Open chats menu"
+        >
+          <MenuIcon />
+        </button>
+        <h1 class="sr-only">{convo?.title ?? 'New chat'}</h1>
+        <ModelChip />
+        <button type="button" class="icon-btn" onClick={() => newChat()} aria-label="New chat">
+          <PlusIcon />
+        </button>
+      </header>
+      <div
+        class="messages"
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+      >
+        <div class="messages-inner" role="log" aria-live="polite" aria-relevant="additions">
+          {messages.length === 0 && !showLive ? (
+            <Welcome onPick={(text) => setPrefill({ text, n: Date.now() })} />
+          ) : (
+            messages.map((m) => (
+              <MessageView
+                key={m.id}
+                message={m}
+                onRegenerate={m.id === lastAssistant && s.kind === 'ready' && !live ? () => void regenerate() : undefined}
+              />
+            ))
+          )}
+          {showLive && <MessageView message={live.message} streaming />}
+        </div>
+      </div>
+      <div class="composer-wrap">
+        <Composer
+          disabled={s.kind !== 'ready'}
+          busy={generating.value || !!live}
+          placeholder={placeholder}
+          onSend={(t) => {
+            stick.current = true;
+            void send(t);
+          }}
+          onStop={stop}
+          prefill={prefill}
+        />
+        <p class="footnote">
+          {s.kind === 'ready'
+            ? 'Small models make mistakes. Check important facts.'
+            : s.kind === 'loading' && s.total > 0
+              ? `${s.message} ${formatBytes(s.loaded)} of ${formatBytes(s.total)}`
+              : `Temperature ${settings.value.temperature.toFixed(1)} · nothing leaves your device`}
+        </p>
+      </div>
+    </div>
+  );
+}

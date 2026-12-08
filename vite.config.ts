@@ -1,0 +1,134 @@
+/// <reference types="vitest/config" />
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import preact from '@preact/preset-vite';
+import { defaultClientConditions, defineConfig, type Plugin } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+// BASE_PATH comes from CI: /edgechat/ on main, /edgechat/pr-preview/pr-N/ for previews.
+const base = process.env.BASE_PATH || '/';
+const isPreview = base.includes('/pr-preview/');
+const buildSha = process.env.BUILD_SHA || 'dev';
+const buildLabel = process.env.BUILD_LABEL || 'local';
+
+// ONNX Runtime's WebAssembly files. transformers.js fetches them from a CDN by default; we ship
+// them with the app instead so nothing but model weights ever comes from a third party. The
+// "asyncify" build is what transformers.js uses everywhere except Safari < 26 without WebGPU,
+// which gets the plain build. They're fetched on first model load (not precached: ~40 MB) and
+// transformers.js keeps them in Cache Storage for offline use.
+const ORT_FILES = [
+  'ort-wasm-simd-threaded.asyncify.mjs',
+  'ort-wasm-simd-threaded.asyncify.wasm',
+  'ort-wasm-simd-threaded.mjs',
+  'ort-wasm-simd-threaded.wasm',
+];
+
+function ortRuntimeFiles(): Plugin {
+  const require = createRequire(import.meta.url);
+  // Resolve the copy of onnxruntime-web that transformers.js itself imports, so versions match.
+  // (Neither package exports package.json, so resolve their entry files, which live in dist/.)
+  const transformersEntry = require.resolve('@huggingface/transformers');
+  const ortDir = dirname(createRequire(transformersEntry).resolve('onnxruntime-web'));
+  const types: Record<string, string> = { mjs: 'text/javascript', wasm: 'application/wasm' };
+  return {
+    name: 'edgechat-ort-runtime',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const name = req.url?.split('?')[0]?.split('/ort/')[1];
+        if (!name || !ORT_FILES.includes(name)) return next();
+        res.setHeader('Content-Type', types[name.split('.').pop() ?? ''] ?? 'application/octet-stream');
+        res.end(readFileSync(join(ortDir, name)));
+      });
+    },
+    generateBundle() {
+      for (const name of ORT_FILES) {
+        this.emitFile({ type: 'asset', fileName: `ort/${name}`, source: readFileSync(join(ortDir, name)) });
+      }
+    },
+  };
+}
+
+// A Content-Security-Policy for the page itself: the list of every host the UI may contact.
+// Model downloads happen in a worker, which GitHub Pages can't give a CSP header to; the worker
+// only talks to Hugging Face (see src/llm/llm.worker.ts).
+const CONNECT_SRC = ["'self'", 'https://huggingface.co', 'https://*.huggingface.co', 'https://*.hf.co'];
+const csp = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "worker-src 'self' blob:",
+  `connect-src ${CONNECT_SRC.join(' ')}`,
+  "img-src 'self' data: blob:",
+  "style-src 'self'",
+  "font-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join('; ');
+
+function contentSecurityPolicy(): Plugin {
+  return {
+    name: 'edgechat-csp',
+    apply: 'build',
+    transformIndexHtml: () => [
+      { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: csp }, injectTo: 'head-prepend' },
+    ],
+  };
+}
+
+export default defineConfig({
+  base,
+  define: {
+    __BUILD_SHA__: JSON.stringify(buildSha),
+    __BUILD_LABEL__: JSON.stringify(buildLabel),
+  },
+  worker: { format: 'es' },
+  resolve: {
+    // Use ONNX Runtime's build that loads its WebAssembly from wasmPaths (our ort/ folder) rather
+    // than the one that makes the bundler emit a second copy of the .wasm.
+    conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions],
+  },
+  build: { target: 'es2022', chunkSizeWarningLimit: 1200 },
+  plugins: [
+    preact(),
+    ortRuntimeFiles(),
+    contentSecurityPolicy(),
+    VitePWA({
+      registerType: 'prompt',
+      injectRegister: false,
+      manifest: {
+        id: base,
+        name: 'EdgeChat — private on-device AI',
+        short_name: 'EdgeChat',
+        description: 'A private AI chatbot that runs open-weight models entirely on your device. Works offline.',
+        start_url: base,
+        scope: base,
+        display: 'standalone',
+        orientation: 'any',
+        theme_color: '#0f172a',
+        background_color: '#0f172a',
+        categories: ['productivity', 'utilities'],
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        // The app shell, including the inference worker, is precached; ONNX Runtime's .wasm and
+        // the models are cached by transformers.js itself when first used.
+        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+        globIgnores: ['ort/**'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+        navigateFallback: 'index.html',
+        // The live site's worker controls /edgechat/pr-preview/… too; let previews load their own app.
+        navigateFallbackDenylist: isPreview ? [] : [/\/pr-preview\//],
+        cleanupOutdatedCaches: true,
+      },
+    }),
+  ],
+  test: {
+    environment: 'node',
+    include: ['tests/**/*.test.ts'],
+  },
+});

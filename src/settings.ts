@@ -1,0 +1,72 @@
+import { effect, signal } from '@preact/signals';
+
+export type Theme = 'system' | 'light' | 'dark';
+
+export interface Settings {
+  systemPrompt: string;
+  temperature: number;
+  maxNewTokens: number;
+  theme: Theme;
+  /** Last model the user chose; reloaded automatically on the next visit if it's downloaded. */
+  lastModelId: string | null;
+  /** Run on the CPU even when WebGPU is available (a workaround for flaky GPU drivers). */
+  preferCpu: boolean;
+}
+
+export const DEFAULT_SYSTEM_PROMPT =
+  'You are EdgeChat, a helpful assistant running privately on the user’s own device. ' +
+  'Answer clearly and concisely. If you are not sure about a fact, say so.';
+
+export const DEFAULTS: Settings = {
+  systemPrompt: DEFAULT_SYSTEM_PROMPT,
+  temperature: 0.7,
+  maxNewTokens: 512,
+  theme: 'system',
+  lastModelId: null,
+  preferCpu: false,
+};
+
+const KEY = 'edgechat:settings';
+
+export function parseSettings(raw: string | null): Settings {
+  if (!raw) return { ...DEFAULTS };
+  try {
+    const v = JSON.parse(raw) as Partial<Settings>;
+    return {
+      systemPrompt: typeof v.systemPrompt === 'string' ? v.systemPrompt : DEFAULTS.systemPrompt,
+      temperature: clamp(Number(v.temperature ?? DEFAULTS.temperature), 0, 1.5, DEFAULTS.temperature),
+      maxNewTokens: Math.round(clamp(Number(v.maxNewTokens ?? DEFAULTS.maxNewTokens), 64, 2048, DEFAULTS.maxNewTokens)),
+      theme: v.theme === 'light' || v.theme === 'dark' ? v.theme : 'system',
+      lastModelId: typeof v.lastModelId === 'string' ? v.lastModelId : null,
+      preferCpu: v.preferCpu === true,
+    };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+function clamp(n: number, min: number, max: number, fallback: number): number {
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
+
+function read(): Settings {
+  try {
+    return parseSettings(localStorage.getItem(KEY));
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+export const settings = signal<Settings>(read());
+
+export function updateSettings(patch: Partial<Settings>): void {
+  settings.value = { ...settings.value, ...patch };
+}
+
+effect(() => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings.value));
+  } catch {
+    // Private mode or storage full: settings just won't persist.
+  }
+});
