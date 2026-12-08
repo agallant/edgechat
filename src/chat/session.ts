@@ -49,6 +49,8 @@ export const active = computed(() => conversations.value.find((c) => c.id === ac
 // Only the latest save or delete of a chat decides whether it's stored, whatever order they settle in.
 const latestOp = new Map<string, number>();
 let opCount = 0;
+/** Bumped by delete-all, so a storage read that started before it doesn't bring chats back. */
+let clears = 0;
 
 let markLoaded: () => void = () => undefined;
 /** Settles once the first load from storage has finished, whether or not it worked. */
@@ -61,8 +63,11 @@ const firstLoad = new Promise<void>((resolve) => (markLoaded = resolve));
  */
 export async function loadConversations(): Promise<void> {
   const started = opCount;
+  const clearsBefore = clears;
   try {
     const stored = await listConversations();
+    // Everything was deleted while we read: the listing is stale, so keep memory as it is.
+    if (clears !== clearsBefore) return;
     const unsaved = failed.value;
     const mine = (id: string) => unsaved.has(id) || (latestOp.get(id) ?? 0) > started;
     const kept = conversations.value.filter((c) => mine(c.id));
@@ -121,6 +126,7 @@ export async function removeAllConversations(): Promise<void> {
   if (streaming.value) interrupt();
   conversations.value = [];
   activeId.value = null;
+  clears++;
   latestOp.clear();
   failed.value = new Map();
   // Even if listing failed at startup, chats may still be stored: always try the clear.

@@ -103,6 +103,7 @@ describe('chat persistence', () => {
   });
 
   it('keeps a reply that lands while a reload is reading storage', async () => {
+    const reply = { id: 'm1', role: 'assistant' as const, content: 'the reply', createdAt: 2 };
     store.stored = [{ ...convo('r'), title: 'before reply' }];
     let release = () => undefined as void;
     let releaseSave = () => undefined as void;
@@ -110,13 +111,13 @@ describe('chat persistence', () => {
     store.holdSave = new Promise<void>((r) => (releaseSave = r));
     const reload = session.loadConversations();
     store.failSave.add('r');
-    session.upsert({ ...convo('r'), title: 'with reply', updatedAt: 2 });
+    session.upsert({ ...convo('r'), title: 'with reply', updatedAt: 2, messages: [reply] });
     release();
     await reload; // the save is still pending here, so 'r' isn't marked failed yet
     releaseSave();
     await settle();
-    expect(session.conversations.value.find((c) => c.id === 'r')?.title).toBe('with reply');
-    expect((await session.exportChats()).conversations.find((c) => c.id === 'r')?.title).toBe('with reply');
+    expect(session.conversations.value.find((c) => c.id === 'r')?.messages).toEqual([reply]);
+    expect((await session.exportChats()).conversations.find((c) => c.id === 'r')?.messages).toEqual([reply]);
     expect(session.saveError.value).not.toBeNull();
   });
 
@@ -132,5 +133,16 @@ describe('chat persistence', () => {
     await session.removeConversation('d');
     await settle();
     expect(session.saveError.value).toBeNull();
+  });
+
+  it('does not bring chats back when a read started before delete-all', async () => {
+    store.stored = [convo('old')];
+    let release = () => undefined as void;
+    store.holdList = new Promise<void>((r) => (release = r));
+    const reload = session.loadConversations();
+    await session.removeAllConversations();
+    release();
+    await reload;
+    expect(session.conversations.value).toEqual([]);
   });
 });
