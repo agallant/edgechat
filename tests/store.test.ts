@@ -67,6 +67,9 @@ describe('conversation store', () => {
       card: { label: 'L', headline: 'H' },
     });
     expect(out?.messages[1]?.meta).toBeUndefined();
+    const fromNotes = { ...c.messages[0], id: 'm4', role: 'assistant', meta: { tool: 'notes', sources: [{ title: 'Trip', url: '#notes' }] } };
+    const [kept] = parseExport({ app: 'edgechat', conversations: [{ ...c, messages: [fromNotes] }] });
+    expect(kept?.messages[0]?.meta).toEqual(fromNotes.meta);
     expect(out?.messages[2]).toEqual(c.messages[0] && { ...c.messages[0], id: 'm3' });
   });
 

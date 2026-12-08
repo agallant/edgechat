@@ -1,6 +1,8 @@
 import { useState } from 'preact/hooks';
 import { exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
+import { exportNotes, importNotes, loadNotes } from '../notes/notes';
+import { parseNotes } from '../notes/store';
 import type { ToolSettings } from '../onebox/router';
 import { DEFAULT_SYSTEM_PROMPT, settings, updateSettings, type Theme } from '../settings';
 import { Page } from './Page';
@@ -25,6 +27,7 @@ const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
     name: 'Wikipedia for factual questions',
     detail: 'Sends the search phrase (not your chat) to Wikipedia, and the model answers from the articles.',
   },
+  { key: 'notes', name: 'Your notes', detail: 'Searched on this device. Nothing is sent anywhere.' },
 ];
 
 
@@ -44,8 +47,10 @@ export function SettingsView() {
 
   const doExport = async () => {
     try {
-      download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, await exportChats());
-      setNote('Exported your chats.');
+      await loadNotes();
+      const file = { ...(await exportChats()), notes: exportNotes() };
+      download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, file);
+      setNote(file.notes.length ? 'Exported your chats and notes.' : 'Exported your chats.');
     } catch (err) {
       setNote(err instanceof Error ? `Export failed: ${err.message}` : 'Export failed.');
     }
@@ -54,9 +59,13 @@ export function SettingsView() {
   const doImport = async (file: File | undefined) => {
     if (!file) return;
     try {
-      const added = await importConversations(parseExport(JSON.parse(await file.text())));
+      const json: unknown = JSON.parse(await file.text());
+      const added = await importConversations(parseExport(json));
       await loadConversations();
-      setNote(`Imported ${added} chat${added === 1 ? '' : 's'}.`);
+      await loadNotes();
+      const notesAdded = importNotes(parseNotes((json as { notes?: unknown }).notes));
+      const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+      setNote(`Imported ${plural(added, 'chat')}${notesAdded ? ` and ${plural(notesAdded, 'note')}` : ''}.`);
     } catch (err) {
       setNote(err instanceof Error ? err.message : 'Import failed.');
     }

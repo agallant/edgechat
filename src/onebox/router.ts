@@ -24,6 +24,8 @@ export interface ToolSettings {
   currency: boolean;
   dictionary: boolean;
   wikipedia: boolean;
+  /** Answer from the notes you've added, when a question matches them. On-device. */
+  notes: boolean;
 }
 
 export const DEFAULT_TOOLS: ToolSettings = {
@@ -32,6 +34,7 @@ export const DEFAULT_TOOLS: ToolSettings = {
   currency: true,
   dictionary: true,
   wikipedia: true,
+  notes: true,
 };
 
 export type Route =
@@ -93,6 +96,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   currency: 'Currency',
   dictionary: 'Dictionary',
   wikipedia: 'Wikipedia',
+  notes: 'Your notes',
 };
 
 /** Answer a routed message with a tool. (Wikipedia is retrieval for the model; see session.) */

@@ -34,7 +34,14 @@ interface Pending {
   reject: (e: Error) => void;
 }
 
+interface PendingEmbed {
+  onProgress?: (loaded: number, total: number) => void;
+  resolve: (v: Float32Array[]) => void;
+  reject: (e: Error) => void;
+}
+
 let worker: Worker | null = null;
+const embeds = new Map<string, PendingEmbed>();
 const pending = new Map<string, Pending>();
 let loadWaiters: { id: string; backend: Backend; resolve: () => void; reject: (e: Error) => void } | null = null;
 
@@ -56,6 +63,8 @@ function failAll(message: string): void {
   loadWaiters = null;
   for (const p of pending.values()) p.reject(new Error(message));
   pending.clear();
+  for (const p of embeds.values()) p.reject(new Error(message));
+  embeds.clear();
   generating.value = false;
   worker?.terminate();
   worker = null;
@@ -115,6 +124,17 @@ function handle(ev: WorkerEvent): void {
       p?.resolve({ text: p.text, tokens: ev.tokens, seconds: ev.seconds, dropped: ev.dropped, interrupted: ev.interrupted });
       break;
     }
+    case 'embed-progress':
+      embeds.get(ev.id)?.onProgress?.(ev.loaded, ev.total);
+      break;
+    case 'embedded':
+      embeds.get(ev.id)?.resolve(ev.vectors);
+      embeds.delete(ev.id);
+      break;
+    case 'embed-error':
+      embeds.get(ev.id)?.reject(new Error(ev.message));
+      embeds.delete(ev.id);
+      break;
     case 'generate-error': {
       const p = pending.get(ev.id);
       pending.delete(ev.id);
@@ -202,6 +222,27 @@ export function generate(
   return new Promise<GenerationResult>((resolve, reject) => {
     pending.set(id, { text: '', onToken, resolve, reject });
     send({ type: 'generate', id, messages, options });
+  });
+}
+
+/** Sentence embeddings (unit length) for each text. Downloads the embedding model on first use. */
+export function embed(
+  model: string,
+  texts: string[],
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<Float32Array[]> {
+  if (!texts.length) return Promise.resolve([]);
+  const id = crypto.randomUUID();
+  return new Promise<Float32Array[]>((resolve, reject) => {
+    embeds.set(id, { onProgress, resolve, reject });
+    send({
+      type: 'embed',
+      id,
+      model,
+      texts,
+      ortBase: new URL(`${import.meta.env.BASE_URL}ort/`, location.href).href,
+      plainWasm: !!caps.value?.oldSafari,
+    });
   });
 }
 

@@ -11,6 +11,8 @@ import {
   TextStreamer,
   env,
   type DynamicCache,
+  pipeline,
+  type FeatureExtractionPipeline,
   type PreTrainedModel,
   type PreTrainedTokenizer,
   type Tensor,
@@ -215,7 +217,7 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
       max_new_tokens: req.options.maxNewTokens,
       do_sample: sample,
       ...(sample ? { temperature: req.options.temperature, top_p: 0.9 } : {}),
-      repetition_penalty: 1.1,
+      repetition_penalty: req.options.repetitionPenalty ?? 1.1,
       streamer,
       stopping_criteria: stopping,
     });
@@ -226,6 +228,53 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   } finally {
     // A cache passed in to `generate` is left alive for reuse; this one isn't reused.
     await cache?.dispose().catch(() => undefined);
+  }
+}
+
+let extractor: { model: string; run: Promise<FeatureExtractionPipeline> } | null = null;
+
+/**
+ * Embed texts with a small sentence-transformer on the CPU, so it never competes with the chat
+ * model for GPU memory. The model downloads once (about 23 MB) and is cached like the others.
+ */
+async function embed(req: Extract<WorkerRequest, { type: 'embed' }>): Promise<void> {
+  try {
+    if (!extractor || extractor.model !== req.model) {
+      useLocalRuntime(req.ortBase, req.plainWasm);
+      const files = new Map<string, { loaded: number; total: number }>();
+      const run = pipeline('feature-extraction', req.model, {
+        dtype: 'q8',
+        device: 'wasm',
+        progress_callback: (info: { status: string; file?: string; loaded?: number; total?: number }) => {
+          if (info.status !== 'progress' || !info.file) return;
+          files.set(info.file, { loaded: info.loaded ?? 0, total: info.total ?? 0 });
+          let loaded = 0;
+          let total = 0;
+          for (const f of files.values()) {
+            loaded += f.loaded;
+            total += f.total;
+          }
+          post({ type: 'embed-progress', id: req.id, loaded, total });
+        },
+      });
+      extractor = { model: req.model, run };
+      // Forget a failed download so the next request tries again.
+      run.catch(() => {
+        if (extractor?.run === run) extractor = null;
+      });
+    }
+    const fx = await extractor.run;
+    const vectors: Float32Array[] = [];
+    // Small batches keep memory flat on phones.
+    for (let i = 0; i < req.texts.length; i += 16) {
+      const out = await fx(req.texts.slice(i, i + 16), { pooling: 'mean', normalize: true });
+      const [rows = 0, dims = 0] = out.dims;
+      const data = out.data as Float32Array;
+      for (let r = 0; r < rows; r++) vectors.push(data.slice(r * dims, (r + 1) * dims));
+    }
+    post({ type: 'embedded', id: req.id, vectors });
+  } catch (err) {
+    post({ type: 'embed-error', id: req.id, message: errorMessage(err) });
   }
 }
 
@@ -249,10 +298,12 @@ self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
       if (req.type === 'load') await load(req);
       else if (req.type === 'generate') await generate(req);
       else if (req.type === 'unload') await dispose();
+      else if (req.type === 'embed') await embed(req);
     })
     // One failed request must not stop the ones after it.
     .catch((err: unknown) => {
       if (req.type === 'load') post({ type: 'load-error', id: req.id, message: errorMessage(err) });
       else if (req.type === 'generate') post({ type: 'generate-error', id: req.id, message: errorMessage(err) });
+      else if (req.type === 'embed') post({ type: 'embed-error', id: req.id, message: errorMessage(err) });
     });
 });

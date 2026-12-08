@@ -6,7 +6,8 @@ export type ToolId =
   | 'weather'
   | 'currency'
   | 'dictionary'
-  | 'wikipedia';
+  | 'wikipedia'
+  | 'notes';
 
 export interface Source {
   title: string;

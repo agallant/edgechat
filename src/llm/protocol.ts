@@ -11,6 +11,11 @@ export interface GenerationOptions {
   temperature: number;
   /** Tokens the prompt may use; older turns are dropped to fit. */
   contextTokens: number;
+  /**
+   * Discourages repeating tokens (1 = off). It counts the prompt too, so answers that should copy
+   * facts from supplied sources turn it off.
+   */
+  repetitionPenalty?: number;
 }
 
 export type WorkerRequest =
@@ -29,7 +34,16 @@ export type WorkerRequest =
     }
   | { type: 'generate'; id: string; messages: ChatTurn[]; options: GenerationOptions }
   | { type: 'interrupt' }
-  | { type: 'unload' };
+  | { type: 'unload' }
+  | {
+      /** Sentence embeddings for notes search, from a small model that runs beside the chat model. */
+      type: 'embed';
+      id: string;
+      model: string;
+      texts: string[];
+      ortBase: string;
+      plainWasm: boolean;
+    };
 
 export type WorkerEvent =
   | { type: 'progress'; id: string; loaded: number; total: number; file?: string }
@@ -38,4 +52,7 @@ export type WorkerEvent =
   | { type: 'load-error'; id: string; message: string }
   | { type: 'token'; id: string; text: string }
   | { type: 'done'; id: string; tokens: number; seconds: number; dropped: number; interrupted: boolean }
-  | { type: 'generate-error'; id: string; message: string };
+  | { type: 'generate-error'; id: string; message: string }
+  | { type: 'embed-progress'; id: string; loaded: number; total: number }
+  | { type: 'embedded'; id: string; vectors: Float32Array[] }
+  | { type: 'embed-error'; id: string; message: string };

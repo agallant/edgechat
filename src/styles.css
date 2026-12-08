@@ -955,8 +955,11 @@ a {
   font-weight: 600;
 }
 
-.field textarea {
+.field textarea,
+.field input[type='text'] {
   width: 100%;
+  min-height: 44px;
+  color: inherit;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg);
@@ -1350,4 +1353,69 @@ a {
   min-height: 44px;
   padding: 8px 12px;
   text-align: center;
+}
+
+/* ---------- Notes ---------- */
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.panel h2 .count {
+  color: var(--text-faint);
+  font-weight: 400;
+}
+
+.note-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.note-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 4px 0;
+}
+
+.note-list li:first-child {
+  border-top: 0;
+}
+
+.note-list details {
+  flex: 1;
+  min-width: 0;
+}
+
+.note-list summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 0;
+}
+
+.note-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.note-meta {
+  font-size: 0.8125rem;
+  color: var(--text-faint);
+}
+
+.note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 40vh;
+  overflow-y: auto;
+  font-size: 0.875rem;
+  margin: 4px 0 8px;
+  color: var(--text-soft, inherit);
 }

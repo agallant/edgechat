@@ -64,6 +64,13 @@ export const ChipIcon = icon(
     <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
   </>,
 );
+export const NotesIcon = icon(
+  <>
+    <path d="M6 3h9l4 4v14H6z" />
+    <path d="M14 3v5h5M9 13h7M9 17h5" />
+  </>,
+);
+export const UploadIcon = icon(<path d="M12 16V5M7 10l5-5 5 5M5 20h14" />);
 export const DownloadIcon = icon(<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />);
 export const ChevronIcon = icon(<path d="m6 9 6 6 6-6" />);
 export const LockIcon = icon(

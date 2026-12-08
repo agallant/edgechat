@@ -1,10 +1,12 @@
 import { computed, signal } from '@preact/signals';
 import { engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
-import { excerptAnswer, withContext } from '../onebox/prompt';
+import { excerpt, excerptAnswer, withContext } from '../onebox/prompt';
 import { route, runTool, TOOL_LABELS, type Route } from '../onebox/router';
 import type { RetrievedContext } from '../onebox/types';
 import { searchWikipedia } from '../onebox/wikipedia';
+import { detectNotesQuery } from '../notes/intent';
+import { notes, searchNotes } from '../notes/notes';
 import { settings } from '../settings';
 import {
   clearConversations,
@@ -16,6 +18,7 @@ import {
   type ChatMessage,
   type Conversation,
   type ExportFile,
+  type MessageMeta,
 } from './store';
 
 export const conversations = signal<Conversation[]>([]);
@@ -206,15 +209,41 @@ export async function send(text: string): Promise<void> {
   const show = (m: ChatMessage) => (streaming.value = { conversationId: id, message: m });
   const s = settings.value;
   const routed = route(content, s.tools);
-  show({ ...reply, meta: routed ? { tool: routed.tool, status: `${TOOL_LABELS[routed.tool]}…` } : {} });
+  const tool = routed && routed.tool !== 'wikipedia' ? routed : null;
+  const askNotes = !tool && s.tools.notes && notes.value.length > 0;
+  const status = tool ? `${TOOL_LABELS[tool.tool]}…` : askNotes ? 'Searching your notes…' : routed ? 'Wikipedia…' : undefined;
+  show({ ...reply, meta: status ? { tool: tool?.tool ?? (askNotes ? 'notes' : routed?.tool), status } : {} });
   const control = new AbortController();
   replyControl = control;
 
   try {
-    if (routed && routed.tool !== 'wikipedia') {
+    if (tool) {
       // A tool answers by itself, with or without a model.
-      await answerWithTool(reply, routed, control.signal);
-    } else if (routed?.tool === 'wikipedia') {
+      await answerWithTool(reply, tool, control.signal);
+      return finish();
+    }
+    if (askNotes) {
+      const explicit = detectNotesQuery(content);
+      const hits = await unlessStopped(
+        searchNotes(explicit ?? content, {
+          explicit: explicit !== null,
+          semantic: engine.value.kind !== 'loading',
+        }),
+        control.signal,
+      );
+      if (hits.length) {
+        const ctx: RetrievedContext = {
+          tool: 'notes',
+          query: explicit ?? content,
+          passages: hits.map((h) => ({ title: h.title, text: h.text, url: '#notes' })),
+        };
+        const sources = [...new Map(hits.map((h) => [h.noteId, { title: h.title, url: '#notes' }])).values()];
+        await answerFromContext(reply, ctx, { tool: 'notes', sources }, convo.messages, show, control.signal);
+        return finish();
+      }
+      if (explicit !== null) reply.meta = { tool: 'notes', note: 'Nothing in your notes matched this question.' };
+    }
+    if (routed?.tool === 'wikipedia') {
       await answerWithLookup(reply, routed.query, convo.messages, show, control.signal);
     } else if (engine.value.kind === 'ready') {
       await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show);
@@ -226,11 +255,15 @@ export async function send(text: string): Promise<void> {
     if (err instanceof Stopped) reply.meta = { ...reply.meta, interrupted: true };
     else reply.meta = { ...reply.meta, error: err instanceof Error ? err.message : String(err) };
   }
-  if (replyControl === control) replyControl = null;
-  streaming.value = null;
-  const latest = conversations.value.find((c) => c.id === id);
-  // The chat may have been deleted while the reply was being written.
-  if (latest) upsert({ ...latest, updatedAt: Date.now(), messages: [...latest.messages, reply] });
+  finish();
+
+  function finish(): void {
+    if (replyControl === control) replyControl = null;
+    streaming.value = null;
+    const latest = conversations.value.find((c) => c.id === id);
+    // The chat may have been deleted while the reply was being written.
+    if (latest) upsert({ ...latest, updatedAt: Date.now(), messages: [...latest.messages, reply] });
+  }
 }
 
 async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wikipedia' }>, signal: AbortSignal): Promise<void> {
@@ -254,7 +287,6 @@ async function answerWithLookup(
   show: (m: ChatMessage) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const s = settings.value;
   let ctx: RetrievedContext | null = null;
   let note: string | undefined;
   reply.meta = { tool: 'wikipedia' };
@@ -268,21 +300,42 @@ async function answerWithLookup(
   }
   const sources = ctx?.passages.map((p) => ({ title: `${p.title} — Wikipedia`, url: p.url }));
   const meta = { tool: 'wikipedia' as const, sources: sources?.length ? sources : undefined, note };
-
-  if (engine.value.kind !== 'ready') {
-    const excerpt = ctx ? excerptAnswer(ctx) : null;
-    reply.content = excerpt ?? `${note ?? ''}\n\n${NO_MODEL}`.trim();
-    reply.meta = { ...meta, note: excerpt ? note : undefined };
-    return;
-  }
-  if (signal.aborted) throw new Stopped();
-  reply.meta = meta;
-  show({ ...reply, meta: { ...meta, status: 'Writing an answer from the sources…' } });
-  const turns = toTurns(s.systemPrompt, history);
-  await answerWithModel(reply, ctx ? withContext(turns, [ctx]) : turns, show);
+  await answerFromContext(reply, ctx, meta, history, show, signal);
 }
 
-async function answerWithModel(reply: ChatMessage, turns: ChatTurn[], show: (m: ChatMessage) => void): Promise<void> {
+/** Answer from retrieved passages: with the model when one is loaded, else with an excerpt. */
+async function answerFromContext(
+  reply: ChatMessage,
+  ctx: RetrievedContext | null,
+  meta: MessageMeta,
+  history: ChatMessage[],
+  show: (m: ChatMessage) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  if (engine.value.kind !== 'ready') {
+    const excerpt = ctx ? excerptAnswer(ctx, ctx.tool === 'notes') : null;
+    reply.content = excerpt ?? `${meta.note ?? ''}\n\n${NO_MODEL}`.trim();
+    reply.meta = { ...meta, note: excerpt ? meta.note : undefined };
+    return;
+  }
+  // Stopped while searching: don't start generating once the search returns.
+  if (signal.aborted) throw new Stopped();
+  // Small models can garble what they read, so show the matching lines from a note as written.
+  const quote = ctx?.tool === 'notes' ? excerpt(ctx, true) : null;
+  reply.meta = quote ? { ...meta, note: `From “${quote.title}”: ${quote.text}` } : meta;
+  show({ ...reply, meta: { ...reply.meta, status: 'Writing an answer from the sources…' } });
+  const turns = toTurns(settings.value.systemPrompt, history);
+  // Answering from sources wants precision more than variety, and must be free to copy from them.
+  const sampling = { temperature: Math.min(settings.value.temperature, 0.3), repetitionPenalty: 1 };
+  await answerWithModel(reply, ctx ? withContext(turns, [ctx]) : turns, show, sampling);
+}
+
+async function answerWithModel(
+  reply: ChatMessage,
+  turns: ChatTurn[],
+  show: (m: ChatMessage) => void,
+  sampling: { temperature?: number; repetitionPenalty?: number } = {},
+): Promise<void> {
   const state = engine.value;
   if (state.kind !== 'ready') return;
   const s = settings.value;
@@ -293,7 +346,12 @@ async function answerWithModel(reply: ChatMessage, turns: ChatTurn[], show: (m: 
   try {
     const result = await generate(
       turns,
-      { maxNewTokens: s.maxNewTokens, temperature: s.temperature, contextTokens },
+      {
+        maxNewTokens: s.maxNewTokens,
+        temperature: sampling.temperature ?? s.temperature,
+        repetitionPenalty: sampling.repetitionPenalty,
+        contextTokens,
+      },
       (partial) => show({ ...reply, content: partial, meta: base }),
     );
     reply.content = result.text.trim();
