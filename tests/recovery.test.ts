@@ -1,0 +1,164 @@
+import 'fake-indexeddb/auto';
+import { signal } from '@preact/signals';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Conversation } from '../src/chat/store';
+
+const llm = vi.hoisted(() => ({ generate: vi.fn(), interrupt: vi.fn() }));
+
+vi.mock('../src/llm/engine', () => ({
+  engine: signal({ kind: 'ready', modelId: 'm', contextLimit: 2048 }),
+  loadedModel: signal({ name: 'Test model' }),
+  generate: llm.generate,
+  interrupt: llm.interrupt,
+}));
+
+class MemoryStorage {
+  private items = new Map<string, string>();
+  getItem(k: string) {
+    return this.items.get(k) ?? null;
+  }
+  setItem(k: string, v: string) {
+    this.items.set(k, v);
+  }
+  removeItem(k: string) {
+    this.items.delete(k);
+  }
+}
+
+const KEY = 'edgechat:reply-draft';
+const storage = () => (globalThis as unknown as { localStorage: MemoryStorage }).localStorage;
+
+beforeEach(async () => {
+  (globalThis as unknown as { localStorage: MemoryStorage }).localStorage = new MemoryStorage();
+  vi.resetModules();
+  llm.generate.mockReset();
+  const { clearConversations } = await import('../src/chat/store');
+  await clearConversations();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function convo(id: string): Conversation {
+  return {
+    id,
+    title: 'Telephone',
+    createdAt: 1,
+    updatedAt: 1,
+    messages: [{ id: 'u1', role: 'user', content: 'who invented the telephone?', createdAt: 1 }],
+  };
+}
+
+const draft = (conversationId: string, messageId: string, content: string) =>
+  JSON.stringify({
+    conversationId,
+    savedAt: 5,
+    message: { id: messageId, role: 'assistant', content, createdAt: 2, meta: { model: 'Test model', tool: 'wikipedia' } },
+  });
+
+describe('reply recovery', () => {
+  it('keeps the streaming reply on the device while it is written', async () => {
+    let push: ((s: string) => void) | null = null;
+    let done: (() => void) | null = null;
+    llm.generate.mockImplementation(
+      (_t: unknown, _o: unknown, onToken: (s: string) => void) =>
+        new Promise((resolve) => {
+          push = onToken;
+          done = () => resolve({ text: 'Alexander Graham Bell.', tokens: 5, seconds: 1, interrupted: false });
+        }),
+    );
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    const sent = session.send('tell me a story');
+    await vi.waitFor(() => expect(push).not.toBeNull());
+    push!('Alexander');
+    // Written straight away the first time, then at most once a second.
+    await vi.waitFor(() => expect(JSON.parse(storage().getItem(KEY)!).message.content).toBe('Alexander'));
+    done!();
+    await sent;
+    // Gone once the finished reply is stored with its chat.
+    await vi.waitFor(() => expect(storage().getItem(KEY)).toBeNull());
+    expect(session.active.value?.messages.at(-1)?.content).toBe('Alexander Graham Bell.');
+  });
+
+  it('puts back a reply cut off by a crash, marked as such', async () => {
+    const { saveConversation, listConversations } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    storage().setItem(KEY, draft('c1', 'a1', 'The telephone was'));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    const reply = session.conversations.value[0]?.messages.at(-1);
+    expect(reply?.id).toBe('a1');
+    expect(reply?.content).toBe('The telephone was');
+    expect(reply?.meta?.interrupted).toBe(true);
+    expect(reply?.meta?.note).toBe(session.CUT_OFF);
+    expect(reply?.meta?.tool).toBe('wikipedia');
+    await vi.waitFor(() => expect(storage().getItem(KEY)).toBeNull());
+    // Stored, so it's there after the next reload too.
+    expect((await listConversations())[0]?.messages.at(-1)?.id).toBe('a1');
+  });
+
+  it('recovers a reply that crashed before writing anything, so the attempt shows', async () => {
+    const { saveConversation } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    storage().setItem(KEY, draft('c1', 'a1', ''));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    const reply = session.conversations.value[0]?.messages.at(-1);
+    expect(reply?.role).toBe('assistant');
+    expect(reply?.meta?.note).toBe(session.CUT_OFF);
+    // An empty reply isn't sent back to the model.
+    expect(session.toTurns('', session.conversations.value[0]!.messages)).toHaveLength(1);
+  });
+
+  it('does not add a reply twice when it was saved just before the page closed', async () => {
+    const { saveConversation } = await import('../src/chat/store');
+    const c = convo('c1');
+    c.messages.push({ id: 'a1', role: 'assistant', content: 'Bell.', createdAt: 2 });
+    await saveConversation(c);
+    storage().setItem(KEY, draft('c1', 'a1', 'Be'));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    expect(session.conversations.value[0]?.messages).toHaveLength(2);
+    expect(session.conversations.value[0]?.messages[1]?.content).toBe('Bell.');
+    expect(storage().getItem(KEY)).toBeNull();
+  });
+
+  it('drops a draft whose chat was deleted', async () => {
+    storage().setItem(KEY, draft('gone', 'a1', 'text'));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    expect(session.conversations.value).toHaveLength(0);
+    expect(storage().getItem(KEY)).toBeNull();
+  });
+
+  it('ignores a malformed draft', async () => {
+    storage().setItem(KEY, '{"conversationId":1}');
+    const session = await import('../src/chat/session');
+    await expect(session.loadConversations()).resolves.toBeUndefined();
+    expect(session.conversations.value).toHaveLength(0);
+  });
+});
+
+describe('DraftWriter', () => {
+  it('writes the first update at once, then the latest text at most once a second', async () => {
+    vi.useFakeTimers();
+    const { DraftWriter, readDraft } = await import('../src/chat/draft');
+    const w = new DraftWriter('c1', 1000);
+    const msg = (content: string) => ({ id: 'a1', role: 'assistant' as const, content, createdAt: 1, meta: { status: 'Thinking…' } });
+    w.update(msg('a'));
+    expect(readDraft()?.message.content).toBe('a');
+    expect(readDraft()?.message.meta?.status).toBeUndefined();
+    w.update(msg('ab'));
+    w.update(msg('abc'));
+    expect(readDraft()?.message.content).toBe('a');
+    vi.advanceTimersByTime(1000);
+    expect(readDraft()?.message.content).toBe('abc');
+    w.update(msg('abcd'));
+    w.close();
+    vi.advanceTimersByTime(2000);
+    // Closed: the pending write is dropped, so a finished reply's draft isn't written again.
+    expect(readDraft()?.message.content).toBe('abc');
+  });
+});
