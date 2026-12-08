@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getExchange } from '../src/onebox/currency';
 import { getDefinition } from '../src/onebox/dictionary';
 import { excerptAnswer, withContext } from '../src/onebox/prompt';
-import { AmbiguousPlace, geocode, getWeather } from '../src/onebox/weather';
+import { AmbiguousPlace, detectWeather, geocode, getWeather } from '../src/onebox/weather';
 import { searchWikipedia } from '../src/onebox/wikipedia';
 
 function mockFetch(routes: Record<string, unknown | ((url: string) => Response)>) {
@@ -97,6 +97,34 @@ describe('weather', () => {
     const weather = getWeather({ place: 'Springfield, US', day: 'now' });
     await expect(weather).rejects.toThrow('"Springfield, US" could be Springfield, Missouri, United States; Springfield, Illinois');
     expect(calls[0]?.endsWith('name=springfield')).toBe(true);
+  });
+
+  it('takes an offered county option back through the weather route', async () => {
+    const fairviews = {
+      results: [
+        { name: 'Fairview', latitude: 35.9, longitude: -87.1, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Williamson' },
+        { name: 'Fairview', latitude: 36.3, longitude: -83.5, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Union' },
+      ],
+    };
+    const calls = mockFetch({
+      'geocoding-api': fairviews,
+      'api.open-meteo.com': {
+        current: { temperature_2m: 5, apparent_temperature: 3, relative_humidity_2m: 70, wind_speed_10m: 8, weather_code: 0 },
+        current_units: { temperature_2m: '°F', wind_speed_10m: 'mph' },
+        daily: { time: ['2026-12-08'], weather_code: [0], temperature_2m_max: [9], temperature_2m_min: [1], precipitation_probability_max: [0] },
+      },
+    });
+    const asked = detectWeather('weather in Fairview, TN');
+    const err = await getWeather({ place: asked?.place ?? null, day: 'now' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AmbiguousPlace);
+    const option = (err as AmbiguousPlace).options.find((o) => o.includes('Union'));
+    expect(option).toBe('Fairview, Union, Tennessee, United States');
+    const followUp = detectWeather(`weather in ${option}`);
+    expect(followUp?.place).toBe('fairview, union, tennessee, united states');
+    calls.length = 0;
+    const a = await getWeather({ place: followUp?.place ?? null, day: 'now' });
+    expect(calls.find((c) => c.startsWith('https://api.open-meteo.com/'))).toContain('latitude=36.3');
+    expect(a.card?.label).toContain('Fairview');
   });
 
   it('says so when a place is unknown', async () => {
