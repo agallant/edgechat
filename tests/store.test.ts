@@ -1,0 +1,93 @@
+import 'fake-indexeddb/auto';
+import { describe, expect, it } from 'vitest';
+import { repoFromUrl, formatBytes } from '../src/llm/cache';
+import { toTurns } from '../src/chat/session';
+import {
+  exportAll,
+  importConversations,
+  listConversations,
+  parseExport,
+  saveConversation,
+  titleFrom,
+  type Conversation,
+} from '../src/chat/store';
+import { DEFAULTS, parseSettings } from '../src/settings';
+
+const convo = (id: string, updatedAt: number): Conversation => ({
+  id,
+  title: id,
+  createdAt: 1,
+  updatedAt,
+  messages: [{ id: `${id}-m`, role: 'user', content: 'hi', createdAt: 1 }],
+});
+
+describe('conversation store', () => {
+  it('lists newest first and round-trips through export/import', async () => {
+    await saveConversation(convo('a', 10));
+    await saveConversation(convo('b', 20));
+    expect((await listConversations()).map((c) => c.id)).toEqual(['b', 'a']);
+
+    const file = JSON.parse(JSON.stringify(await exportAll()));
+    expect(parseExport(file)).toHaveLength(2);
+    // Same data again: nothing newer, nothing added.
+    expect(await importConversations(parseExport(file))).toBe(0);
+    expect(await importConversations([convo('a', 30), convo('c', 5)])).toBe(2);
+    expect((await listConversations()).map((c) => c.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('rejects files that are not EdgeChat exports and skips malformed entries', () => {
+    expect(() => parseExport({ hello: 1 })).toThrow();
+    expect(parseExport({ app: 'edgechat', conversations: [convo('ok', 1), { id: 3 }] })).toHaveLength(1);
+  });
+
+  it('makes short titles', () => {
+    expect(titleFrom('  Hello there\nsecond line')).toBe('Hello there');
+    expect(titleFrom('')).toBe('New chat');
+    const t = titleFrom('Please write a detailed comparison of every sorting algorithm you know');
+    expect(t.length).toBeLessThanOrEqual(49);
+    expect(t.endsWith('…')).toBe(true);
+  });
+});
+
+describe('toTurns', () => {
+  it('adds the system prompt and skips failed or empty replies', () => {
+    const turns = toTurns('Be nice', [
+      { id: '1', role: 'user', content: 'q1', createdAt: 1 },
+      { id: '2', role: 'assistant', content: '', createdAt: 2, meta: { error: 'boom' } },
+      { id: '3', role: 'user', content: 'q2', createdAt: 3 },
+    ]);
+    expect(turns).toEqual([
+      { role: 'system', content: 'Be nice' },
+      { role: 'user', content: 'q1' },
+      { role: 'user', content: 'q2' },
+    ]);
+    expect(toTurns('  ', [])).toEqual([]);
+  });
+});
+
+describe('settings', () => {
+  it('falls back to defaults and clamps bad values', () => {
+    expect(parseSettings(null)).toEqual(DEFAULTS);
+    expect(parseSettings('not json')).toEqual(DEFAULTS);
+    const s = parseSettings(JSON.stringify({ temperature: 9, maxNewTokens: 'x', theme: 'neon', lastModelId: 'm' }));
+    expect(s.temperature).toBe(1.5);
+    expect(s.maxNewTokens).toBe(DEFAULTS.maxNewTokens);
+    expect(s.theme).toBe('system');
+    expect(s.lastModelId).toBe('m');
+  });
+});
+
+describe('model cache helpers', () => {
+  it('maps cached Hub URLs to repo ids', () => {
+    expect(repoFromUrl('https://huggingface.co/onnx-community/Qwen3-0.6B-ONNX/resolve/main/onnx/model_q4f16.onnx')).toBe(
+      'onnx-community/Qwen3-0.6B-ONNX',
+    );
+    expect(repoFromUrl('http://localhost/edgechat/ort/ort-wasm-simd-threaded.wasm')).toBeNull();
+  });
+
+  it('formats sizes', () => {
+    expect(formatBytes(1_500_000_000)).toBe('1.5 GB');
+    expect(formatBytes(136_000_000)).toBe('136 MB');
+    expect(formatBytes(900)).toBe('900 B');
+  });
+});

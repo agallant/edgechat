@@ -1,0 +1,41 @@
+import { useEffect } from 'preact/hooks';
+import { loadConversations } from '../chat/session';
+import { findModel } from '../llm/catalog';
+import { engine, initCaps, loadModel, modelRequests, planForDevice } from '../llm/engine';
+import { downloaded, refreshLibrary } from '../llm/library';
+import { settings } from '../settings';
+import { ChatView } from './ChatView';
+import { ModelsView } from './ModelsView';
+import { view } from './nav';
+import { SettingsView } from './SettingsView';
+import { Sidebar } from './Sidebar';
+import { UpdatePrompt } from './UpdatePrompt';
+
+async function start(): Promise<void> {
+  const picked = modelRequests();
+  const [, c] = await Promise.all([loadConversations(), initCaps(), refreshLibrary()]);
+  // Bring back the last model automatically, but only if it's fully on the device and the person
+  // hasn't already picked one while we were checking.
+  const { lastModelId, preferCpu } = settings.value;
+  const model = lastModelId ? findModel(lastModelId) : undefined;
+  const plan = model ? planForDevice(model, c, preferCpu) : null;
+  const ready = model && plan && downloaded.value.get(model.id)?.complete.includes(plan.variant.dtype);
+  if (model && ready && modelRequests() === picked && engine.value.kind === 'idle') {
+    loadModel(model.id, preferCpu).catch(() => undefined);
+  }
+}
+
+export function App() {
+  useEffect(() => {
+    void start();
+  }, []);
+
+  const v = view.value;
+  return (
+    <div class="app">
+      <Sidebar />
+      <main class="main">{v === 'models' ? <ModelsView /> : v === 'settings' ? <SettingsView /> : <ChatView />}</main>
+      <UpdatePrompt />
+    </div>
+  );
+}
