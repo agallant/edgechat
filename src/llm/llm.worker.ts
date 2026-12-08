@@ -10,8 +10,10 @@ import {
   InterruptableStoppingCriteria,
   TextStreamer,
   env,
+  type DynamicCache,
   type PreTrainedModel,
   type PreTrainedTokenizer,
+  type Tensor,
 } from '@huggingface/transformers';
 import { fitToBudget } from '../chat/context';
 import type { Backend } from './device';
@@ -122,6 +124,53 @@ function countTokens(messages: ChatTurn[]): number {
   return ids.length;
 }
 
+/**
+ * The most prompt tokens run through the model in one step. Smaller chunks save little more
+ * memory (the rest is the runtime's own working set) and slow the first token down.
+ */
+const PREFILL_CHUNK = 256;
+
+/**
+ * Run all but the last prompt token through the model in chunks, and return the filled cache.
+ *
+ * The exported models have no `num_logits_to_keep` input, so a forward pass returns logits for
+ * every token it's given, and the runtime sizes its buffers for the whole pass. With Qwen3's
+ * 152k-token vocabulary, a question with Wikipedia passages (about 600 tokens) took peak memory
+ * from 1.2 GB to 3.4 GB in one go, enough for iOS Safari to kill the page. In chunks it peaked
+ * at 2.4 GB, and a prompt twice as long at 2.9 GB instead of 4.2 GB.
+ *
+ * Each chunk goes through `generate` with one new token: it only runs the tokens the cache hasn't
+ * seen and stops before the sampled token reaches the cache, so the cache holds exactly the
+ * prompt so far. Returns null for short prompts, and when Stop was pressed meanwhile.
+ */
+async function prefill(m: PreTrainedModel, inputs: { input_ids: Tensor; attention_mask: Tensor }): Promise<DynamicCache | null> {
+  const n = inputs.input_ids.dims.at(-1) ?? 0;
+  if (n <= PREFILL_CHUNK + 1) return null;
+  let cache: DynamicCache | null = null;
+  let done = false;
+  try {
+    for (let end = Math.min(PREFILL_CHUNK, n - 1); ; end = Math.min(end + PREFILL_CHUNK, n - 1)) {
+      const out = (await m.generate({
+        input_ids: inputs.input_ids.slice(null, [0, end]),
+        attention_mask: inputs.attention_mask.slice(null, [0, end]),
+        ...(cache ? { past_key_values: cache } : {}),
+        max_new_tokens: 1,
+        do_sample: false,
+        return_dict_in_generate: true,
+      })) as unknown as { past_key_values: DynamicCache };
+      cache = out.past_key_values;
+      if (stopping.interrupted) return null;
+      if (end >= n - 1) {
+        done = true;
+        return cache;
+      }
+    }
+  } finally {
+    // Stopped or failed partway: the cache is ours to release. Once returned, the caller owns it.
+    if (!done) await cache?.dispose().catch(() => undefined);
+  }
+}
+
 async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Promise<void> {
   if (!tokenizer || !model) {
     post({ type: 'generate-error', id: req.id, message: 'No model is loaded.' });
@@ -144,6 +193,7 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
     },
   });
 
+  let cache: DynamicCache | null = null;
   try {
     // The chat template can throw (some templates reject unusual turn orders), so it runs in here too.
     const { messages, dropped } = fitToBudget(req.messages, req.options.contextTokens, countTokens);
@@ -153,8 +203,15 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
       ...templateVars(),
     });
     const sample = req.options.temperature > 0;
+    cache = await prefill(model, inputs as unknown as { input_ids: Tensor; attention_mask: Tensor });
+    if (stopping.interrupted) {
+      post({ type: 'done', id: req.id, tokens: 0, seconds: 0, dropped, interrupted: true });
+      return;
+    }
     await model.generate({
       ...inputs,
+      // With the prompt already in the cache, only its last token is run here.
+      ...(cache ? { past_key_values: cache } : {}),
       max_new_tokens: req.options.maxNewTokens,
       do_sample: sample,
       ...(sample ? { temperature: req.options.temperature, top_p: 0.9 } : {}),
@@ -166,6 +223,9 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
     post({ type: 'done', id: req.id, tokens, seconds, dropped, interrupted: stopping.interrupted });
   } catch (err) {
     post({ type: 'generate-error', id: req.id, message: errorMessage(err) });
+  } finally {
+    // A cache passed in to `generate` is left alive for reuse; this one isn't reused.
+    await cache?.dispose().catch(() => undefined);
   }
 }
 
