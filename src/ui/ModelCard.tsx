@@ -1,7 +1,7 @@
 import type { CatalogModel } from '../llm/catalog';
 import { formatBytes } from '../llm/cache';
-import { planFor, rateModel, type DeviceCaps } from '../llm/device';
-import { caps, engine, loadModel } from '../llm/engine';
+import { rateModel, type DeviceCaps } from '../llm/device';
+import { caps, engine, loadModel, planForDevice } from '../llm/engine';
 import { downloaded, refreshLibrary, removeModel } from '../llm/library';
 import { settings, updateSettings } from '../settings';
 import { DownloadIcon, TrashIcon } from './icons';
@@ -21,7 +21,7 @@ export async function useModel(id: string): Promise<void> {
 export function ModelCard({ model, recommended }: { model: CatalogModel; recommended?: boolean }) {
   const c = caps.value as DeviceCaps | null;
   const preferCpu = settings.value.preferCpu;
-  const plan = c ? planFor(model, c, preferCpu) : null;
+  const plan = c ? planForDevice(model, c, preferCpu) : null;
   const fit = c ? rateModel(model, c, preferCpu) : 'good';
   const cached = downloaded.value.get(model.id);
   // Files from an interrupted download take space but can't run offline until they're finished.

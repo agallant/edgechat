@@ -41,18 +41,77 @@ function writeComplete(all: Record<string, string[]>): void {
   }
 }
 
-/** Record that a model's weights in this dtype are fully cached (called once it has loaded). */
-export function markComplete(id: string, dtype: string): void {
+/** The file-name suffix transformers.js uses for each dtype's weights, e.g. onnx/model_q4f16.onnx. */
+const WEIGHT_SUFFIX: Record<string, string> = {
+  q4f16: '_q4f16',
+  q8: '_quantized',
+  q4: '_q4',
+  fp16: '_fp16',
+  int8: '_int8',
+  uint8: '_uint8',
+  bnb4: '_bnb4',
+};
+
+/** Whether Cache Storage holds the weight file for this model and dtype. */
+async function weightsCached(id: string, dtype: string): Promise<boolean> {
+  const cache = await openCache();
+  if (!cache) return false;
+  const suffix = WEIGHT_SUFFIX[dtype] ?? '';
+  return (await cache.keys()).some((req) => {
+    if (repoFromUrl(req.url) !== id) return false;
+    const file = new URL(req.url).pathname.split('/').pop() ?? '';
+    return req.url.includes('/onnx/') && file.endsWith(`${suffix}.onnx`);
+  });
+}
+
+/**
+ * Record that a model's weights in this dtype are fully cached, once it has loaded. transformers.js
+ * carries on when a cache write fails, so a model can load without being stored: check first.
+ */
+export async function markComplete(id: string, dtype: string): Promise<boolean> {
+  if (!(await weightsCached(id, dtype))) return false;
   const all = readComplete();
   const list = all[id] ?? [];
   if (!list.includes(dtype)) all[id] = [...list, dtype];
   writeComplete(all);
+  return true;
+}
+
+const GPU_FAILED_KEY = 'edgechat:gpu-failed';
+
+function readGpuFailed(): string[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(GPU_FAILED_KEY) ?? '[]');
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Models whose GPU start failed here and that ran on the CPU instead; they go straight to the CPU next time. */
+export function gpuFailed(id: string): boolean {
+  return readGpuFailed().includes(id);
+}
+
+export function markGpuFailed(id: string): void {
+  const list = readGpuFailed();
+  if (list.includes(id)) return;
+  try {
+    localStorage.setItem(GPU_FAILED_KEY, JSON.stringify([...list, id]));
+  } catch {
+    // Not remembered: the next load just tries the GPU again.
+  }
 }
 
 function forgetComplete(id: string): void {
   const all = readComplete();
   delete all[id];
   writeComplete(all);
+  try {
+    localStorage.setItem(GPU_FAILED_KEY, JSON.stringify(readGpuFailed().filter((x) => x !== id)));
+  } catch {
+    // Ignore: worst case the model skips the GPU after being downloaded again.
+  }
 }
 
 /** The repo id a cached Hub URL belongs to, or null for anything else (e.g. the ORT runtime). */

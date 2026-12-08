@@ -5,7 +5,6 @@ import { settings } from '../settings';
 import {
   clearConversations,
   deleteConversation,
-  exportAll,
   exportFile,
   listConversations,
   saveConversation,
@@ -20,40 +19,58 @@ export const activeId = signal<string | null>(null);
 /** The assistant message currently streaming, rendered live without saving every token. */
 export const streaming = signal<{ conversationId: string; message: ChatMessage } | null>(null);
 
-/**
- * Set when the browser won't store chats (IndexedDB blocked or full). Chats then live only in
- * memory, so the UI warns that they'll be gone after closing and points to Export.
- */
-export const saveError = signal<string | null>(null);
+/** Chats whose latest save or delete failed, by id. Cleared when a later one succeeds. */
+const failed = signal<ReadonlySet<string>>(new Set());
+/** IndexedDB couldn't even be opened (e.g. some private modes): chats live in memory only. */
+const storageDown = signal(false);
 
-const UNSAVED = "Chats can't be saved on this device right now, so they'll be gone when EdgeChat closes. Export them from Settings to keep them.";
+/**
+ * Set while some chats aren't safely stored. Chats then live only in memory, so the UI warns that
+ * they'll be gone after closing and points to Export.
+ */
+export const saveError = computed(() =>
+  storageDown.value || failed.value.size > 0
+    ? "Some chats couldn't be saved on this device, so they'll be gone when EdgeChat closes. Export them from Settings to keep them."
+    : null,
+);
 
 export const active = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
 
 export async function loadConversations(): Promise<void> {
   try {
     conversations.value = await listConversations();
+    storageDown.value = false;
   } catch {
-    // IndexedDB unavailable (e.g. some private modes): chats live in memory only.
-    saveError.value = UNSAVED;
+    storageDown.value = true;
   }
 }
 
-function persist(op: Promise<void>): void {
+function markFailed(id: string, isFailed: boolean): void {
+  if (failed.value.has(id) === isFailed) return;
+  const next = new Set(failed.value);
+  if (isFailed) next.add(id);
+  else next.delete(id);
+  failed.value = next;
+}
+
+// Only the latest save or delete of a chat decides whether it's stored, whatever order they settle in.
+const latestOp = new Map<string, number>();
+let opCount = 0;
+
+function persist(id: string, op: Promise<void>): void {
+  const mine = ++opCount;
+  latestOp.set(id, mine);
   op.then(
-    () => {
-      saveError.value = null;
-    },
-    () => {
-      saveError.value = UNSAVED;
-    },
+    () => latestOp.get(id) === mine && markFailed(id, false),
+    () => latestOp.get(id) === mine && markFailed(id, true),
   );
 }
 
-function upsert(c: Conversation): void {
+/** Put a chat in memory (newest first) and save it. */
+export function upsert(c: Conversation): void {
   const others = conversations.value.filter((x) => x.id !== c.id);
   conversations.value = [c, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
-  persist(saveConversation(c));
+  persist(c.id, saveConversation(c));
 }
 
 export function newChat(): void {
@@ -65,27 +82,30 @@ export async function removeConversation(id: string): Promise<void> {
   if (streaming.value?.conversationId === id) interrupt();
   conversations.value = conversations.value.filter((c) => c.id !== id);
   if (activeId.value === id) activeId.value = null;
-  persist(deleteConversation(id));
+  persist(id, deleteConversation(id));
 }
 
 /**
  * Delete every chat. Memory is cleared first, so a reply that finishes meanwhile finds its chat
- * gone and isn't saved again after the store is wiped.
+ * gone and isn't saved again after the store is wiped. Rejects if the stored copies couldn't be
+ * deleted (they would come back on reload), so the caller can say so and offer a retry.
  */
 export async function removeAllConversations(): Promise<void> {
   if (streaming.value) interrupt();
   conversations.value = [];
   activeId.value = null;
-  await clearConversations().catch(() => undefined);
+  latestOp.clear();
+  failed.value = new Set();
+  if (storageDown.value) return;
+  await clearConversations();
 }
 
-/** Everything to export: from storage, or from memory when storage isn't working. */
-export async function exportChats(): Promise<ExportFile> {
-  try {
-    return await exportAll();
-  } catch {
-    return exportFile(conversations.value);
-  }
+/**
+ * Everything to export, from memory: it holds every chat loaded from storage plus every change
+ * since, including any that failed to save.
+ */
+export function exportChats(): ExportFile {
+  return exportFile(conversations.value);
 }
 
 function message(role: ChatMessage['role'], content: string): ChatMessage {

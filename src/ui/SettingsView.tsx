@@ -21,7 +21,7 @@ export function SettingsView() {
 
   const doExport = async () => {
     try {
-      download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, await exportChats());
+      download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, exportChats());
       setNote('Exported your chats.');
     } catch (err) {
       setNote(err instanceof Error ? `Export failed: ${err.message}` : 'Export failed.');
@@ -41,8 +41,13 @@ export function SettingsView() {
 
   const doClear = async () => {
     if (!confirm('Delete all chats on this device? This cannot be undone.')) return;
-    await removeAllConversations();
-    setNote('All chats deleted.');
+    try {
+      await removeAllConversations();
+      setNote('All chats deleted.');
+    } catch (err) {
+      const why = err instanceof Error ? ` (${err.message})` : '';
+      setNote(`Couldn't delete the chats stored on this device${why}. They may come back after a reload. Try again.`);
+    }
   };
 
   return (

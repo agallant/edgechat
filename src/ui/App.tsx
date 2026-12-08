@@ -1,8 +1,7 @@
 import { useEffect } from 'preact/hooks';
 import { loadConversations } from '../chat/session';
 import { findModel } from '../llm/catalog';
-import { planFor } from '../llm/device';
-import { engine, initCaps, loadModel } from '../llm/engine';
+import { engine, initCaps, loadModel, planForDevice } from '../llm/engine';
 import { downloaded, refreshLibrary } from '../llm/library';
 import { settings } from '../settings';
 import { ChatView } from './ChatView';
@@ -18,7 +17,7 @@ async function start(): Promise<void> {
   // hasn't already picked one while we were checking.
   const { lastModelId, preferCpu } = settings.value;
   const model = lastModelId ? findModel(lastModelId) : undefined;
-  const plan = model ? planFor(model, c, preferCpu) : null;
+  const plan = model ? planForDevice(model, c, preferCpu) : null;
   const ready = model && plan && downloaded.value.get(model.id)?.complete.includes(plan.variant.dtype);
   if (model && ready && engine.value.kind === 'idle') {
     loadModel(model.id, preferCpu).catch(() => undefined);

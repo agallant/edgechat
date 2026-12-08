@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { activeId, conversations, newChat, removeConversation } from '../chat/session';
 import { ChipIcon, CloseIcon, PlusIcon, SettingsIcon, TrashIcon } from './icons';
 import { go, sidebarOpen } from './nav';
@@ -22,8 +22,20 @@ const DRAWER = '(max-width: 899px)';
  * Escape closes it, and focus returns to where it was. On wide screens it's plain navigation.
  */
 function useDrawerFocus(open: boolean, first: { current: HTMLButtonElement | null }) {
+  const [narrow, setNarrow] = useState(() => matchMedia(DRAWER).matches);
   useEffect(() => {
-    if (!open || !matchMedia(DRAWER).matches) return;
+    const mq = matchMedia(DRAWER);
+    const onChange = () => {
+      setNarrow(mq.matches);
+      // Widening (say, rotating a tablet) shows the sidebar as plain navigation: drop the drawer state.
+      if (!mq.matches) sidebarOpen.value = false;
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!open || !narrow) return;
     const previous = document.activeElement as HTMLElement | null;
     const main = document.querySelector<HTMLElement>('main.main');
     main?.setAttribute('inert', '');
@@ -37,7 +49,7 @@ function useDrawerFocus(open: boolean, first: { current: HTMLButtonElement | nul
       main?.removeAttribute('inert');
       if (previous?.isConnected) previous.focus();
     };
-  }, [open, first]);
+  }, [open, narrow, first]);
 }
 
 export function Sidebar() {
