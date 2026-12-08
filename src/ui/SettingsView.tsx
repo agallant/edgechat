@@ -21,7 +21,7 @@ export function SettingsView() {
 
   const doExport = async () => {
     try {
-      download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, exportChats());
+      download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, await exportChats());
       setNote('Exported your chats.');
     } catch (err) {
       setNote(err instanceof Error ? `Export failed: ${err.message}` : 'Export failed.');

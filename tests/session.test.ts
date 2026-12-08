@@ -1,7 +1,11 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const store = vi.hoisted(() => ({ failSave: new Set<string>(), failClear: false }));
+const store = vi.hoisted(() => ({
+  failSave: new Set<string>(),
+  failClear: false,
+  stored: [] as { id: string; title: string; createdAt: number; updatedAt: number; messages: never[] }[],
+}));
 
 vi.mock('../src/chat/store', async (orig) => {
   const real = await orig<typeof import('../src/chat/store')>();
@@ -14,11 +18,12 @@ vi.mock('../src/chat/store', async (orig) => {
     clearConversations: async () => {
       if (store.failClear) throw new Error('blocked');
     },
-    listConversations: async () => [],
+    listConversations: async () => store.stored,
   };
 });
 
 const session = await import('../src/chat/session');
+await session.loadConversations();
 
 const convo = (id: string) => ({ id, title: id, createdAt: 1, updatedAt: 1, messages: [] });
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -27,6 +32,7 @@ describe('chat persistence', () => {
   beforeEach(async () => {
     store.failSave.clear();
     store.failClear = false;
+    store.stored = [];
     await session.removeAllConversations();
   });
 
@@ -48,7 +54,7 @@ describe('chat persistence', () => {
   it('exports what is in memory, including unsaved chats', async () => {
     store.failSave.add('x');
     session.upsert(convo('x'));
-    expect(session.exportChats().conversations.map((c) => c.id)).toEqual(['x']);
+    expect((await session.exportChats()).conversations.map((c) => c.id)).toEqual(['x']);
   });
 
   it('reports a failed clear after emptying memory', async () => {
@@ -56,5 +62,15 @@ describe('chat persistence', () => {
     store.failClear = true;
     await expect(session.removeAllConversations()).rejects.toThrow('blocked');
     expect(session.conversations.value).toEqual([]);
+  });
+
+  it('keeps unsaved chats when reloading from storage', async () => {
+    store.failSave.add('u');
+    session.upsert({ ...convo('u'), title: 'new' });
+    await settle();
+    store.stored = [{ ...convo('u'), title: 'old' }, convo('s')];
+    await session.loadConversations();
+    const byId = Object.fromEntries(session.conversations.value.map((c) => [c.id, c.title]));
+    expect(byId).toEqual({ u: 'new', s: 's' });
   });
 });

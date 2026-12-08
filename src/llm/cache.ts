@@ -69,7 +69,10 @@ async function weightsCached(id: string, dtype: string): Promise<boolean> {
  * carries on when a cache write fails, so a model can load without being stored: check first.
  */
 export async function markComplete(id: string, dtype: string): Promise<boolean> {
+  const generation = generations.get(id) ?? 0;
   if (!(await weightsCached(id, dtype))) return false;
+  // Deleted while we looked: the cache listing may predate the delete, so don't bring it back.
+  if ((generations.get(id) ?? 0) !== generation) return false;
   const all = readComplete();
   const list = all[id] ?? [];
   if (!list.includes(dtype)) all[id] = [...list, dtype];
@@ -103,7 +106,11 @@ export function markGpuFailed(id: string): void {
   }
 }
 
+/** Bumped when a model is deleted, so a completion check that started earlier is dropped. */
+const generations = new Map<string, number>();
+
 function forgetComplete(id: string): void {
+  generations.set(id, (generations.get(id) ?? 0) + 1);
   const all = readComplete();
   delete all[id];
   writeComplete(all);

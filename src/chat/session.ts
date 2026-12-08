@@ -36,12 +36,27 @@ export const saveError = computed(() =>
 
 export const active = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
 
+let markLoaded: () => void = () => undefined;
+/** Settles once the first load from storage has finished, whether or not it worked. */
+const firstLoad = new Promise<void>((resolve) => (markLoaded = resolve));
+
+/**
+ * Read the chats from storage. Chats whose latest change failed to save keep their in-memory
+ * version (or stay deleted), so a reload, say after an import, can't undo unsaved work.
+ */
 export async function loadConversations(): Promise<void> {
   try {
-    conversations.value = await listConversations();
+    const stored = await listConversations();
+    const unsaved = failed.value;
+    const kept = conversations.value.filter((c) => unsaved.has(c.id));
+    conversations.value = [...stored.filter((c) => !unsaved.has(c.id)), ...kept].sort(
+      (a, b) => b.updatedAt - a.updatedAt,
+    );
     storageDown.value = false;
   } catch {
     storageDown.value = true;
+  } finally {
+    markLoaded();
   }
 }
 
@@ -96,15 +111,17 @@ export async function removeAllConversations(): Promise<void> {
   activeId.value = null;
   latestOp.clear();
   failed.value = new Set();
-  if (storageDown.value) return;
+  // Even if listing failed at startup, chats may still be stored: always try the clear.
   await clearConversations();
+  storageDown.value = false;
 }
 
 /**
  * Everything to export, from memory: it holds every chat loaded from storage plus every change
- * since, including any that failed to save.
+ * since, including any that failed to save. Waits for the first load so an early export isn't empty.
  */
-export function exportChats(): ExportFile {
+export async function exportChats(): Promise<ExportFile> {
+  await firstLoad;
   return exportFile(conversations.value);
 }
 
