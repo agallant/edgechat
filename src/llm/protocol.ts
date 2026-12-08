@@ -33,7 +33,8 @@ export type WorkerRequest =
       disableThinking: boolean;
     }
   | { type: 'generate'; id: string; messages: ChatTurn[]; options: GenerationOptions }
-  | { type: 'interrupt' }
+  /** Stop the running generation, and skip `ids` if they haven't started yet. */
+  | { type: 'interrupt'; ids: string[] }
   | { type: 'unload' }
   | {
       /** Sentence embeddings for notes search, from a small model that runs beside the chat model. */

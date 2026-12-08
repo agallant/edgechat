@@ -15,7 +15,8 @@ export function chunkText(text: string, size = CHUNK_CHARS): string[] {
     if (length && length + s.length + 1 > size) {
       chunks.push(current.join(' '));
       const carry = current.at(-1) ?? '';
-      current = carry.length <= size / 4 ? [carry] : [];
+      // Repeat a short last sentence, but only when it still fits beside the next one.
+      current = carry.length <= size / 4 && carry.length + 1 + s.length <= size ? [carry] : [];
       length = current.join(' ').length;
     }
     current.push(s);
@@ -31,7 +32,8 @@ function splitSentences(text: string, max: number): string[] {
   for (const para of text.split(/\n\s*\n/)) {
     const flat = para.replace(/\s+/g, ' ').trim();
     if (!flat) continue;
-    const parts = flat.match(/[^.!?]+(?:[.!?]+["')\]]*|$)\s*/g) ?? [flat];
+    // A period between digits ("3.5", "1.2.3") is part of a number, not a sentence end.
+    const parts = flat.match(/(?:\d\.(?=\d)|[^.!?])+(?:[.!?]+["')\]]*|$)\s*/g) ?? [flat];
     for (const raw of parts) {
       let s = raw.trim();
       while (s.length > max) {

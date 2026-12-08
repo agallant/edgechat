@@ -157,6 +157,28 @@ describe('weather', () => {
     expect(a.card?.label).toContain('Oakwood');
   });
 
+  it('picks the place whose coordinates round to the offered ones', async () => {
+    const hit = (latitude: number) => ({ name: 'Oakwood', latitude, longitude: -86.8, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Davidson' });
+    // 36.1049 and 36.1051 are within the old ±0.006 window of each other, but round apart.
+    mockFetch({ 'geocoding-api': { results: [hit(36.1049), hit(36.1051)] } });
+    const err = await geocode('oakwood, tn').catch((e: unknown) => e);
+    expect((err as AmbiguousPlace).options).toEqual(['Oakwood, Tennessee, United States (36.10, -86.80)', 'Oakwood, Tennessee, United States (36.11, -86.80)']);
+    expect((await geocode('Oakwood, Tennessee, United States (36.11, -86.80)'))?.latitude).toBe(36.1051);
+    expect((await geocode('Oakwood, Tennessee, United States (36.10, -86.80)'))?.latitude).toBe(36.1049);
+  });
+
+  it('offers more digits when two decimals still clash', async () => {
+    const hit = (latitude: number) => ({ name: 'Oakwood', latitude, longitude: -86.8, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Davidson' });
+    mockFetch({ 'geocoding-api': { results: [hit(36.1012), hit(36.1038)] } });
+    const err = await geocode('oakwood, tn').catch((e: unknown) => e);
+    const options = (err as AmbiguousPlace).options;
+    expect(options).toEqual(['Oakwood, Tennessee, United States (36.1012, -86.8000)', 'Oakwood, Tennessee, United States (36.1038, -86.8000)']);
+    expect((await geocode(options[1] ?? ''))?.latitude).toBe(36.1038);
+    // The two-decimal form can't choose between them, so it asks again rather than guess.
+    await expect(geocode('Oakwood, Tennessee, United States (36.10, -86.80)')).rejects.toBeInstanceOf(AmbiguousPlace);
+    expect(detectWeather(`weather in ${options[1]}`)?.place).toBe('oakwood, tennessee, united states (36.1038, -86.8000)');
+  });
+
   it('says so when a place is unknown', async () => {
     mockFetch({ 'geocoding-api': { results: [] } });
     const a = await getWeather({ place: 'nowhereville', day: 'now' });

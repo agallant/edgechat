@@ -16,7 +16,8 @@ import { UpdatePrompt } from './UpdatePrompt';
 async function start(): Promise<void> {
   const picked = modelRequests();
   const [, c] = await Promise.all([loadConversations(), initCaps(), refreshLibrary()]);
-  void loadNotes();
+  // A failed read shows in `notesError`.
+  loadNotes().catch(() => undefined);
   // Bring back the last model automatically, but only if it's fully on the device and the person
   // hasn't already picked one while we were checking.
   const { lastModelId, preferCpu } = settings.value;

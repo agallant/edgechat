@@ -56,6 +56,27 @@ function getWorker(): Worker {
   return worker;
 }
 
+/**
+ * Notes are embedded in a worker of their own, so indexing a long note (or downloading the
+ * embedding model) never makes a chat wait. It runs on the CPU, beside the chat model.
+ */
+let embedWorker: Worker | null = null;
+
+function getEmbedWorker(): Worker {
+  if (embedWorker) return embedWorker;
+  const w = new Worker(new URL('./llm.worker.ts', import.meta.url), { type: 'module', name: 'edgechat-embed' });
+  w.addEventListener('message', (e: MessageEvent<WorkerEvent>) => handle(e.data));
+  w.addEventListener('error', (e) => {
+    const message = e.message || 'The search model stopped. The device may be out of memory.';
+    for (const p of embeds.values()) p.reject(new Error(message));
+    embeds.clear();
+    w.terminate();
+    if (embedWorker === w) embedWorker = null;
+  });
+  embedWorker = w;
+  return w;
+}
+
 function failAll(message: string): void {
   const s = engine.value;
   if (s.kind === 'loading' || s.kind === 'ready') engine.value = { kind: 'error', modelId: s.modelId, message };
@@ -63,8 +84,6 @@ function failAll(message: string): void {
   loadWaiters = null;
   for (const p of pending.values()) p.reject(new Error(message));
   pending.clear();
-  for (const p of embeds.values()) p.reject(new Error(message));
-  embeds.clear();
   generating.value = false;
   worker?.terminate();
   worker = null;
@@ -235,19 +254,20 @@ export function embed(
   const id = crypto.randomUUID();
   return new Promise<Float32Array[]>((resolve, reject) => {
     embeds.set(id, { onProgress, resolve, reject });
-    send({
+    getEmbedWorker().postMessage({
       type: 'embed',
       id,
       model,
       texts,
       ortBase: new URL(`${import.meta.env.BASE_URL}ort/`, location.href).href,
       plainWasm: !!caps.value?.oldSafari,
-    });
+    } satisfies WorkerRequest);
   });
 }
 
 export function interrupt(): void {
-  if (worker) send({ type: 'interrupt' });
+  // Names the queued generations too, so one waiting behind another never starts after Stop.
+  if (worker) send({ type: 'interrupt', ids: [...pending.keys()] });
 }
 
 export { CATALOG };

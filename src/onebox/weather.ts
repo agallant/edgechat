@@ -111,8 +111,18 @@ function countyLabel(r: GeoHit): string {
   return [r.name, r.admin2, r.admin1, r.country].filter(Boolean).join(', ');
 }
 
-function coordinateLabel(r: GeoHit): string {
-  return `${placeLabel(r)} (${r.latitude.toFixed(2)}, ${r.longitude.toFixed(2)})`;
+function coordinateLabel(r: GeoHit, digits = 2): string {
+  return `${placeLabel(r)} (${r.latitude.toFixed(digits)}, ${r.longitude.toFixed(digits)})`;
+}
+
+/** One hit per spot, keeping the first (Open-Meteo lists the best match first). */
+function uniqueByCoords(hits: GeoHit[]): GeoHit[] {
+  const byCoords = new Map<string, GeoHit>();
+  for (const hit of hits) {
+    const key = `${hit.latitude},${hit.longitude}`;
+    if (!byCoords.has(key)) byCoords.set(key, hit);
+  }
+  return [...byCoords.values()];
 }
 
 const unique = (labels: string[], label: string) => labels.indexOf(label) === labels.lastIndexOf(label);
@@ -128,7 +138,9 @@ function distinctLabels(places: GeoHit[]): string[] {
   return places.map((p, i) => {
     if (unique(base, base[i] ?? '')) return base[i] ?? p.name;
     if (p.admin2 && unique(county, county[i] ?? '')) return county[i] ?? p.name;
-    return coordinateLabel(p);
+    // Places within about a kilometre of each other need more digits to tell apart.
+    const coarse = places.map((q) => coordinateLabel(q));
+    return coordinateLabel(p, unique(coarse, coarse[i] ?? '') ? 2 : 4);
   });
 }
 
@@ -143,18 +155,20 @@ export class AmbiguousPlace extends Error {
   }
 }
 
+/** A trailing "(lat, lon)", as offered when only coordinates tell two places apart. */
+const COORDS = /\s*\((-?\d{1,2}(?:\.\d+)?), ?(-?\d{1,3}(?:\.\d+)?)\)$/;
+
 /**
  * Find a place by name. Without a qualifier, Open-Meteo's best match wins ("Paris"). With one
  * ("Springfield, IL"), the qualifier picks among the candidates: none matching means no answer,
  * and several different places matching throws AmbiguousPlace so the user can say which.
  */
-/** A trailing "(lat, lon)", as offered when only coordinates tell two places apart. */
-const COORDS = /\s*\((-?\d{1,2}(?:\.\d+)?), ?(-?\d{1,3}(?:\.\d+)?)\)$/;
-
 export async function geocode(asked: string): Promise<Place | null> {
   const at = COORDS.exec(asked);
   const lat = at ? Number(at[1]) : NaN;
   const lon = at ? Number(at[2]) : NaN;
+  // Compare at the precision the option was written with.
+  const digits = Math.max(at?.[1]?.split('.')[1]?.length ?? 0, at?.[2]?.split('.')[1]?.length ?? 0);
   const pinned = Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
   const name = at ? asked.slice(0, at.index) : asked;
   const [query = name, ...rest] = name.split(',').map((p) => p.trim());
@@ -163,9 +177,14 @@ export async function geocode(asked: string): Promise<Place | null> {
   const data = await getJSON<GeoResult>(url, 'Open-Meteo');
   let r = data.results?.[0];
   if (pinned) {
-    // The option named its spot: take the hit there (labels round to 0.01°).
-    const near = (data.results ?? []).filter((hit) => Math.abs(hit.latitude - lat) < 0.006 && Math.abs(hit.longitude - lon) < 0.006);
-    r = near.find((hit) => qualifiers.every((q) => matchesQualifier(hit, q))) ?? near[0];
+    // The option named its spot: take the hit whose coordinates round to exactly what it says.
+    const round = (v: number) => v.toFixed(digits);
+    const there = (data.results ?? []).filter(
+      (hit) => round(hit.latitude) === round(lat) && round(hit.longitude) === round(lon) && qualifiers.every((q) => matchesQualifier(hit, q)),
+    );
+    const spots = uniqueByCoords(there);
+    if (spots.length > 1) throw new AmbiguousPlace(asked, distinctLabels(spots));
+    r = spots[0];
   } else if (qualifiers.length) {
     // "Portland, OR, USA": every qualifier must match the same candidate.
     const matches = (data.results ?? []).filter((hit) => qualifiers.every((q) => matchesQualifier(hit, q)));
@@ -174,12 +193,7 @@ export async function geocode(asked: string): Promise<Place | null> {
     const pool = exact.length ? exact : matches;
     // Distinct places are told apart by coordinates, not labels: two Springfields in one state
     // share a label. Duplicate hits for the same spot count once.
-    const byCoords = new Map<string, GeoHit>();
-    for (const hit of pool) {
-      const key = `${hit.latitude},${hit.longitude}`;
-      if (!byCoords.has(key)) byCoords.set(key, hit);
-    }
-    const places = [...byCoords.values()];
+    const places = uniqueByCoords(pool);
     if (places.length > 1) throw new AmbiguousPlace(asked, distinctLabels(places));
     r = places[0];
   }

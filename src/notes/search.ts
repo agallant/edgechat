@@ -27,7 +27,13 @@ const STOP = new Set(
 );
 
 export function terms(text: string): string[] {
-  const words = text.toLowerCase().normalize('NFKD').match(/[\p{L}\p{N}]+/gu) ?? [];
+  // Decompose accents, then drop the marks, so "Málaga" and "Malaga" are the same word.
+  const words =
+    text
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/\p{M}+/gu, '')
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
   return words.filter((w) => !STOP.has(w) && (w.length > 1 || /\d/.test(w))).map(stem);
 }
 

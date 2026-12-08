@@ -172,6 +172,8 @@ async function prefill(m: PreTrainedModel, inputs: { input_ids: Tensor; attentio
     if (!done) await cache?.dispose().catch(() => undefined);
   }
 }
+/** Generations stopped before they started (they were queued behind another request). */
+const cancelled = new Set<string>();
 
 async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Promise<void> {
   if (!tokenizer || !model) {
@@ -179,6 +181,11 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
     return;
   }
   const tok = tokenizer;
+  // Stopped while it waited behind another request: don't start it at all.
+  if (cancelled.delete(req.id)) {
+    post({ type: 'done', id: req.id, tokens: 0, seconds: 0, dropped: 0, interrupted: true });
+    return;
+  }
   stopping.reset();
 
   let tokens = 0;
@@ -228,6 +235,7 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   } finally {
     // A cache passed in to `generate` is left alive for reuse; this one isn't reused.
     await cache?.dispose().catch(() => undefined);
+    cancelled.delete(req.id);
   }
 }
 
@@ -290,6 +298,7 @@ self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
   if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'interrupt') {
+    for (const id of req.ids) cancelled.add(id);
     stopping.interrupt();
     return;
   }

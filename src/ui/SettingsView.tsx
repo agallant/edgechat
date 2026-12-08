@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
-import { exportNotes, importNotes, loadNotes } from '../notes/notes';
+import { exportNotes, importNotes } from '../notes/notes';
 import { parseNotes } from '../notes/store';
 import type { ToolSettings } from '../onebox/router';
 import { DEFAULT_SYSTEM_PROMPT, settings, updateSettings, type Theme } from '../settings';
@@ -47,10 +47,16 @@ export function SettingsView() {
 
   const doExport = async () => {
     try {
-      await loadNotes();
-      const file = { ...(await exportChats()), notes: exportNotes() };
+      const notes = await exportNotes();
+      const file = { ...(await exportChats()), notes: notes ?? [] };
       download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, file);
-      setNote(file.notes.length ? 'Exported your chats and notes.' : 'Exported your chats.');
+      setNote(
+        notes === null
+          ? "Exported your chats. Your saved notes couldn't be read, so they aren't in this file."
+          : notes.length
+            ? 'Exported your chats and notes.'
+            : 'Exported your chats.',
+      );
     } catch (err) {
       setNote(err instanceof Error ? `Export failed: ${err.message}` : 'Export failed.');
     }
@@ -62,10 +68,14 @@ export function SettingsView() {
       const json: unknown = JSON.parse(await file.text());
       const added = await importConversations(parseExport(json));
       await loadConversations();
-      await loadNotes();
-      const notesAdded = importNotes(parseNotes((json as { notes?: unknown }).notes));
       const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
-      setNote(`Imported ${plural(added, 'chat')}${notesAdded ? ` and ${plural(notesAdded, 'note')}` : ''}.`);
+      try {
+        const notesAdded = await importNotes(parseNotes((json as { notes?: unknown }).notes));
+        setNote(`Imported ${plural(added, 'chat')}${notesAdded ? ` and ${plural(notesAdded, 'note')}` : ''}.`);
+      } catch (err) {
+        // The chats are in already: say so, along with what went wrong with the notes.
+        setNote(`Imported ${plural(added, 'chat')}. ${err instanceof Error ? err.message : 'Your notes could not be imported.'}`);
+      }
     } catch (err) {
       setNote(err instanceof Error ? err.message : 'Import failed.');
     }

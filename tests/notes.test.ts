@@ -34,6 +34,20 @@ describe('chunkText', () => {
     expect(chunks.join(' ').split(' ').length).toBeGreaterThanOrEqual(300);
   });
 
+  it('keeps decimal numbers whole and still splits at real sentence ends', () => {
+    expect(chunkText('Budget is 3.5 million.')).toEqual(['Budget is 3.5 million.']);
+    expect(chunkText('The rate is 3.5 percent. Version 1.2.3 ships.')).toEqual(['The rate is 3.5 percent. Version 1.2.3 ships.']);
+    expect(chunkText('Done. Next item.', 12)).toEqual(['Done.', 'Next item.']);
+  });
+
+  it('only carries a sentence over when it fits beside the next one', () => {
+    const short = `${'a'.repeat(99)}.`;
+    const long = `${'b '.repeat(199)}b.`;
+    const chunks = chunkText(`Start here. ${short} ${long}`, 400);
+    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(400);
+    expect(chunks.at(-1)).toBe(long);
+  });
+
   it('treats paragraphs as boundaries and ignores blank text', () => {
     expect(chunkText('First para\n\nSecond para', 1000)).toEqual(['First para Second para']);
     expect(chunkText('  \n\n ')).toEqual([]);
@@ -57,6 +71,11 @@ const passages: Passage[] = [
   { noteId: 'b', title: 'Standup', text: 'Maya owns the billing migration; due Friday.', vector: v(0, 1, 0, 0) },
   { noteId: 'c', title: 'Recipes', text: 'Pancakes: flour, eggs, milk, a pinch of salt.', vector: v(0, 0, 1, 0) },
 ];
+
+it('matches accented and plain spellings', () => {
+  expect(terms('Málaga')).toEqual(terms('Malaga'));
+  expect(terms('Zoë café')).toEqual(['zoe', 'cafe']);
+});
 
 describe('searchPassages', () => {
   it('finds passages by keyword without vectors', () => {
@@ -135,6 +154,11 @@ describe('notes store', () => {
 });
 
 describe('excerpts from notes', () => {
+  it('quotes a decimal number whole', () => {
+    const ctx = { tool: 'notes' as const, query: 'what is the budget', passages: [{ title: 'Plan', text: 'Budget is 3.5 million. Launch is in May.', url: '#notes' }] };
+    expect(excerptAnswer(ctx, true)).toBe('**Plan**: Budget is 3.5 million.');
+  });
+
   it('quotes the sentences that answer the question', () => {
     const text =
       'Maya owns the billing migration and expects it done by Friday. Leo is fixing the flaky login test. ' +

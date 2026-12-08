@@ -46,7 +46,8 @@ export function NotesView() {
   const enabled = settings.value.tools.notes;
 
   useEffect(() => {
-    void loadNotes();
+    // A failed read shows in `notesError`.
+    loadNotes().catch(() => undefined);
   }, []);
 
   const add = () => {
@@ -60,12 +61,20 @@ export function NotesView() {
   const importFiles = async (files: FileList | null) => {
     if (!files?.length) return;
     let added = 0;
+    const tooLong: string[] = [];
     for (const f of Array.from(files)) {
-      if (f.size > MAX_NOTE_CHARS * 4) continue;
-      const note = addNote(f.name.replace(/\.(txt|md|markdown)$/i, ''), await f.text());
+      // Skip reading files that can't fit even at 4 bytes a character; check the rest once decoded.
+      const text = f.size > MAX_NOTE_CHARS * 4 ? null : await f.text();
+      if (text === null || text.trim().length > MAX_NOTE_CHARS) {
+        tooLong.push(f.name);
+        continue;
+      }
+      const note = addNote(f.name.replace(/\.(txt|md|markdown)$/i, ''), text);
       if (note) added++;
     }
-    setMessage(added ? `Added ${added} note${added === 1 ? '' : 's'}.` : 'Nothing to add from those files.');
+    const limit = `${MAX_NOTE_CHARS.toLocaleString()} characters`;
+    const skipped = tooLong.length ? ` Not added (longer than ${limit}): ${tooLong.join(', ')}. Split them into smaller files.` : '';
+    setMessage(`${added ? `Added ${added} note${added === 1 ? '' : 's'}.` : 'Nothing added.'}${skipped}`.trim());
     if (fileInput.current) fileInput.current.value = '';
   };
 

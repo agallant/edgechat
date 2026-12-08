@@ -210,12 +210,20 @@ export async function send(text: string): Promise<void> {
   const s = settings.value;
   const routed = route(content, s.tools);
   const tool = routed && routed.tool !== 'wikipedia' ? routed : null;
-  const askNotes = !tool && s.tools.notes && notes.value.length > 0;
-  const status = tool ? `${TOOL_LABELS[tool.tool]}…` : askNotes ? 'Searching your notes…' : routed ? 'Wikipedia…' : undefined;
-  show({ ...reply, meta: status ? { tool: tool?.tool ?? (askNotes ? 'notes' : routed?.tool), status } : {} });
+  // Searched whenever notes are on: the search waits for saved notes that are still loading.
+  const askNotes = !tool && s.tools.notes;
+  const status = tool
+    ? `${TOOL_LABELS[tool.tool]}…`
+    : askNotes && notes.value.length
+      ? 'Searching your notes…'
+      : routed
+        ? 'Wikipedia…'
+        : undefined;
+  show({ ...reply, meta: status ? { tool: tool?.tool ?? (askNotes && notes.value.length ? 'notes' : routed?.tool), status } : {} });
   const control = new AbortController();
   replyControl = control;
 
+  let lookup = routed?.tool === 'wikipedia' ? routed : null;
   try {
     if (tool) {
       // A tool answers by itself, with or without a model.
@@ -225,10 +233,7 @@ export async function send(text: string): Promise<void> {
     if (askNotes) {
       const explicit = detectNotesQuery(content);
       const hits = await unlessStopped(
-        searchNotes(explicit ?? content, {
-          explicit: explicit !== null,
-          semantic: engine.value.kind !== 'loading',
-        }),
+        searchNotes(explicit ?? content, { explicit: explicit !== null }),
         control.signal,
       );
       if (hits.length) {
@@ -237,14 +242,22 @@ export async function send(text: string): Promise<void> {
           query: explicit ?? content,
           passages: hits.map((h) => ({ title: h.title, text: h.text, url: '#notes' })),
         };
-        const sources = [...new Map(hits.map((h) => [h.noteId, { title: h.title, url: '#notes' }])).values()];
+        // One source per passage, so the [n] the model cites matches the list under the answer.
+        const sources = hits.map((h) => ({ title: h.title, url: '#notes' }));
         await answerFromContext(reply, ctx, { tool: 'notes', sources }, convo.messages, show, control.signal);
         return finish();
       }
-      if (explicit !== null) reply.meta = { tool: 'notes', note: 'Nothing in your notes matched this question.' };
+      if (explicit !== null) {
+        reply.meta = { tool: 'notes', note: NO_NOTES_MATCH };
+        // "What is photosynthesis, according to my notes?" with no match: look the question up
+        // instead, saying first that the notes had nothing.
+        const asked = route(explicit, s.tools);
+        if (asked?.tool === 'wikipedia') lookup = asked;
+      }
     }
-    if (routed?.tool === 'wikipedia') {
-      await answerWithLookup(reply, routed.query, convo.messages, show, control.signal);
+    if (lookup) {
+      const notice = reply.meta?.note;
+      await answerWithLookup(reply, lookup.query, convo.messages, show, control.signal, notice);
     } else if (engine.value.kind === 'ready') {
       await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show);
     } else {
@@ -266,6 +279,8 @@ export async function send(text: string): Promise<void> {
   }
 }
 
+const NO_NOTES_MATCH = 'Nothing in your notes matched this question.';
+
 async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wikipedia' }>, signal: AbortSignal): Promise<void> {
   reply.meta = { tool: r.tool };
   try {
@@ -286,6 +301,8 @@ async function answerWithLookup(
   history: ChatMessage[],
   show: (m: ChatMessage) => void,
   signal: AbortSignal,
+  /** Said before anything from Wikipedia, e.g. that nothing in your notes matched. */
+  notice?: string,
 ): Promise<void> {
   let ctx: RetrievedContext | null = null;
   let note: string | undefined;
@@ -299,7 +316,8 @@ async function answerWithLookup(
     note = `Wikipedia lookup skipped: ${err instanceof Error ? err.message : String(err)}`;
   }
   const sources = ctx?.passages.map((p) => ({ title: `${p.title} — Wikipedia`, url: p.url }));
-  const meta = { tool: 'wikipedia' as const, sources: sources?.length ? sources : undefined, note };
+  const combined = [notice, note].filter(Boolean).join(' ') || undefined;
+  const meta = { tool: 'wikipedia' as const, sources: sources?.length ? sources : undefined, note: combined };
   await answerFromContext(reply, ctx, meta, history, show, signal);
 }
 

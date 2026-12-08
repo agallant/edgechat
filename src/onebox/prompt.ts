@@ -33,7 +33,8 @@ export function excerptAnswer(ctx: RetrievedContext, focus = false): string | nu
 export function excerpt(ctx: RetrievedContext, focus = false): { title: string; text: string } | null {
   const p = ctx.passages[0];
   if (!p) return null;
-  const sentences = p.text.match(/[^.!?]+(?:[.!?]+|$)\s*/g) ?? [p.text];
+  // A period between digits ("3.5") is part of a number, not a sentence end.
+  const sentences = p.text.match(/(?:\d\.(?=\d)|[^.!?])+(?:[.!?]+|$)\s*/g) ?? [p.text];
   let picked = sentences.slice(0, 3);
   if (focus) {
     const q = new Set(terms(ctx.query));

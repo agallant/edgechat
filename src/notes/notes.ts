@@ -25,26 +25,63 @@ export const semanticError = signal<string | null>(null);
 export const notesError = signal<string | null>(null);
 
 let loaded: Promise<void> | null = null;
+/** Changes made while the stored list was still loading, so the listing can't undo them. */
+let loading = false;
+let removedWhileLoading = new Set<string>();
+let clearedWhileLoading = false;
 
+/**
+ * Read the stored notes once. Rejects when the browser refuses, so callers never take an
+ * empty list for the whole collection; the next call tries again.
+ */
 export function loadNotes(): Promise<void> {
-  loaded ??= listNotes().then(
-    (all) => {
-      notes.value = all;
+  if (loaded) return loaded;
+  loading = true;
+  removedWhileLoading = new Set();
+  clearedWhileLoading = false;
+  loaded = listNotes().then(
+    (stored) => {
+      loading = false;
+      // Notes added, edited or removed while the listing ran win over the stored snapshot.
+      const merged = new Map<string, Note>();
+      for (const n of clearedWhileLoading ? [] : stored) if (!removedWhileLoading.has(n.id)) merged.set(n.id, n);
+      for (const n of notes.value) {
+        const old = merged.get(n.id);
+        if (!old || old.updatedAt <= n.updatedAt) merged.set(n.id, n);
+      }
+      notes.value = [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt);
       void indexPending();
     },
-    () => {
-      notesError.value = "Notes can't be saved in this browser right now.";
+    (err: unknown) => {
+      loading = false;
+      loaded = null;
+      notesError.value = "Your saved notes can't be read in this browser right now.";
+      throw err instanceof Error ? err : new Error(String(err));
     },
   );
   return loaded;
 }
 
-function put(note: Note): void {
+/** True once the stored notes have been read successfully. */
+async function storedNotesRead(): Promise<boolean> {
+  try {
+    await loadNotes();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Show the note and save it. Rejects (and sets `notesError`) when it couldn't be saved. */
+async function put(note: Note): Promise<void> {
   notes.value = [note, ...notes.value.filter((n) => n.id !== note.id)].sort((a, b) => b.updatedAt - a.updatedAt);
-  saveNote(note).then(
-    () => (notesError.value = null),
-    () => (notesError.value = "Couldn't save your notes on this device. Export them from Settings to keep them."),
-  );
+  try {
+    await saveNote(note);
+    notesError.value = null;
+  } catch (err) {
+    notesError.value = "Couldn't save your notes on this device. Export them from Settings to keep them.";
+    throw err;
+  }
 }
 
 /** A title from the note's first line when none is given. */
@@ -65,35 +102,68 @@ export function addNote(title: string, text: string): Note | null {
     updatedAt: now,
     chunks: chunkText(body).map((t) => ({ text: t })),
   };
-  put(note);
+  // A failed save shows in `notesError`; the note stays usable for this visit.
+  put(note).catch(() => undefined);
   void indexPending();
   return note;
 }
 
 export async function removeNote(id: string): Promise<void> {
+  const before = notes.value;
+  if (loading) removedWhileLoading.add(id);
   notes.value = notes.value.filter((n) => n.id !== id);
-  await deleteNote(id).catch(() => undefined);
+  try {
+    await deleteNote(id);
+    notesError.value = null;
+  } catch {
+    // Still stored: put it back rather than have it reappear after a reload.
+    const kept = before.find((n) => n.id === id);
+    if (kept && !notes.value.some((n) => n.id === id)) notes.value = [kept, ...notes.value].sort((a, b) => b.updatedAt - a.updatedAt);
+    removedWhileLoading.delete(id);
+    notesError.value = "Couldn't delete that note on this device. Try again.";
+  }
 }
 
 export async function removeAllNotes(): Promise<void> {
+  const before = notes.value;
+  if (loading) clearedWhileLoading = true;
   notes.value = [];
-  await clearNotes().catch(() => undefined);
-}
-
-export function exportNotes(): NoteExport[] {
-  return toExport(notes.value);
-}
-
-/** Add notes from an export file, keeping the newer copy of any note that's already here. */
-export function importNotes(items: NoteExport[]): number {
-  let added = 0;
-  for (const n of items) {
-    const existing = notes.value.find((x) => x.id === n.id);
-    if (existing && existing.updatedAt >= n.updatedAt) continue;
-    put({ ...n, chunks: chunkText(n.text).map((t) => ({ text: t })) });
-    added++;
+  try {
+    await clearNotes();
+    notesError.value = null;
+  } catch {
+    notes.value = before;
+    clearedWhileLoading = false;
+    notesError.value = "Couldn't delete your notes on this device. Try again.";
   }
-  if (added) void indexPending();
+}
+
+/** The notes for an export file, or null when the stored notes couldn't be read. */
+export async function exportNotes(): Promise<NoteExport[] | null> {
+  return (await storedNotesRead()) ? toExport(notes.value) : null;
+}
+
+/**
+ * Add notes from an export file, keeping the newer copy of any note that's already here.
+ * Returns how many were added; throws, saying how many got in, if one couldn't be saved or
+ * the stored notes couldn't be read to compare against.
+ */
+export async function importNotes(items: NoteExport[]): Promise<number> {
+  if (!items.length) return 0;
+  if (!(await storedNotesRead())) throw new Error("Your notes weren't imported: the notes on this device couldn't be read.");
+  let added = 0;
+  try {
+    for (const n of items) {
+      const existing = notes.value.find((x) => x.id === n.id);
+      if (existing && existing.updatedAt >= n.updatedAt) continue;
+      await put({ ...n, chunks: chunkText(n.text).map((t) => ({ text: t })) });
+      added++;
+    }
+  } catch {
+    throw new Error(`Only ${added} of ${items.length} notes could be saved on this device.`);
+  } finally {
+    if (added) void indexPending();
+  }
   return added;
 }
 
@@ -129,13 +199,15 @@ async function runIndex(): Promise<void> {
       );
       if (vectors.length !== note.chunks.length) throw new Error('The search model returned no result.');
       semanticError.value = null;
-      // The note may have been deleted while it was being embedded.
-      if (!notes.value.some((n) => n.id === note.id)) continue;
-      put({
-        ...note,
+      // The note may have been deleted, edited or replaced by an import while it was embedded:
+      // only the revision that was embedded gets these vectors (a replacement is picked up next).
+      const current = notes.value.find((n) => n.id === note.id);
+      if (!current || current.updatedAt !== note.updatedAt || current.text !== note.text) continue;
+      await put({
+        ...current,
         embedModel: EMBED_MODEL,
-        chunks: note.chunks.map((c, i) => ({ ...c, vector: vectors[i] })),
-      });
+        chunks: current.chunks.map((c, i) => ({ ...c, vector: vectors[i] })),
+      }).catch(() => undefined);
     }
   } catch (err) {
     semanticError.value = err instanceof Error ? err.message : String(err);
@@ -158,20 +230,21 @@ function passages(): Passage[] {
 /**
  * Passages from your notes that answer the question, best first. Uses meaning and keywords when
  * the embedding model is available, keywords alone otherwise. `explicit` (the question asked
- * for your notes) lowers the bar for what counts as relevant. Pass `semantic: false` when the
- * model worker is busy (e.g. loading a chat model) to answer from keywords right away.
+ * for your notes) lowers the bar for what counts as relevant.
  */
-export async function searchNotes(query: string, { explicit = false, semantic = true } = {}): Promise<Hit[]> {
-  await loadNotes();
+export async function searchNotes(query: string, { explicit = false } = {}): Promise<Hit[]> {
+  // A failed read leaves the notes added this visit, which are still worth searching.
+  await storedNotesRead();
   if (!notes.value.length) return [];
   let vector: Float32Array | undefined;
-  if (semantic) {
-    try {
-      [vector] = await embed(EMBED_MODEL, [query]);
-      semanticError.value = null;
-    } catch (err) {
-      semanticError.value = err instanceof Error ? err.message : String(err);
-    }
+  try {
+    [vector] = await embed(EMBED_MODEL, [query]);
+    // The model works again (e.g. back online): index what's missing. Its error, if any,
+    // stays visible until that indexing succeeds.
+    if (notes.value.some((n) => !indexed(n))) void indexPending();
+    else semanticError.value = null;
+  } catch (err) {
+    semanticError.value = err instanceof Error ? err.message : String(err);
   }
   return searchPassages(query, passages(), vector, explicit ? EXPLICIT_THRESHOLDS : {});
 }
