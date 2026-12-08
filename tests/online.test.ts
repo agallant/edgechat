@@ -127,6 +127,36 @@ describe('weather', () => {
     expect(a.card?.label).toContain('Fairview');
   });
 
+  it.each([
+    ['share a county', 'Davidson'],
+    ['have no county', undefined],
+  ])('takes an offered coordinate option back when places %s', async (_, admin2) => {
+    const twins = {
+      results: [
+        { name: 'Oakwood', latitude: 36.1, longitude: -86.8, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2 },
+        { name: 'Oakwood', latitude: 36.25, longitude: -86.65, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2 },
+      ],
+    };
+    const calls = mockFetch({
+      'geocoding-api': twins,
+      'api.open-meteo.com': {
+        current: { temperature_2m: 5, apparent_temperature: 3, relative_humidity_2m: 70, wind_speed_10m: 8, weather_code: 0 },
+        current_units: { temperature_2m: '°F', wind_speed_10m: 'mph' },
+        daily: { time: ['2026-12-08'], weather_code: [0], temperature_2m_max: [9], temperature_2m_min: [1], precipitation_probability_max: [0] },
+      },
+    });
+    const err = await getWeather({ place: 'oakwood, tn', day: 'now' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AmbiguousPlace);
+    const options = (err as AmbiguousPlace).options;
+    expect(options).toEqual(['Oakwood, Tennessee, United States (36.10, -86.80)', 'Oakwood, Tennessee, United States (36.25, -86.65)']);
+    const followUp = detectWeather(`What's the weather in ${options[1]}?`);
+    expect(followUp?.place).toBe('oakwood, tennessee, united states (36.25, -86.65)');
+    calls.length = 0;
+    const a = await getWeather({ place: followUp?.place ?? null, day: 'now' });
+    expect(calls.find((c) => c.startsWith('https://api.open-meteo.com/'))).toContain('latitude=36.25');
+    expect(a.card?.label).toContain('Oakwood');
+  });
+
   it('says so when a place is unknown', async () => {
     mockFetch({ 'geocoding-api': { results: [] } });
     const a = await getWeather({ place: 'nowhereville', day: 'now' });
