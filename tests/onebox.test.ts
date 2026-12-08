@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { detectCalc, evaluate, formatNumber } from '../src/onebox/calc';
 import { detectCurrency } from '../src/onebox/currency';
 import { escapeRegExp } from '../src/onebox/regex';
@@ -22,6 +22,8 @@ describe('calculator', () => {
     ['15% of 84', 12.6],
     ['what is 20 percent of 50', 10],
     ['50 + 10%', 55],
+    ['50 + 10% of 200', 70],
+    ['200 - 10% * 50', 195],
     ['sqrt(144) + 1', 13],
     ['square root of 81', 9],
     ['5!', 120],
@@ -142,6 +144,12 @@ describe('dates and times', () => {
 
   it('parses dates', () => {
     expect(parseDate('feb 30 2027', today)).toBeNull();
+    expect(parseDate('feb 30', today)).toBeNull();
+    // Leap day: from March 1, 2028 the next one is in 2032, not a rolled-over March 1.
+    const leap = parseDate('feb 29', new Date(2028, 2, 1));
+    expect([leap?.getFullYear(), leap?.getMonth(), leap?.getDate()]).toEqual([2032, 1, 29]);
+    const soon = parseDate('feb 29', new Date(2027, 0, 10));
+    expect([soon?.getFullYear(), soon?.getMonth(), soon?.getDate()]).toEqual([2028, 1, 29]);
     expect(parseDate('12/25/2027', today)?.getFullYear()).toBe(2027);
     expect(parseDate('march 3rd', today)?.getFullYear()).toBe(2027);
     expect(parseDate('thanksgiving', today)?.getDate()).toBe(25); // 25 Nov 2027
@@ -169,6 +177,13 @@ describe('random', () => {
     expect(detectRandom('random number between 1 and 100')).toEqual({ kind: 'number', min: 1, max: 100 });
     expect(detectRandom('pick one: pizza, sushi or tacos')).toEqual({ kind: 'pick', options: ['pizza', 'sushi', 'tacos'] });
     expect(detectRandom('tell me about dice games')).toBeNull();
+    // The 32-bit sampler covers 2^32 values; one more would never finish.
+    expect(detectRandom('random number between 0 and 4294967295')).toEqual({ kind: 'number', min: 0, max: 4294967295 });
+    expect(detectRandom('random number between 0 and 4294967296')).toBeNull();
+    expect(detectRandom('random number between 1 and 99999999999999999999')).toBeNull();
+    expect(() => randomInt(0, 4294967296)).toThrow(RangeError);
+    const big = randomInt(0, 4294967295);
+    expect(big >= 0 && big <= 4294967295).toBe(true);
   });
 
   it('stays in range', () => {
@@ -190,11 +205,22 @@ describe('weather', () => {
     ['how cold is it in Oslo', 'oslo', 'now'],
     ["what's the weather?", null, 'now'],
     ['do I need an umbrella today', null, 'today'],
+    ["what's the temperature in Paris", 'paris', 'now'],
+    ['temperature in Madrid tomorrow', 'madrid', 'tomorrow'],
+    ['what is the temperature outside', null, 'now'],
   ])('%s', (q, place, day) => {
     expect(detectWeather(q)).toEqual({ place, day });
   });
 
-  it.each(['why does it rain', 'what causes snow?', 'I love sunny days', 'write a poem about the weather'])('ignores %s', (q) => {
+  it.each([
+    'why does it rain',
+    'what causes snow?',
+    'I love sunny days',
+    'write a poem about the weather',
+    'what is the temperature of the sun',
+    'at what temperature does water boil',
+    'body temperature of a cat',
+  ])('ignores %s', (q) => {
     expect(detectWeather(q)).toBeNull();
   });
 
@@ -260,6 +286,32 @@ describe('router', () => {
     const off = { ...DEFAULT_TOOLS, offline: false, weather: false };
     expect(route('2+2', off)).toBeNull();
     expect(route('weather in Rome', off)).toBeNull();
+    // Switched-off tools go to the model, not to a Wikipedia search.
+    const wikiOnly = { ...DEFAULT_TOOLS, weather: false, currency: false, dictionary: false };
+    expect(route('what is the weather in Paris?', wikiOnly)).toBeNull();
+    expect(route('what is 100 usd to eur', wikiOnly)).toBeNull();
+    expect(route('what is the meaning of serendipity', wikiOnly)).toBeNull();
+    expect(route('who invented the telephone', wikiOnly)?.tool).toBe('wikipedia');
+  });
+
+  it('only looks up unknown towns online when Weather is on', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      return Response.json({ results: [{ name: 'Palo Alto', latitude: 37.4, longitude: -122.1, timezone: 'America/Los_Angeles' }] });
+    });
+    try {
+      const local = route('time in Palo Alto', { ...DEFAULT_TOOLS, weather: false }, today);
+      if (local?.tool !== 'datetime') throw new Error('expected datetime');
+      expect((await runTool(local, today)).markdown).toContain('Turn on Weather');
+      expect(calls).toHaveLength(0);
+      const online = route('time in Palo Alto', DEFAULT_TOOLS, today);
+      if (online?.tool !== 'datetime') throw new Error('expected datetime');
+      expect((await runTool(online, today)).card?.label).toBe('Time · Palo Alto');
+      expect(calls).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('answers offline tools', async () => {

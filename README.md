@@ -23,8 +23,10 @@ on it runs on your own device, even offline. Your chats never leave it.
   and time zones, and dice run on the device; weather (Open-Meteo), exchange rates (Frankfurter,
   ECB data) and definitions (Free Dictionary) need a connection. Factual questions ("who was…",
   "what is…") fetch a few Wikipedia passages that the model answers from, with numbered
-  sources. These work even before a model is downloaded. Each can be turned off in Settings,
-  and only the search term is sent, never the chat.
+  sources. These work even before a model is downloaded. Each can be turned off in Settings.
+  A lookup sends only what it needs (the place, currency codes, word or search phrase, or for
+  weather where you are, coordinates rounded to about 1 km if you allow location access), never
+  the chat.
 - **Works offline**: the app installs to the home screen, and downloaded models load from the
   device's storage with no network.
 - **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face and

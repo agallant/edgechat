@@ -26,11 +26,15 @@ const MONTHS = [
 ];
 
 /** The next occurrence (today or later) of a month/day. */
-function next(month: number, day: number, today: Date): Date {
-  const d = new Date(today.getFullYear(), month, day);
+/** The next occurrence of month/day on or after today, skipping years where it doesn't exist (Feb 29). */
+function next(month: number, day: number, today: Date): Date | null {
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  if (d < start) d.setFullYear(d.getFullYear() + 1);
-  return d;
+  // A leap day recurs within 8 years (2096 -> 2104 skips 2100).
+  for (let y = today.getFullYear(); y <= today.getFullYear() + 8; y++) {
+    const d = valid(y, month, day);
+    if (d && d >= start) return d;
+  }
+  return null;
 }
 
 function thanksgiving(year: number): Date {
@@ -38,7 +42,7 @@ function thanksgiving(year: number): Date {
   return new Date(year, 10, 1 + ((11 - nov1) % 7) + 21);
 }
 
-const HOLIDAYS: Record<string, (today: Date) => Date> = {
+const HOLIDAYS: Record<string, (today: Date) => Date | null> = {
   christmas: (t) => next(11, 25, t),
   'christmas eve': (t) => next(11, 24, t),
   "new year's": (t) => next(0, 1, t),
@@ -78,8 +82,7 @@ function monthIndex(name: string): number {
 
 function withYear(month: number, day: number, year: string | undefined, today: Date): Date | null {
   if (year) return valid(Number(year), month, day);
-  const d = valid(today.getFullYear(), month, day);
-  return d ? next(month, day, today) : null;
+  return next(month, day, today);
 }
 
 function valid(y: number, mo: number, d: number): Date | null {

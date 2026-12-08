@@ -110,12 +110,12 @@ export function upsert(c: Conversation): void {
 }
 
 export function newChat(): void {
-  if (streaming.value) interrupt();
+  if (streaming.value) cancelReply();
   activeId.value = null;
 }
 
 export async function removeConversation(id: string): Promise<void> {
-  if (streaming.value?.conversationId === id) interrupt();
+  if (streaming.value?.conversationId === id) cancelReply();
   conversations.value = conversations.value.filter((c) => c.id !== id);
   if (activeId.value === id) activeId.value = null;
   persist(id, deleteConversation(id), 'delete');
@@ -127,7 +127,7 @@ export async function removeConversation(id: string): Promise<void> {
  * deleted (they would come back on reload), so the caller can say so and offer a retry.
  */
 export async function removeAllConversations(): Promise<void> {
-  if (streaming.value) interrupt();
+  if (streaming.value) cancelReply();
   conversations.value = [];
   activeId.value = null;
   clears++;
@@ -167,6 +167,26 @@ const NO_MODEL =
   'conversions, dates and times, dice, weather, exchange rates, definitions and Wikipedia lookups. ' +
   'Choose a model under **Models** to chat about anything.';
 
+/** Aborted by Stop: ends a tool or lookup still in flight, before any generation starts. */
+let replyControl: AbortController | null = null;
+
+function cancelReply(): void {
+  replyControl?.abort();
+  interrupt();
+}
+
+class Stopped extends Error {}
+
+/** Settle with `work`, or reject with Stopped as soon as `signal` aborts (the request is then ignored). */
+function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Stopped());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Stopped());
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 export async function send(text: string): Promise<void> {
   const content = text.trim();
   if (!content || streaming.value) return;
@@ -187,13 +207,15 @@ export async function send(text: string): Promise<void> {
   const s = settings.value;
   const routed = route(content, s.tools);
   show({ ...reply, meta: routed ? { tool: routed.tool, status: `${TOOL_LABELS[routed.tool]}…` } : {} });
+  const control = new AbortController();
+  replyControl = control;
 
   try {
     if (routed && routed.tool !== 'wikipedia') {
       // A tool answers by itself, with or without a model.
-      await answerWithTool(reply, routed);
+      await answerWithTool(reply, routed, control.signal);
     } else if (routed?.tool === 'wikipedia') {
-      await answerWithLookup(reply, routed.query, convo.messages, show);
+      await answerWithLookup(reply, routed.query, convo.messages, show, control.signal);
     } else if (engine.value.kind === 'ready') {
       await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show);
     } else {
@@ -201,20 +223,24 @@ export async function send(text: string): Promise<void> {
     }
   } catch (err) {
     reply.content ||= streaming.peek()?.message.content ?? '';
-    reply.meta = { ...reply.meta, error: err instanceof Error ? err.message : String(err) };
+    if (err instanceof Stopped) reply.meta = { ...reply.meta, interrupted: true };
+    else reply.meta = { ...reply.meta, error: err instanceof Error ? err.message : String(err) };
   }
+  if (replyControl === control) replyControl = null;
   streaming.value = null;
   const latest = conversations.value.find((c) => c.id === id);
   // The chat may have been deleted while the reply was being written.
   if (latest) upsert({ ...latest, updatedAt: Date.now(), messages: [...latest.messages, reply] });
 }
 
-async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wikipedia' }>): Promise<void> {
+async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wikipedia' }>, signal: AbortSignal): Promise<void> {
+  reply.meta = { tool: r.tool };
   try {
-    const answer = await runTool(r);
+    const answer = await unlessStopped(runTool(r), signal);
     reply.content = answer.markdown;
     reply.meta = { tool: answer.tool, card: answer.card, sources: answer.sources };
   } catch (err) {
+    if (err instanceof Stopped) throw err;
     // Offline or a service problem: say so plainly rather than let a model guess at live data.
     reply.content = err instanceof Error ? err.message : String(err);
     reply.meta = { tool: r.tool };
@@ -226,14 +252,18 @@ async function answerWithLookup(
   query: string,
   history: ChatMessage[],
   show: (m: ChatMessage) => void,
+  signal: AbortSignal,
 ): Promise<void> {
   const s = settings.value;
   let ctx: RetrievedContext | null = null;
   let note: string | undefined;
+  reply.meta = { tool: 'wikipedia' };
   try {
-    ctx = await searchWikipedia(query);
+    ctx = await unlessStopped(searchWikipedia(query), signal);
     if (!ctx.passages.length) note = `Nothing relevant on Wikipedia for “${query}”.`;
   } catch (err) {
+    // Stop during the lookup ends the reply here: no generation starts afterwards.
+    if (err instanceof Stopped) throw err;
     note = `Wikipedia lookup skipped: ${err instanceof Error ? err.message : String(err)}`;
   }
   const sources = ctx?.passages.map((p) => ({ title: `${p.title} — Wikipedia`, url: p.url }));
@@ -245,6 +275,7 @@ async function answerWithLookup(
     reply.meta = { ...meta, note: excerpt ? note : undefined };
     return;
   }
+  if (signal.aborted) throw new Stopped();
   reply.meta = meta;
   show({ ...reply, meta: { ...meta, status: 'Writing an answer from the sources…' } });
   const turns = toTurns(s.systemPrompt, history);
@@ -274,7 +305,7 @@ async function answerWithModel(reply: ChatMessage, turns: ChatTurn[], show: (m: 
 }
 
 export function stop(): void {
-  interrupt();
+  cancelReply();
 }
 
 /** Drop the last reply and answer the same question again. */

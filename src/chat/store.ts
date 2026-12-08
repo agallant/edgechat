@@ -94,24 +94,87 @@ export async function exportAll(): Promise<ExportFile> {
   return exportFile(await listConversations());
 }
 
+const str = (v: unknown): v is string => typeof v === 'string';
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'weather', 'currency', 'dictionary', 'wikipedia']);
+
+function isWebUrl(v: unknown): v is string {
+  if (!str(v)) return false;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function cleanCard(v: unknown): Card | undefined {
+  const c = v as Partial<Card> | null;
+  if (!c || typeof c !== 'object' || !str(c.label) || !str(c.headline)) return undefined;
+  const rows = Array.isArray(c.rows) ? c.rows.filter((r) => !!r && str(r.label) && str(r.value)).map((r) => ({ label: r.label, value: r.value })) : undefined;
+  return {
+    label: c.label,
+    headline: c.headline,
+    ...(str(c.lead) && { lead: c.lead }),
+    ...(str(c.sub) && { sub: c.sub }),
+    ...(rows?.length && { rows }),
+  };
+}
+
+/**
+ * Keep only well-formed metadata from an imported message, so a hand-edited file can't break
+ * rendering (e.g. `sources: "x"`) or smuggle a non-web link into a source.
+ */
+function cleanMeta(v: unknown): MessageMeta | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const m = v as Record<string, unknown>;
+  const out: MessageMeta = {};
+  if (str(m.model)) out.model = m.model;
+  if (num(m.tokens)) out.tokens = m.tokens;
+  if (num(m.seconds)) out.seconds = m.seconds;
+  if (typeof m.interrupted === 'boolean') out.interrupted = m.interrupted;
+  if (str(m.error)) out.error = m.error;
+  if (str(m.note)) out.note = m.note;
+  if (str(m.tool) && TOOL_IDS.has(m.tool)) out.tool = m.tool as ToolId;
+  const card = cleanCard(m.card);
+  if (card) out.card = card;
+  if (Array.isArray(m.sources)) {
+    const sources = (m.sources as Partial<Source>[])
+      .filter((x) => !!x && str(x.title) && isWebUrl(x.url))
+      .map((x) => ({ title: x.title as string, url: x.url as string }));
+    if (sources.length) out.sources = sources;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Validate an imported file's shape; returns the conversations or throws. */
 export function parseExport(json: unknown): Conversation[] {
   const file = json as Partial<ExportFile> | null;
   if (!file || file.app !== 'edgechat' || !Array.isArray(file.conversations)) {
     throw new Error('This file is not an EdgeChat export.');
   }
-  return file.conversations.filter(
-    (c): c is Conversation =>
-      !!c &&
-      typeof c.id === 'string' &&
-      typeof c.title === 'string' &&
-      typeof c.updatedAt === 'number' &&
-      typeof c.createdAt === 'number' &&
-      Array.isArray(c.messages) &&
-      c.messages.every(
-        (m) => !!m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
-      ),
-  );
+  return file.conversations
+    .filter(
+      (c): c is Conversation =>
+        !!c &&
+        typeof c.id === 'string' &&
+        typeof c.title === 'string' &&
+        typeof c.updatedAt === 'number' &&
+        typeof c.createdAt === 'number' &&
+        Array.isArray(c.messages) &&
+        c.messages.every(
+          (m) => !!m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
+        ),
+    )
+    .map((c) => ({
+      ...c,
+      messages: c.messages.map((m) => {
+        const meta = cleanMeta(m.meta);
+        const msg: ChatMessage = { id: m.id, role: m.role, content: m.content, createdAt: num(m.createdAt) ? m.createdAt : c.createdAt };
+        if (meta) msg.meta = meta;
+        return msg;
+      }),
+    }));
 }
 
 /** Add imported conversations, keeping the newer copy when an id already exists. */

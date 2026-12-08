@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getExchange } from '../src/onebox/currency';
 import { getDefinition } from '../src/onebox/dictionary';
 import { excerptAnswer, withContext } from '../src/onebox/prompt';
-import { getWeather } from '../src/onebox/weather';
+import { geocode, getWeather } from '../src/onebox/weather';
 import { searchWikipedia } from '../src/onebox/wikipedia';
 
 function mockFetch(routes: Record<string, unknown | ((url: string) => Response)>) {
@@ -38,13 +38,31 @@ describe('weather', () => {
     const a = await getWeather({ place: 'paris', day: 'tomorrow' });
     expect(calls[0]).toContain('name=paris');
     expect(calls[1]).toContain('latitude=48.85');
-    expect(a.card?.label).toBe('Weather · Paris, Île-de-France, France');
+    // The scale follows the browser's locale: °F in the US, °C elsewhere.
+    const unit = calls[1]?.includes('fahrenheit') ? 'F' : 'C';
+    expect(a.card?.label).toBe(`Weather · Paris, Île-de-France, France · °${unit}`);
     expect(a.card?.lead).toBe('Tomorrow');
-    expect(a.card?.headline).toBe('11° / 5° · Rain');
+    expect(a.card?.headline).toBe(`11° / 5°${unit} · Rain`);
     expect(a.card?.sub).toBe('80% chance of rain · now 11°, overcast');
     expect(a.card?.rows?.map((r) => r.label)).toEqual(['Today', 'Tomorrow', expect.any(String)]);
     expect(a.markdown).toContain('**Tomorrow**: Rain');
     expect(a.sources?.[0]?.title).toBe('Open-Meteo');
+  });
+
+  it('uses a qualifier to pick among places with the same name', async () => {
+    const springfields = {
+      results: [
+        { name: 'Springfield', latitude: 37.2, longitude: -93.3, country: 'United States', country_code: 'US', admin1: 'Missouri' },
+        { name: 'Springfield', latitude: 39.8, longitude: -89.6, country: 'United States', country_code: 'US', admin1: 'Illinois' },
+        { name: 'Springfield', latitude: 42.1, longitude: -72.6, country: 'United States', country_code: 'US', admin1: 'Massachusetts' },
+      ],
+    };
+    const calls = mockFetch({ 'geocoding-api': springfields });
+    expect((await geocode('springfield, il'))?.name).toBe('Springfield, Illinois, United States');
+    expect((await geocode('Springfield, Massachusetts'))?.latitude).toBe(42.1);
+    expect(await geocode('springfield, ontario')).toBeNull();
+    expect((await geocode('springfield'))?.name).toBe('Springfield, Missouri, United States');
+    expect(calls[0]?.endsWith('name=springfield')).toBe(true);
   });
 
   it('says so when a place is unknown', async () => {

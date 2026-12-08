@@ -40,6 +40,36 @@ describe('conversation store', () => {
     expect(parseExport({ app: 'edgechat', conversations: [convo('ok', 1), { id: 3 }] })).toHaveLength(1);
   });
 
+  it('drops malformed message metadata on import', () => {
+    const c = convo('m', 1);
+    const bad = {
+      ...c,
+      messages: [
+        {
+          ...c.messages[0],
+          role: 'assistant',
+          meta: {
+            tool: 'wikipedia',
+            model: 'x',
+            sources: [{ title: 'ok', url: 'https://en.wikipedia.org/wiki/X' }, { title: 'evil', url: 'javascript:alert(1)' }, 'x'],
+            card: { label: 'L', headline: 'H', rows: 'x' },
+          },
+        },
+        { ...c.messages[0], id: 'm2', meta: { sources: 'x', card: { rows: [] } } },
+        { ...c.messages[0], id: 'm3' },
+      ],
+    };
+    const [out] = parseExport({ app: 'edgechat', conversations: [bad] });
+    expect(out?.messages[0]?.meta).toEqual({
+      tool: 'wikipedia',
+      model: 'x',
+      sources: [{ title: 'ok', url: 'https://en.wikipedia.org/wiki/X' }],
+      card: { label: 'L', headline: 'H' },
+    });
+    expect(out?.messages[1]?.meta).toBeUndefined();
+    expect(out?.messages[2]).toEqual(c.messages[0] && { ...c.messages[0], id: 'm3' });
+  });
+
   it('makes short titles', () => {
     expect(titleFrom('  Hello there\nsecond line')).toBe('Hello there');
     expect(titleFrom('')).toBe('New chat');

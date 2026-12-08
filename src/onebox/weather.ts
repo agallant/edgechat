@@ -13,6 +13,9 @@ const WEATHER_WORDS =
   /\b(weather|forecast|temperature|temp|rain(?:ing|y)?|snow(?:ing|y)?|sunny|cloudy|humid(?:ity)?|windy?|umbrella|hot|cold|warm)\b/;
 const TIME_WORDS = /\s*\b(today|tonight|tomorrow|this week(?:end)?|right now|now|currently|this morning|this afternoon|this evening|later|outside)\b\s*/g;
 
+const TEMPERATURE_ASK =
+  /^(?:(?:what|how)(?:'s| is| will)? )?(?:the )?(?:current )?(?:temp|temperature)(?: (?:be|outside|today|tonight|tomorrow|now|right now|currently|this (?:morning|afternoon|evening|week(?:end)?)))*(?: (?:in|at|near|for) [a-z][a-z .,'-]{1,60})?(?: (?:today|tonight|tomorrow|now|right now|this week(?:end)?))?$/;
+
 export function detectWeather(message: string): WeatherIntent | null {
   const s = message
     .trim()
@@ -22,7 +25,9 @@ export function detectWeather(message: string): WeatherIntent | null {
   if (!WEATHER_WORDS.test(s) || s.length > 120) return null;
   // Questions that mention "hot"/"cold" etc. must still be about the weather somewhere.
   const weatherish =
-    /\b(weather|forecast|temperature|temp)\b/.test(s) ||
+    /\b(weather|forecast)\b/.test(s) ||
+    // "temperature" alone isn't enough ("the temperature of the sun"): it must be a forecast-style ask.
+    TEMPERATURE_ASK.test(s) ||
     /^(?:will|is|does|should|do)\b.*\b(rain|snow|sunny|cloudy|windy|umbrella|hot|cold|warm)\b/.test(s) ||
     /^how (?:hot|cold|warm) is it\b/.test(s);
   if (!weatherish) return null;
@@ -54,7 +59,15 @@ export function detectWeather(message: string): WeatherIntent | null {
 }
 
 interface GeoResult {
-  results?: { name: string; latitude: number; longitude: number; country?: string; admin1?: string; timezone?: string }[];
+  results?: {
+    name: string;
+    latitude: number;
+    longitude: number;
+    country?: string;
+    country_code?: string;
+    admin1?: string;
+    timezone?: string;
+  }[];
 }
 
 export interface Place {
@@ -64,12 +77,38 @@ export interface Place {
   timezone?: string;
 }
 
+const US_STATES: Record<string, string> = {
+  al: 'alabama', ak: 'alaska', az: 'arizona', ar: 'arkansas', ca: 'california', co: 'colorado', ct: 'connecticut',
+  de: 'delaware', fl: 'florida', ga: 'georgia', hi: 'hawaii', id: 'idaho', il: 'illinois', in: 'indiana', ia: 'iowa',
+  ks: 'kansas', ky: 'kentucky', la: 'louisiana', me: 'maine', md: 'maryland', ma: 'massachusetts', mi: 'michigan',
+  mn: 'minnesota', ms: 'mississippi', mo: 'missouri', mt: 'montana', ne: 'nebraska', nv: 'nevada', nh: 'new hampshire',
+  nj: 'new jersey', nm: 'new mexico', ny: 'new york', nc: 'north carolina', nd: 'north dakota', oh: 'ohio', ok: 'oklahoma',
+  or: 'oregon', pa: 'pennsylvania', ri: 'rhode island', sc: 'south carolina', sd: 'south dakota', tn: 'tennessee',
+  tx: 'texas', ut: 'utah', vt: 'vermont', va: 'virginia', wa: 'washington', wv: 'west virginia', wi: 'wisconsin',
+  wy: 'wyoming', dc: 'district of columbia',
+};
+
+type GeoHit = NonNullable<GeoResult['results']>[number];
+
+/** Whether a geocoding hit matches a qualifier such as "IL", "Illinois", "UK" or "France". */
+function matchesQualifier(r: GeoHit, qualifier: string): boolean {
+  const q = qualifier.toLowerCase().replace(/\./g, '').trim();
+  const state = US_STATES[q];
+  const fields = [r.admin1, r.country, r.country_code].filter(Boolean).map((f) => (f as string).toLowerCase());
+  if (state && fields.includes(state)) return true;
+  if (q === 'uk' && r.country_code?.toLowerCase() === 'gb') return true;
+  if (q === 'usa' || q === 'us') return r.country_code?.toLowerCase() === 'us';
+  return fields.some((f) => f === q || (q.length > 3 && f.startsWith(q)));
+}
+
 export async function geocode(name: string): Promise<Place | null> {
-  // "springfield, il" -> search "springfield"; Open-Meteo matches on the name only.
-  const query = name.split(',')[0]?.trim() ?? name;
-  const url = `https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=${encodeURIComponent(query)}`;
+  // Open-Meteo matches on the name only, so "springfield, il" searches "springfield" and the
+  // qualifier picks among the candidates. No candidate matching it means no answer, not a guess.
+  const [query = name, ...rest] = name.split(',').map((p) => p.trim());
+  const qualifier = rest.filter(Boolean).join(' ');
+  const url = `https://geocoding-api.open-meteo.com/v1/search?count=${qualifier ? 20 : 1}&language=en&format=json&name=${encodeURIComponent(query)}`;
   const data = await getJSON<GeoResult>(url, 'Open-Meteo');
-  const r = data.results?.[0];
+  const r = qualifier ? data.results?.find((hit) => matchesQualifier(hit, qualifier)) : data.results?.[0];
   if (!r) return null;
   const label = [r.name, r.admin1 && r.admin1 !== r.name ? r.admin1 : null, r.country].filter(Boolean).join(', ');
   return { name: label, latitude: r.latitude, longitude: r.longitude, timezone: r.timezone };
@@ -174,7 +213,7 @@ export async function getWeather(intent: WeatherIntent): Promise<ToolAnswer> {
   const tomorrow = intent.day === 'tomorrow';
   const lead = tomorrow ? 'Tomorrow' : 'Now';
   const headline = tomorrow
-    ? `${t(d.temperature_2m_max[1] ?? 0)} / ${t(d.temperature_2m_min[1] ?? 0)} · ${describeCode(d.weather_code[1] ?? -1)}`
+    ? `${t(d.temperature_2m_max[1] ?? 0)} / ${t(d.temperature_2m_min[1] ?? 0)}${unit.slice(1)} · ${describeCode(d.weather_code[1] ?? -1)}`
     : `${t(c.temperature_2m)}${unit.slice(1)} · ${describeCode(c.weather_code)}`;
   const sub = tomorrow
     ? `${rainLine(1).slice(3) || 'No rain forecast'} · now ${t(c.temperature_2m)}, ${describeCode(c.weather_code).toLowerCase()}`
@@ -189,7 +228,7 @@ export async function getWeather(intent: WeatherIntent): Promise<ToolAnswer> {
   return {
     tool: 'weather',
     markdown,
-    card: { label: `Weather · ${place.name}`, lead, headline, sub, rows },
+    card: { label: `Weather · ${place.name} · ${unit}`, lead, headline, sub, rows },
     sources: [{ title: 'Open-Meteo', url: 'https://open-meteo.com/' }],
   };
 }

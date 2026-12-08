@@ -19,7 +19,11 @@ export function detectRandom(message: string): RandomIntent | null {
   if (m) {
     const a = Number(m[1]);
     const b = Number(m[2]);
-    return { kind: 'number', min: Math.min(a, b), max: Math.max(a, b) };
+    const min = Math.min(a, b);
+    const max = Math.max(a, b);
+    // The sampler draws 32 bits; wider ranges go to the model.
+    if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || max - min + 1 > MAX_RANGE) return null;
+    return { kind: 'number', min, max };
   }
   m = /^(?:pick|choose) (?:one|between|from)?:?\s*(.+)$/.exec(s);
   if (m) {
@@ -41,10 +45,13 @@ function wordNum(w: string): number {
   return { a: 1, an: 1, one: 1, two: 2, three: 3 }[w] ?? Math.min(Number(w) || 1, 100);
 }
 
-/** Uniform integer in [min, max] without modulo bias. */
+const MAX_RANGE = 0x1_0000_0000;
+
+/** Uniform integer in [min, max] without modulo bias. The range may hold at most 2^32 values. */
 export function randomInt(min: number, max: number): number {
   const range = max - min + 1;
   if (range <= 1) return min;
+  if (range > MAX_RANGE) throw new RangeError('range too large');
   const buf = new Uint32Array(1);
   const limit = Math.floor(0x1_0000_0000 / range) * range;
   for (;;) {

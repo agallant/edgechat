@@ -191,10 +191,17 @@ class Parser {
         v = factorial(v);
       } else if (this.isOp('%')) {
         this.i++;
-        // "15% of 84" is handled by the "of" rewrite; a bare n% is n/100, or n% of the base.
-        v = base !== undefined ? (base * v) / 100 : v / 100;
+        // "15% of 84" is handled by the "of" rewrite; a bare n% is n/100, or n% of the base
+        // when it ends the term ("50 + 10%"), but not when more follows ("50 + 10% of 200").
+        v = base !== undefined && !this.termContinues() ? (base * v) / 100 : v / 100;
       } else return v;
     }
+  }
+
+  /** Whether the next token extends the current term (a factor follows). */
+  private termContinues(): boolean {
+    const t = this.peek()?.t;
+    return this.isOp('*', '/', 'mod', '^', '!') || t === 'lp' || t === 'id' || t === 'num';
   }
 
   private primary(): number {

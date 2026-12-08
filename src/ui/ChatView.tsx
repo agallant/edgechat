@@ -192,7 +192,7 @@ export function ChatView() {
             ? 'Small models make mistakes. Check important facts.'
             : s.kind === 'loading' && s.total > 0
               ? `${s.message} ${formatBytes(s.loaded)} of ${formatBytes(s.total)}`
-              : `Temperature ${settings.value.temperature.toFixed(1)} · nothing leaves your device`}
+              : `Temperature ${settings.value.temperature.toFixed(1)} · your chats stay on this device`}
         </p>
       </div>
     </div>

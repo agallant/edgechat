@@ -37,7 +37,7 @@ export const DEFAULT_TOOLS: ToolSettings = {
 export type Route =
   | { tool: 'calculator'; expression: string; value: number }
   | { tool: 'units'; conversion: Conversion }
-  | { tool: 'datetime'; intent: DateIntent }
+  | { tool: 'datetime'; intent: DateIntent; lookup: boolean }
   | { tool: 'random'; intent: RandomIntent }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
@@ -52,7 +52,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     const random = detectRandom(text);
     if (random) return { tool: 'random', intent: random };
     const date = detectDate(text, now);
-    if (date) return { tool: 'datetime', intent: date };
+    // Towns the browser doesn't know by name are looked up on Open-Meteo, so only with Weather on.
+    if (date) return { tool: 'datetime', intent: date, lookup: tools.weather };
     const conversion = detectConversion(text);
     if (conversion) return { tool: 'units', conversion };
   }
@@ -72,6 +73,10 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     const word = detectDefine(text);
     if (word) return { tool: 'dictionary', word };
   }
+  // A request for a tool that is switched off goes to the model, not to a Wikipedia search.
+  if (!tools.weather && detectWeather(text)) return null;
+  if (!tools.currency && detectCurrency(text)) return null;
+  if (!tools.dictionary && detectDefine(text)) return null;
   if (tools.wikipedia) {
     const query = detectLookup(text);
     if (query) return { tool: 'wikipedia', query };
@@ -98,7 +103,7 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
     case 'units':
       return units(r.conversion);
     case 'datetime':
-      return datetime(r.intent, now);
+      return datetime(r.intent, now, r.lookup);
     case 'random':
       return random(r.intent);
     case 'weather':
@@ -129,7 +134,7 @@ function units(c: Conversion): ToolAnswer {
   };
 }
 
-async function datetime(intent: DateIntent, now: Date): Promise<ToolAnswer> {
+async function datetime(intent: DateIntent, now: Date, lookup: boolean): Promise<ToolAnswer> {
   const long: Intl.DateTimeFormatOptions = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
   switch (intent.kind) {
     case 'now': {
@@ -145,13 +150,20 @@ async function datetime(intent: DateIntent, now: Date): Promise<ToolAnswer> {
     case 'time-in': {
       let zone = zoneForCity(intent.place);
       let name = titleCase(intent.place);
-      if (!zone) {
+      if (!zone && lookup) {
         // Not a city the browser knows by name: look it up (works for most towns worldwide).
         const place = await geocode(intent.place);
         zone = place?.timezone ?? null;
         if (place) name = place.name;
       }
-      if (!zone) return { tool: 'datetime', markdown: `I couldn't find a time zone for "${intent.place}".` };
+      if (!zone) {
+        return {
+          tool: 'datetime',
+          markdown: lookup
+            ? `I couldn't find a time zone for "${intent.place}".`
+            : `I don't know the time zone for "${intent.place}" on this device. Turn on Weather in Settings to look places up online.`,
+        };
+      }
       const t = formatTimeIn(zone, now);
       return {
         tool: 'datetime',
