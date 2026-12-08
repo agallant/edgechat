@@ -1,5 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { ChatMessage } from '../chat/store';
+import { TOOL_LABELS } from '../onebox/router';
+import type { Card } from '../onebox/types';
 import { CheckIcon, CopyIcon, RetryIcon } from './icons';
 import { Markdown } from './Markdown';
 
@@ -7,6 +9,27 @@ interface Props {
   message: ChatMessage;
   streaming?: boolean;
   onRegenerate?: () => void;
+}
+
+function ToolCard({ card }: { card: Card }) {
+  return (
+    <div class="tool-card">
+      <div class="tool-label">{card.label}</div>
+      {card.lead && <div class="tool-sub">{card.lead}</div>}
+      <div class="tool-headline">{card.headline}</div>
+      {card.sub && <div class="tool-sub">{card.sub}</div>}
+      {card.rows && card.rows.length > 0 && (
+        <dl class="tool-rows">
+          {card.rows.map((r, i) => (
+            <div key={i}>
+              <dt>{r.label}</dt>
+              <dd>{r.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
 }
 
 export function MessageView({ message, streaming, onRegenerate }: Props) {
@@ -32,18 +55,39 @@ export function MessageView({ message, streaming, onRegenerate }: Props) {
   };
 
   const speed = meta?.tokens && meta.seconds ? `${(meta.tokens / meta.seconds).toFixed(1)} tok/s` : null;
+  // A tool's card says everything its prose would; the prose stays in the chat for the model.
+  const showText = !meta?.card;
+  const by = meta?.tool && !meta.model ? TOOL_LABELS[meta.tool] : meta?.model;
+  const via = meta?.tool && meta.model ? `with ${TOOL_LABELS[meta.tool]}` : null;
 
   return (
     <div class="msg assistant" aria-busy={streaming ? 'true' : undefined}>
-      {message.content ? (
+      {meta?.card && <ToolCard card={meta.card} />}
+      {showText && message.content ? (
         <Markdown text={message.content} />
-      ) : streaming ? (
-        <div class="typing" aria-label="Thinking">
-          <span />
-          <span />
-          <span />
+      ) : streaming && !message.content ? (
+        <div class="typing-row">
+          <div class="typing" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <span class="status-text">{meta?.status ?? 'Thinking…'}</span>
         </div>
       ) : null}
+      {meta?.sources && meta.sources.length > 0 && (
+        <ol class="sources" aria-label="Sources">
+          {meta.sources.map((src, i) => (
+            <li key={src.url}>
+              <a href={src.url} target="_blank" rel="noopener noreferrer">
+                <span class="source-n">{i + 1}</span>
+                {src.title}
+              </a>
+            </li>
+          ))}
+        </ol>
+      )}
+      {meta?.note && <p class="msg-note">{meta.note}</p>}
       {meta?.error && (
         <p class="msg-error" role="alert">
           Something went wrong: {meta.error}
@@ -62,7 +106,7 @@ export function MessageView({ message, streaming, onRegenerate }: Props) {
             </button>
           )}
           <span class="msg-meta">
-            {[meta?.model, speed, meta?.interrupted ? 'stopped' : null].filter(Boolean).join(' · ')}
+            {[by, via, speed, meta?.interrupted ? 'stopped' : null].filter(Boolean).join(' · ')}
           </span>
         </div>
       )}

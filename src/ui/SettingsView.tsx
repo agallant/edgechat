@@ -1,8 +1,29 @@
 import { useState } from 'preact/hooks';
 import { exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
+import type { ToolSettings } from '../onebox/router';
 import { DEFAULT_SYSTEM_PROMPT, settings, updateSettings, type Theme } from '../settings';
 import { Page } from './Page';
+
+const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
+  {
+    key: 'offline',
+    name: 'Calculator, conversions, dates and dice',
+    detail: 'Answered on this device, exactly, without the model.',
+  },
+  {
+    key: 'weather',
+    name: 'Weather',
+    detail: 'Sends the place name (or, if you allow it, your approximate location) to Open-Meteo.',
+  },
+  { key: 'currency', name: 'Exchange rates', detail: 'Sends the two currency codes to Frankfurter (ECB rates).' },
+  { key: 'dictionary', name: 'Definitions', detail: 'Sends the word to the Free Dictionary API.' },
+  {
+    key: 'wikipedia',
+    name: 'Wikipedia for factual questions',
+    detail: 'Sends the search phrase (not your chat) to Wikipedia, and the model answers from the articles.',
+  },
+];
 
 
 function download(name: string, data: unknown): void {
@@ -107,6 +128,30 @@ export function SettingsView() {
         </label>
       </section>
 
+      <section class="panel" aria-labelledby="set-tools">
+        <h2 id="set-tools">Smart answers</h2>
+        <p>
+          Some questions are better answered by plain code or a public service than by a small model. EdgeChat spots
+          them and answers directly. Online lookups only happen when you ask that kind of question, go straight from
+          your browser to the service, and need no account.
+        </p>
+        <div class="tool-list">
+          {TOOLS.map((t) => (
+            <label class="check" key={t.key}>
+              <input
+                type="checkbox"
+                checked={s.tools[t.key]}
+                onChange={(e) => updateSettings({ tools: { ...s.tools, [t.key]: e.currentTarget.checked } })}
+              />
+              <span>
+                {t.name}
+                <small>{t.detail}</small>
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
+
       <section class="panel" aria-labelledby="set-look">
         <h2 id="set-look">Appearance</h2>
         <fieldset class="segmented">
@@ -150,8 +195,8 @@ export function SettingsView() {
           <a href="https://huggingface.co/docs/transformers.js" target="_blank" rel="noopener noreferrer">
             transformers.js
           </a>
-          . There's no account and no server: model files come from Hugging Face once, and everything else stays on
-          this device.
+          . There's no account and no server: model files come from Hugging Face once, and your chats stay on this
+          device. The only other requests are the smart-answer lookups above.
         </p>
         <p class="build">
           Build {__BUILD_LABEL__} · {__BUILD_SHA__.slice(0, 7)}

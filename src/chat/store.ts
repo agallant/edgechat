@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { Card, Source, ToolId } from '../onebox/types';
 
 export interface MessageMeta {
   model?: string;
@@ -6,6 +7,14 @@ export interface MessageMeta {
   seconds?: number;
   interrupted?: boolean;
   error?: string;
+  /** The one-box tool that answered or supplied context. */
+  tool?: ToolId;
+  card?: Card;
+  sources?: Source[];
+  /** A short note shown under the reply, e.g. why a lookup was skipped. */
+  note?: string;
+  /** Progress text while a tool runs ("Searching Wikipedia…"). Not saved. */
+  status?: string;
 }
 
 export interface ChatMessage {

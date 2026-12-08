@@ -52,7 +52,19 @@ function ortRuntimeFiles(): Plugin {
 // A Content-Security-Policy for the page itself: the list of every host the UI may contact.
 // Model downloads happen in a worker, which GitHub Pages can't give a CSP header to; the worker
 // only talks to Hugging Face (see src/llm/llm.worker.ts).
-const CONNECT_SRC = ["'self'", 'https://huggingface.co', 'https://*.huggingface.co', 'https://*.hf.co'];
+const CONNECT_SRC = [
+  "'self'",
+  // Model downloads (the inference worker; listed for completeness).
+  'https://huggingface.co',
+  'https://*.huggingface.co',
+  'https://*.hf.co',
+  // Smart answers (src/onebox/), each only when the user asks that kind of question.
+  'https://api.open-meteo.com',
+  'https://geocoding-api.open-meteo.com',
+  'https://api.frankfurter.dev',
+  'https://api.dictionaryapi.dev',
+  'https://en.wikipedia.org',
+];
 const csp = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",

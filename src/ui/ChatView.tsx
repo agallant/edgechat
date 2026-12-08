@@ -14,11 +14,14 @@ import { go, sidebarOpen } from './nav';
 import { newChat } from '../chat/session';
 
 const SUGGESTIONS = [
-  'Explain how a rainbow forms, simply',
   'Write a short, friendly out-of-office reply',
-  'Give me three ideas for a quick vegetarian dinner',
-  'What is the difference between a list and a tuple in Python?',
+  'Who was Ada Lovelace?',
+  'Weather in Tokyo tomorrow',
+  "What's an 18% tip on $64.50?",
 ];
+
+// Things the built-in tools answer without a model.
+const TOOL_SUGGESTIONS = ['Weather in Lisbon', '5 km in miles', 'Days until New Year', '100 USD to EUR'];
 
 function ModelChip() {
   const s = engine.value;
@@ -82,6 +85,14 @@ function Welcome({ onPick }: { onPick: (t: string) => void }) {
             See all {CATALOG.length} models
             {downloaded.value.size ? ` (${downloaded.value.size} downloaded)` : ''}
           </button>
+          <p class="tools-hint">Even before you pick a model, I can answer things like:</p>
+          <div class="suggestions compact">
+            {TOOL_SUGGESTIONS.map((t) => (
+              <button key={t} type="button" class="suggestion" onClick={() => onPick(t)}>
+                {t}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -114,8 +125,8 @@ export function ChatView() {
     s.kind === 'ready'
       ? `Message ${loadedModel.value?.name ?? 'EdgeChat'}`
       : s.kind === 'loading'
-        ? 'Loading model…'
-        : 'Choose a model to start';
+        ? 'Model loading… tools still work'
+        : 'Ask for math, weather, a definition…';
 
   const lastAssistant = messages.at(-1)?.role === 'assistant' ? messages.at(-1)?.id : undefined;
 
@@ -166,7 +177,7 @@ export function ChatView() {
           </p>
         )}
         <Composer
-          disabled={s.kind !== 'ready'}
+          disabled={false}
           busy={generating.value || !!live}
           placeholder={placeholder}
           onSend={(t) => {

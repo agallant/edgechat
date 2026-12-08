@@ -18,10 +18,18 @@ on it runs on your own device, even offline. Your chats never leave it.
   weights when the GPU allows), and fall back to WebAssembly on the CPU everywhere else. A model
   that fails to start on the GPU retries on the CPU by itself, when it has CPU weights (the three
   largest models are GPU-only).
+- **Smart answers** (the "one box"): before a message reaches the model, EdgeChat checks whether
+  plain code or a free public service can answer it exactly. Arithmetic, unit conversions, dates
+  and time zones, and dice run on the device; weather (Open-Meteo), exchange rates (Frankfurter,
+  ECB data) and definitions (Free Dictionary) need a connection. Factual questions ("who was…",
+  "what is…") fetch a few Wikipedia passages that the model answers from, with numbered
+  sources. These work even before a model is downloaded. Each can be turned off in Settings,
+  and only the search term is sent, never the chat.
 - **Works offline**: the app installs to the home screen, and downloaded models load from the
   device's storage with no network.
-- **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face, the
-  ONNX runtime ships with the app rather than coming from a CDN, and there's no analytics.
+- **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face and
+  the keyless services above, the ONNX runtime ships with the app rather than coming from a CDN,
+  and there's no analytics.
   Export your chats as a JSON file from Settings, and import them on another device.
 
 ## Install it
@@ -65,6 +73,7 @@ and open http://localhost:4173/edgechat/.
 | Model catalog, device checks and recommendations | `src/llm/catalog.ts`, `src/llm/device.ts` |
 | Inference worker (transformers.js) | `src/llm/llm.worker.ts`, driven by `src/llm/engine.ts` |
 | Downloaded-model management (Cache Storage) | `src/llm/cache.ts`, `src/llm/library.ts` |
+| Smart answers: intent detection, tools, Wikipedia retrieval | `src/onebox/` |
 | Build, PWA manifest, service worker, CSP | `vite.config.ts` |
 
 - Models run in a Web Worker with [transformers.js](https://huggingface.co/docs/transformers.js)
@@ -77,6 +86,10 @@ and open http://localhost:4173/edgechat/.
 - The service worker (Workbox, via `vite-plugin-pwa`) precaches the app shell, including the
   inference worker. When a new version is ready, the app offers a reload rather than reloading
   mid-reply.
+- Smart answers are routed by strict patterns with argument extraction (`src/onebox/router.ts`),
+  not by the model or by embeddings: a rule either matches exactly or the message goes to the
+  model untouched, and routing costs no download. The calculator has its own parser; nothing is
+  passed to `eval`.
 - Long chats are trimmed to fit the model's context, oldest question-and-answer pairs first. The
   system prompt and your latest message are always kept whole, so a single very long message can
   still exceed a small model's context.

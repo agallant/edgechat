@@ -1,4 +1,5 @@
 import { effect, signal } from '@preact/signals';
+import { DEFAULT_TOOLS, type ToolSettings } from './onebox/router';
 
 export type Theme = 'system' | 'light' | 'dark';
 
@@ -11,6 +12,8 @@ export interface Settings {
   lastModelId: string | null;
   /** Run on the CPU even when WebGPU is available (a workaround for flaky GPU drivers). */
   preferCpu: boolean;
+  /** Which one-box tools may answer before the model. */
+  tools: ToolSettings;
 }
 
 export const DEFAULT_SYSTEM_PROMPT =
@@ -24,6 +27,7 @@ export const DEFAULTS: Settings = {
   theme: 'system',
   lastModelId: null,
   preferCpu: false,
+  tools: { ...DEFAULT_TOOLS },
 };
 
 const KEY = 'edgechat:settings';
@@ -39,10 +43,20 @@ export function parseSettings(raw: string | null): Settings {
       theme: v.theme === 'light' || v.theme === 'dark' ? v.theme : 'system',
       lastModelId: typeof v.lastModelId === 'string' ? v.lastModelId : null,
       preferCpu: v.preferCpu === true,
+      tools: parseTools(v.tools),
     };
   } catch {
     return { ...DEFAULTS };
   }
+}
+
+function parseTools(v: unknown): ToolSettings {
+  const t = (v && typeof v === 'object' ? v : {}) as Partial<Record<keyof ToolSettings, unknown>>;
+  const out = { ...DEFAULT_TOOLS };
+  for (const k of Object.keys(out) as (keyof ToolSettings)[]) {
+    if (typeof t[k] === 'boolean') out[k] = t[k];
+  }
+  return out;
 }
 
 function clamp(n: number, min: number, max: number, fallback: number): number {
