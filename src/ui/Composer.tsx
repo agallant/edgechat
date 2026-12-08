@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { SendIcon, StopIcon } from './icons';
+import { enterSends, isPhone } from './keys';
 
 interface Props {
   disabled: boolean;
@@ -11,7 +12,7 @@ interface Props {
   prefill?: { text: string; n: number };
 }
 
-const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+const phone = isPhone();
 
 export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill }: Props) {
   const [text, setText] = useState('');
@@ -54,12 +55,10 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill 
         rows={1}
         value={text}
         placeholder={placeholder}
-        enterkeyhint={coarse ? 'enter' : 'send'}
+        enterkeyhint={phone ? 'enter' : 'send'}
         onInput={(e) => setText(e.currentTarget.value)}
         onKeyDown={(e) => {
-          // On a keyboard, Enter sends and Shift+Enter adds a line. On touch screens the return
-          // key adds a line and the button sends, as in other chat apps.
-          if (e.key === 'Enter' && !e.shiftKey && !coarse && !e.isComposing) {
+          if (enterSends(e, phone)) {
             e.preventDefault();
             submit();
           }

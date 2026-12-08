@@ -39,6 +39,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   and there's no analytics.
   Export your chats as a JSON file from Settings, and import them on another device.
 
+What's coming next is in [`ROADMAP.md`](ROADMAP.md).
+
 ## Install it
 
 Open the live app, then:
