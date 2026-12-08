@@ -890,6 +890,16 @@ a {
   min-height: 1.2em;
 }
 
+.save-warning {
+  max-width: var(--content-w);
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 0.8125rem;
+}
+
 /* ---------- Pages ---------- */
 
 .page-body {

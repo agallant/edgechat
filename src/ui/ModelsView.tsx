@@ -4,6 +4,7 @@ import { CATALOG } from '../llm/catalog';
 import { recommendModel } from '../llm/device';
 import { caps } from '../llm/engine';
 import { refreshLibrary, storage } from '../llm/library';
+import { settings } from '../settings';
 import { ModelCard } from './ModelCard';
 import { Page } from './Page';
 
@@ -12,7 +13,7 @@ export function ModelsView() {
     void refreshLibrary();
   }, []);
   const c = caps.value;
-  const rec = c ? recommendModel(CATALOG, c) : null;
+  const rec = c ? recommendModel(CATALOG, c, settings.value.preferCpu) : null;
   const st = storage.value;
 
   return (

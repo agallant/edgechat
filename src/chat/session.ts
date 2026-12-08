@@ -3,18 +3,30 @@ import { engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
 import { settings } from '../settings';
 import {
+  clearConversations,
   deleteConversation,
+  exportAll,
+  exportFile,
   listConversations,
   saveConversation,
   titleFrom,
   type ChatMessage,
   type Conversation,
+  type ExportFile,
 } from './store';
 
 export const conversations = signal<Conversation[]>([]);
 export const activeId = signal<string | null>(null);
 /** The assistant message currently streaming, rendered live without saving every token. */
 export const streaming = signal<{ conversationId: string; message: ChatMessage } | null>(null);
+
+/**
+ * Set when the browser won't store chats (IndexedDB blocked or full). Chats then live only in
+ * memory, so the UI warns that they'll be gone after closing and points to Export.
+ */
+export const saveError = signal<string | null>(null);
+
+const UNSAVED = "Chats can't be saved on this device right now, so they'll be gone when EdgeChat closes. Export them from Settings to keep them.";
 
 export const active = computed(() => conversations.value.find((c) => c.id === activeId.value) ?? null);
 
@@ -23,14 +35,25 @@ export async function loadConversations(): Promise<void> {
     conversations.value = await listConversations();
   } catch {
     // IndexedDB unavailable (e.g. some private modes): chats live in memory only.
-    conversations.value = [];
+    saveError.value = UNSAVED;
   }
+}
+
+function persist(op: Promise<void>): void {
+  op.then(
+    () => {
+      saveError.value = null;
+    },
+    () => {
+      saveError.value = UNSAVED;
+    },
+  );
 }
 
 function upsert(c: Conversation): void {
   const others = conversations.value.filter((x) => x.id !== c.id);
   conversations.value = [c, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
-  saveConversation(c).catch(() => undefined);
+  persist(saveConversation(c));
 }
 
 export function newChat(): void {
@@ -42,7 +65,27 @@ export async function removeConversation(id: string): Promise<void> {
   if (streaming.value?.conversationId === id) interrupt();
   conversations.value = conversations.value.filter((c) => c.id !== id);
   if (activeId.value === id) activeId.value = null;
-  await deleteConversation(id).catch(() => undefined);
+  persist(deleteConversation(id));
+}
+
+/**
+ * Delete every chat. Memory is cleared first, so a reply that finishes meanwhile finds its chat
+ * gone and isn't saved again after the store is wiped.
+ */
+export async function removeAllConversations(): Promise<void> {
+  if (streaming.value) interrupt();
+  conversations.value = [];
+  activeId.value = null;
+  await clearConversations().catch(() => undefined);
+}
+
+/** Everything to export: from storage, or from memory when storage isn't working. */
+export async function exportChats(): Promise<ExportFile> {
+  try {
+    return await exportAll();
+  } catch {
+    return exportFile(conversations.value);
+  }
 }
 
 function message(role: ChatMessage['role'], content: string): ChatMessage {

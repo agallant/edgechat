@@ -2,6 +2,7 @@
 //   node scripts/icons.mjs
 // (sharp comes with transformers.js's dependencies; the PNGs are committed.)
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const dir = new URL('../public/icons/', import.meta.url);
@@ -20,6 +21,6 @@ const out = [
   ['apple-touch-icon.png', bleed, 180],
 ];
 for (const [name, src, size] of out) {
-  await sharp(Buffer.from(src)).resize(size, size).png().toFile(new URL(name, dir).pathname);
+  await sharp(Buffer.from(src)).resize(size, size).png().toFile(fileURLToPath(new URL(name, dir)));
   console.log('wrote', name);
 }

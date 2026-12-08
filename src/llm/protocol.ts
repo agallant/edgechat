@@ -16,6 +16,8 @@ export interface GenerationOptions {
 export type WorkerRequest =
   | {
       type: 'load';
+      /** Tags this load's events, so the page can ignore a load it has since replaced. */
+      id: string;
       modelId: string;
       backend: Backend;
       dtype: Dtype;
@@ -30,10 +32,10 @@ export type WorkerRequest =
   | { type: 'unload' };
 
 export type WorkerEvent =
-  | { type: 'progress'; loaded: number; total: number; file?: string }
-  | { type: 'status'; message: string }
-  | { type: 'loaded'; modelId: string; backend: Backend; dtype: Dtype; contextLimit: number }
-  | { type: 'load-error'; message: string }
+  | { type: 'progress'; id: string; loaded: number; total: number; file?: string }
+  | { type: 'status'; id: string; message: string }
+  | { type: 'loaded'; id: string; modelId: string; backend: Backend; dtype: Dtype; contextLimit: number }
+  | { type: 'load-error'; id: string; message: string }
   | { type: 'token'; id: string; text: string }
   | { type: 'done'; id: string; tokens: number; seconds: number; dropped: number; interrupted: boolean }
   | { type: 'generate-error'; id: string; message: string };

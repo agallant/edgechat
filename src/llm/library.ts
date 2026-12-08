@@ -6,8 +6,16 @@ import { engine, unloadModel } from './engine';
 export const downloaded = signal<Map<string, CachedModel>>(new Map());
 export const storage = signal<StorageInfo | null>(null);
 
+let generation = 0;
+
 export async function refreshLibrary(): Promise<void> {
-  const [models, info] = await Promise.all([listCachedModels().catch(() => new Map()), storageInfo().catch(() => null)]);
+  // Only the latest refresh publishes, so a slow older scan can't bring back a deleted model.
+  const mine = ++generation;
+  const [models, info] = await Promise.all([
+    listCachedModels().catch(() => new Map<string, CachedModel>()),
+    storageInfo().catch(() => null),
+  ]);
+  if (mine !== generation) return;
   downloaded.value = models;
   storage.value = info;
 }

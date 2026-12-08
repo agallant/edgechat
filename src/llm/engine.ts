@@ -1,4 +1,5 @@
 import { computed, signal } from '@preact/signals';
+import { markComplete } from './cache';
 import { CATALOG, findModel, type CatalogModel, type Dtype } from './catalog';
 import { detectCaps, planFor, type Backend, type DeviceCaps } from './device';
 import type { ChatTurn, GenerationOptions, WorkerEvent, WorkerRequest } from './protocol';
@@ -35,7 +36,7 @@ interface Pending {
 
 let worker: Worker | null = null;
 const pending = new Map<string, Pending>();
-let loadWaiters: { resolve: () => void; reject: (e: Error) => void } | null = null;
+let loadWaiters: { id: string; resolve: () => void; reject: (e: Error) => void } | null = null;
 
 function getWorker(): Worker {
   if (worker) return worker;
@@ -62,6 +63,13 @@ function failAll(message: string): void {
 
 function handle(ev: WorkerEvent): void {
   const s = engine.value;
+  // Events from a load that a newer one replaced are stale: the worker is already moving on.
+  if (
+    (ev.type === 'progress' || ev.type === 'status' || ev.type === 'loaded' || ev.type === 'load-error') &&
+    ev.id !== loadWaiters?.id
+  ) {
+    return;
+  }
   switch (ev.type) {
     case 'progress':
       if (s.kind === 'loading') engine.value = { ...s, loaded: ev.loaded, total: ev.total, message: 'Downloading…' };
@@ -77,6 +85,7 @@ function handle(ev: WorkerEvent): void {
         dtype: ev.dtype,
         contextLimit: ev.contextLimit,
       };
+      markComplete(ev.modelId, ev.dtype);
       loadWaiters?.resolve();
       loadWaiters = null;
       break;
@@ -126,14 +135,22 @@ export async function loadModel(modelId: string, preferCpu = false): Promise<voi
   const c = caps.value ?? (await initCaps());
   if (!model) throw new Error(`Unknown model ${modelId}`);
   const plan = planFor(model, c, preferCpu);
-  if (!plan) throw new Error(`${model.name} can't run on this device.`);
+  if (!plan) {
+    const message = preferCpu
+      ? `${model.name} needs the GPU. Turn off "Run models on the CPU" in Settings to use it.`
+      : `${model.name} can't run on this device.`;
+    engine.value = { kind: 'error', modelId, message };
+    throw new Error(message);
+  }
   const cpu = plan.backend === 'webgpu' && model.wasm ? { backend: 'wasm' as const, dtype: model.wasm.dtype } : undefined;
 
   loadWaiters?.reject(new Error('Cancelled'));
+  const id = crypto.randomUUID();
   engine.value = { kind: 'loading', modelId, loaded: 0, total: 0, message: 'Starting…' };
-  const done = new Promise<void>((resolve, reject) => (loadWaiters = { resolve, reject }));
+  const done = new Promise<void>((resolve, reject) => (loadWaiters = { id, resolve, reject }));
   send({
     type: 'load',
+    id,
     modelId,
     backend: plan.backend,
     dtype: plan.variant.dtype,
@@ -146,6 +163,8 @@ export async function loadModel(modelId: string, preferCpu = false): Promise<voi
 }
 
 export function unloadModel(): void {
+  loadWaiters?.reject(new Error('Cancelled'));
+  loadWaiters = null;
   if (worker) send({ type: 'unload' });
   engine.value = { kind: 'idle' };
 }

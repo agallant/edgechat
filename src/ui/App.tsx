@@ -1,6 +1,8 @@
 import { useEffect } from 'preact/hooks';
 import { loadConversations } from '../chat/session';
-import { initCaps, loadModel } from '../llm/engine';
+import { findModel } from '../llm/catalog';
+import { planFor } from '../llm/device';
+import { engine, initCaps, loadModel } from '../llm/engine';
 import { downloaded, refreshLibrary } from '../llm/library';
 import { settings } from '../settings';
 import { ChatView } from './ChatView';
@@ -11,11 +13,15 @@ import { Sidebar } from './Sidebar';
 import { UpdatePrompt } from './UpdatePrompt';
 
 async function start(): Promise<void> {
-  await Promise.all([loadConversations(), initCaps(), refreshLibrary()]);
-  // Bring back the last model automatically, but only if it's already on the device.
-  const last = settings.value.lastModelId;
-  if (last && downloaded.value.has(last)) {
-    loadModel(last, settings.value.preferCpu).catch(() => undefined);
+  const [, c] = await Promise.all([loadConversations(), initCaps(), refreshLibrary()]);
+  // Bring back the last model automatically, but only if it's fully on the device and the person
+  // hasn't already picked one while we were checking.
+  const { lastModelId, preferCpu } = settings.value;
+  const model = lastModelId ? findModel(lastModelId) : undefined;
+  const plan = model ? planFor(model, c, preferCpu) : null;
+  const ready = model && plan && downloaded.value.get(model.id)?.complete.includes(plan.variant.dtype);
+  if (model && ready && engine.value.kind === 'idle') {
+    loadModel(model.id, preferCpu).catch(() => undefined);
   }
 }
 

@@ -64,7 +64,7 @@ async function load(req: Extract<WorkerRequest, { type: 'load' }>): Promise<void
       loaded += f.loaded;
       total += f.total;
     }
-    post({ type: 'progress', loaded, total, file: info.file });
+    post({ type: 'progress', id: req.id, loaded, total, file: info.file });
   };
 
   const attempts: { backend: Backend; dtype: Dtype }[] = [{ backend: req.backend, dtype: req.dtype }];
@@ -73,20 +73,21 @@ async function load(req: Extract<WorkerRequest, { type: 'load' }>): Promise<void
   let lastError: unknown;
   for (const [i, attempt] of attempts.entries()) {
     try {
-      if (i > 0) post({ type: 'status', message: 'GPU unavailable, switching to CPU…' });
+      if (i > 0) post({ type: 'status', id: req.id, message: 'GPU unavailable, switching to CPU…' });
       tokenizer = await AutoTokenizer.from_pretrained(req.modelId, { progress_callback });
       model = await AutoModelForCausalLM.from_pretrained(req.modelId, {
         dtype: attempt.dtype,
         device: attempt.backend,
         progress_callback,
       });
-      post({ type: 'status', message: 'Warming up…' });
+      post({ type: 'status', id: req.id, message: 'Warming up…' });
       // One tiny forward pass compiles the GPU shaders now rather than on the first message.
       const warm = tokenizer('Hi');
       await model.generate({ ...warm, max_new_tokens: 1 });
       const config = model.config as { max_position_embeddings?: number };
       post({
         type: 'loaded',
+        id: req.id,
         modelId: req.modelId,
         backend: attempt.backend,
         dtype: attempt.dtype,
@@ -98,7 +99,7 @@ async function load(req: Extract<WorkerRequest, { type: 'load' }>): Promise<void
       await dispose();
     }
   }
-  post({ type: 'load-error', message: errorMessage(lastError) });
+  post({ type: 'load-error', id: req.id, message: errorMessage(lastError) });
 }
 
 /**
@@ -128,12 +129,6 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   }
   const tok = tokenizer;
   stopping.reset();
-  const { messages, dropped } = fitToBudget(req.messages, req.options.contextTokens, countTokens);
-  const inputs = tok.apply_chat_template(messages, {
-    add_generation_prompt: true,
-    return_dict: true,
-    ...templateVars(),
-  });
 
   let tokens = 0;
   let started = 0;
@@ -150,6 +145,13 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   });
 
   try {
+    // The chat template can throw (some templates reject unusual turn orders), so it runs in here too.
+    const { messages, dropped } = fitToBudget(req.messages, req.options.contextTokens, countTokens);
+    const inputs = tok.apply_chat_template(messages, {
+      add_generation_prompt: true,
+      return_dict: true,
+      ...templateVars(),
+    });
     const sample = req.options.temperature > 0;
     await model.generate({
       ...inputs,
@@ -175,14 +177,22 @@ function errorMessage(err: unknown): string {
 // Requests are handled one at a time, except interrupt, which must reach a running generation.
 let queue = Promise.resolve();
 self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
+  // Only the page that started this worker can talk to it.
+  if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'interrupt') {
     stopping.interrupt();
     return;
   }
-  queue = queue.then(async () => {
-    if (req.type === 'load') await load(req);
-    else if (req.type === 'generate') await generate(req);
-    else if (req.type === 'unload') await dispose();
-  });
+  queue = queue
+    .then(async () => {
+      if (req.type === 'load') await load(req);
+      else if (req.type === 'generate') await generate(req);
+      else if (req.type === 'unload') await dispose();
+    })
+    // One failed request must not stop the ones after it.
+    .catch((err: unknown) => {
+      if (req.type === 'load') post({ type: 'load-error', id: req.id, message: errorMessage(err) });
+      else if (req.type === 'generate') post({ type: 'generate-error', id: req.id, message: errorMessage(err) });
+    });
 });

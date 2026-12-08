@@ -68,18 +68,37 @@ describe('rateModel', () => {
 
 describe('recommendModel', () => {
   it('suggests a small fast model for a phone without WebGPU', () => {
-    expect(recommendModel(CATALOG, phoneCpu).memoryGB).toBeLessThanOrEqual(0.8);
+    expect(recommendModel(CATALOG, phoneCpu)?.memoryGB).toBeLessThanOrEqual(0.8);
+  });
+
+  it('falls back to the smallest runnable model when nothing fits comfortably', () => {
+    const tiny: DeviceCaps = { ...phoneCpu, memoryGB: 1 };
+    const pick = recommendModel(CATALOG, tiny);
+    expect(pick?.wasm).toBeTruthy();
+    expect(pick && rateModel(pick, tiny)).toBe('heavy');
+  });
+
+  it('returns null when no model can run', () => {
+    expect(recommendModel(CATALOG, { ...phoneCpu, memoryGB: 0.25 })).toBeNull();
+  });
+
+  it('respects the CPU preference', () => {
+    const llama = model('onnx-community/Llama-3.2-1B-Instruct-q4f16');
+    expect(rateModel(llama, desktopGpu)).toBe('good');
+    expect(rateModel(llama, desktopGpu, true)).toBe('unsupported');
+    expect(recommendModel(CATALOG, desktopGpu, true)?.wasm).toBeTruthy();
   });
 
   it('suggests something bigger on a desktop GPU', () => {
     const pick = recommendModel(CATALOG, desktopGpu);
-    expect(pick.memoryGB).toBeGreaterThanOrEqual(1.4);
-    expect(rateModel(pick, desktopGpu)).toBe('good');
+    expect(pick?.memoryGB).toBeGreaterThanOrEqual(1.4);
+    expect(pick && rateModel(pick, desktopGpu)).toBe('good');
   });
 
   it('never suggests a model the device cannot run', () => {
     for (const caps of [desktopGpu, desktopCpu, phoneCpu, phoneGpu, gpuNoF16]) {
-      expect(rateModel(recommendModel(CATALOG, caps), caps)).not.toBe('unsupported');
+      const pick = recommendModel(CATALOG, caps);
+      expect(pick && rateModel(pick, caps)).not.toBe('unsupported');
     }
   });
 });

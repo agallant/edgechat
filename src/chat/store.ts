@@ -77,13 +77,12 @@ export interface ExportFile {
   conversations: Conversation[];
 }
 
+export function exportFile(conversations: Conversation[]): ExportFile {
+  return { app: 'edgechat', version: 1, exportedAt: new Date().toISOString(), conversations };
+}
+
 export async function exportAll(): Promise<ExportFile> {
-  return {
-    app: 'edgechat',
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    conversations: await listConversations(),
-  };
+  return exportFile(await listConversations());
 }
 
 /** Validate an imported file's shape; returns the conversations or throws. */

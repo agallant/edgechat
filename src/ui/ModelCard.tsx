@@ -20,9 +20,13 @@ export async function useModel(id: string): Promise<void> {
 
 export function ModelCard({ model, recommended }: { model: CatalogModel; recommended?: boolean }) {
   const c = caps.value as DeviceCaps | null;
-  const plan = c ? planFor(model, c, settings.value.preferCpu) : null;
-  const fit = c ? rateModel(model, c) : 'good';
+  const preferCpu = settings.value.preferCpu;
+  const plan = c ? planFor(model, c, preferCpu) : null;
+  const fit = c ? rateModel(model, c, preferCpu) : 'good';
   const cached = downloaded.value.get(model.id);
+  // Files from an interrupted download take space but can't run offline until they're finished.
+  const ready = !!cached && !!plan && cached.complete.includes(plan.variant.dtype);
+  const partial = !!cached && !ready;
   const s = engine.value;
   const isActive = s.kind === 'ready' && s.modelId === model.id;
   const isLoading = s.kind === 'loading' && s.modelId === model.id;
@@ -42,7 +46,13 @@ export function ModelCard({ model, recommended }: { model: CatalogModel; recomme
       <p class="model-blurb">{model.blurb}</p>
       <ul class="model-facts" aria-label="Details">
         <li>{model.params} params</li>
-        <li>{cached ? `${formatBytes(cached.bytes)} on device` : `${size} download`}</li>
+        <li>
+          {ready && cached
+            ? `${formatBytes(cached.bytes)} on device`
+            : partial && cached
+              ? `${formatBytes(cached.bytes)} of ${size} downloaded`
+              : `${size} download`}
+        </li>
         {plan && <li>{plan.backend === 'webgpu' ? 'GPU' : 'CPU'}</li>}
         <li class={`fit ${fit}`}>{FIT_LABEL[fit]}</li>
         {model.tags.map((t) => (
@@ -67,13 +77,15 @@ export function ModelCard({ model, recommended }: { model: CatalogModel; recomme
         {!isActive && (
           <button
             type="button"
-            class={recommended || cached ? 'btn primary' : 'btn'}
+            class={recommended || ready ? 'btn primary' : 'btn'}
             disabled={busy || fit === 'unsupported'}
             onClick={() => useModel(model.id)}
           >
-            {cached ? 'Use' : (
+            {ready ? (
+              'Use'
+            ) : (
               <>
-                <DownloadIcon size={18} /> Download &amp; use
+                <DownloadIcon size={18} /> {partial ? 'Finish download' : 'Download & use'}
               </>
             )}
           </button>

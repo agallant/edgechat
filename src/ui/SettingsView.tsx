@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
-import { loadConversations } from '../chat/session';
-import { clearConversations, exportAll, importConversations, parseExport } from '../chat/store';
+import { exportChats, loadConversations, removeAllConversations } from '../chat/session';
+import { importConversations, parseExport } from '../chat/store';
 import { DEFAULT_SYSTEM_PROMPT, settings, updateSettings, type Theme } from '../settings';
 import { Page } from './Page';
 
@@ -20,8 +20,12 @@ export function SettingsView() {
   const [note, setNote] = useState('');
 
   const doExport = async () => {
-    download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, await exportAll());
-    setNote('Exported your chats.');
+    try {
+      download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, await exportChats());
+      setNote('Exported your chats.');
+    } catch (err) {
+      setNote(err instanceof Error ? `Export failed: ${err.message}` : 'Export failed.');
+    }
   };
 
   const doImport = async (file: File | undefined) => {
@@ -37,8 +41,7 @@ export function SettingsView() {
 
   const doClear = async () => {
     if (!confirm('Delete all chats on this device? This cannot be undone.')) return;
-    await clearConversations();
-    await loadConversations();
+    await removeAllConversations();
     setNote('All chats deleted.');
   };
 

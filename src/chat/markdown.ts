@@ -33,16 +33,37 @@ const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 export function parseMarkdown(src: string): Block[] {
   // Reasoning models wrap their thoughts in <think>…</think>; show those separately.
-  const think = /<think>([\s\S]*?)(<\/think>|$)/.exec(src);
-  if (think) {
-    const before = src.slice(0, think.index);
-    const after = src.slice(think.index + think[0].length);
-    const body = think[1]?.trim() ?? '';
-    const blocks = parseBlocks(before.split('\n'));
-    if (body) blocks.push({ t: 'think', c: parseBlocks(body.split('\n')), open: !think[2] });
-    return blocks.concat(parseBlocks(after.split('\n')));
+  const start = thinkStart(src);
+  if (start >= 0) {
+    const open = start + '<think>'.length;
+    const close = src.indexOf('</think>', open);
+    const body = src.slice(open, close < 0 ? undefined : close).trim();
+    const blocks = parseBlocks(src.slice(0, start).split('\n'));
+    if (body) blocks.push({ t: 'think', c: parseBlocks(body.split('\n')), open: close < 0 });
+    return close < 0 ? blocks : blocks.concat(parseBlocks(src.slice(close + '</think>'.length).split('\n')));
   }
   return parseBlocks(src.split('\n'));
+}
+
+/**
+ * Where a reasoning block starts: a <think> tag at the start of a line, outside any code fence.
+ * One inside code (say, a program that prints the tag) is just code. Returns -1 if there's none.
+ */
+function thinkStart(src: string): number {
+  let offset = 0;
+  let fence: string | null = null;
+  for (const line of src.split('\n')) {
+    const marker = FENCE.exec(line)?.[1];
+    if (fence) {
+      if (line.trim().startsWith(fence) && line.trim().replace(/[`~]/g, '') === '') fence = null;
+    } else if (marker) {
+      fence = marker;
+    } else if (line.trimStart().startsWith('<think>')) {
+      return offset + line.indexOf('<think>');
+    }
+    offset += line.length + 1;
+  }
+  return -1;
 }
 
 function parseBlocks(lines: string[]): Block[] {
@@ -164,8 +185,9 @@ function splitRow(line: string): string[] {
   return s.split('|').map((c) => c.trim());
 }
 
+// Link destinations may contain balanced parentheses, as in https://en.wikipedia.org/wiki/Foo_(bar).
 const INLINE =
-  /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*|(?<![\w])_(?=\S)([\s\S]*?\S)_(?![\w])|\[([^\]\n]+)\]\(\s*(https?:\/\/[^\s)]+)\s*\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\n/g;
+  /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*|(?<![\w])_(?=\S)([\s\S]*?\S)_(?![\w])|\[([^\]\n]+)\]\(\s*(https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\s*\)|(https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))*(?:[^\s<>().,;:!?'"]|\([^\s<>()]*\)))|\n/g;
 
 export function parseInline(src: string): Inline[] {
   const out: Inline[] = [];

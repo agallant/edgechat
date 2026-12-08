@@ -45,8 +45,8 @@ export function memoryBudgetGB(caps: DeviceCaps): number {
 }
 
 /** How well a model suits this device. */
-export function rateModel(model: CatalogModel, caps: DeviceCaps): Fit {
-  const plan = planFor(model, caps);
+export function rateModel(model: CatalogModel, caps: DeviceCaps, preferCpu = false): Fit {
+  const plan = planFor(model, caps, preferCpu);
   if (!plan) return 'unsupported';
   const budget = memoryBudgetGB(caps);
   if (model.memoryGB > budget * 1.5) return 'unsupported';
@@ -59,14 +59,24 @@ export function rateModel(model: CatalogModel, caps: DeviceCaps): Fit {
 
 /**
  * The model to suggest first: the most capable one that fits comfortably and, on a CPU or a
- * phone, still answers at a readable speed.
+ * phone, still answers at a readable speed. When nothing fits comfortably, the smallest model
+ * that runs at all; null when none can run here.
  */
-export function recommendModel(catalog: readonly CatalogModel[], caps: DeviceCaps): CatalogModel {
-  const fits = catalog.filter((m) => rateModel(m, caps) === 'good');
+export function recommendModel(
+  catalog: readonly CatalogModel[],
+  caps: DeviceCaps,
+  preferCpu = false,
+): CatalogModel | null {
+  const fits = catalog.filter((m) => rateModel(m, caps, preferCpu) === 'good');
+  if (!fits.length) {
+    const heavy = catalog.filter((m) => rateModel(m, caps, preferCpu) === 'heavy');
+    return heavy.length ? heavy.reduce((best, m) => (m.memoryGB < best.memoryGB ? m : best)) : null;
+  }
   // Also keep the first download reasonable: people can pick a bigger model once they've tried one.
-  const cap = caps.mobile ? (caps.webgpu ? 1.5 : 0.8) : caps.webgpu ? 2 : 1.4;
+  const gpu = caps.webgpu && !preferCpu;
+  const cap = caps.mobile ? (gpu ? 1.5 : 0.8) : gpu ? 2 : 1.4;
   const within = fits.filter((m) => m.memoryGB <= cap);
-  const pool = within.length ? within : fits.length ? fits : [...catalog];
+  const pool = within.length ? within : fits;
   return pool.reduce((best, m) => (m.memoryGB > best.memoryGB ? m : best));
 }
 

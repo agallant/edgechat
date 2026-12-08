@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { active, regenerate, send, stop, streaming } from '../chat/session';
+import { active, regenerate, saveError, send, stop, streaming } from '../chat/session';
 import { formatBytes } from '../llm/cache';
 import { CATALOG } from '../llm/catalog';
 import { recommendModel } from '../llm/device';
@@ -42,7 +42,7 @@ function ModelChip() {
 function Welcome({ onPick }: { onPick: (t: string) => void }) {
   const s = engine.value;
   const c = caps.value;
-  const rec = c ? recommendModel(CATALOG, c) : null;
+  const rec = c ? recommendModel(CATALOG, c, settings.value.preferCpu) : null;
   const ready = s.kind === 'ready';
 
   return (
@@ -73,6 +73,8 @@ function Welcome({ onPick }: { onPick: (t: string) => void }) {
               </p>
               <ModelCard model={rec} recommended />
             </>
+          ) : c ? (
+            <p>None of the models can run in this browser. Try a recent Chrome, Edge or Safari, or a device with more memory.</p>
           ) : (
             <p>Checking what this device can do…</p>
           )}
@@ -96,6 +98,11 @@ export function ChatView() {
 
   const messages = convo?.messages ?? [];
   const showLive = live && live.conversationId === convo?.id;
+
+  // Opening another chat starts at its latest message.
+  useEffect(() => {
+    stick.current = true;
+  }, [convo?.id]);
 
   // Follow the reply as it streams, unless the reader has scrolled up.
   useEffect(() => {
@@ -153,6 +160,11 @@ export function ChatView() {
         </div>
       </div>
       <div class="composer-wrap">
+        {saveError.value && (
+          <p class="save-warning" role="alert">
+            {saveError.value}
+          </p>
+        )}
         <Composer
           disabled={s.kind !== 'ready'}
           busy={generating.value || !!live}

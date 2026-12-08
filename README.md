@@ -16,7 +16,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   it runs on the GPU or the CPU, and whether it will run well on this device.
 - **Uses the GPU when it can**: models run on WebGPU where the browser supports it (with 16-bit
   weights when the GPU allows), and fall back to WebAssembly on the CPU everywhere else. A model
-  that fails to start on the GPU retries on the CPU by itself.
+  that fails to start on the GPU retries on the CPU by itself, when it has CPU weights (the three
+  largest models are GPU-only).
 - **Works offline**: the app installs to the home screen, and downloaded models load from the
   device's storage with no network.
 - **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face, the
@@ -76,7 +77,9 @@ and open http://localhost:4173/edgechat/.
 - The service worker (Workbox, via `vite-plugin-pwa`) precaches the app shell, including the
   inference worker. When a new version is ready, the app offers a reload rather than reloading
   mid-reply.
-- Long chats are trimmed to fit the model's context, oldest question-and-answer pairs first.
+- Long chats are trimmed to fit the model's context, oldest question-and-answer pairs first. The
+  system prompt and your latest message are always kept whole, so a single very long message can
+  still exceed a small model's context.
 
 ## Stack
 

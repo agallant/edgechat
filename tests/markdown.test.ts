@@ -31,6 +31,13 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown('<think>still going')[0]).toMatchObject({ t: 'think', open: true });
   });
 
+  it('leaves <think> tags inside code alone', () => {
+    const src = '```python\nprint("<think>demo</think>")\n```\nDone, and `<think>` inline too.';
+    const blocks = parseMarkdown(src);
+    expect(blocks.map((b) => b.t)).toEqual(['code', 'p']);
+    expect(blocks[0]).toMatchObject({ v: 'print("<think>demo</think>")' });
+  });
+
   it('parses quotes and rules', () => {
     expect(parseMarkdown('> quoted\n\n---').map((b) => b.t)).toEqual(['quote', 'hr']);
   });
@@ -63,5 +70,22 @@ describe('parseInline', () => {
 
   it('leaves snake_case alone', () => {
     expect(parseInline('my_var_name')).toEqual([{ t: 'text', v: 'my_var_name' }]);
+  });
+});
+
+describe('links with parentheses', () => {
+  it('keeps balanced parentheses in bare URLs', () => {
+    expect(parseInline('See https://en.wikipedia.org/wiki/Foo_(bar).')[1]).toMatchObject({
+      t: 'link',
+      href: 'https://en.wikipedia.org/wiki/Foo_(bar)',
+    });
+    expect(parseInline('(see https://example.com/a)')[1]).toMatchObject({ href: 'https://example.com/a' });
+  });
+
+  it('keeps balanced parentheses in link destinations', () => {
+    expect(parseInline('[Foo](https://en.wikipedia.org/wiki/Foo_(bar))')[0]).toMatchObject({
+      t: 'link',
+      href: 'https://en.wikipedia.org/wiki/Foo_(bar)',
+    });
   });
 });

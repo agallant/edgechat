@@ -10,6 +10,49 @@ export interface CachedModel {
   id: string;
   bytes: number;
   files: number;
+  /**
+   * Weight variants (dtypes) that finished downloading and started at least once, so they can
+   * load offline. Empty when only some files arrived, e.g. a download that was interrupted.
+   */
+  complete: string[];
+}
+
+const COMPLETE_KEY = 'edgechat:complete-models';
+
+function readComplete(): Record<string, string[]> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(COMPLETE_KEY) ?? '{}');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [id, list] of Object.entries(raw as Record<string, unknown>)) {
+      if (Array.isArray(list)) out[id] = list.filter((d): d is string => typeof d === 'string');
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeComplete(all: Record<string, string[]>): void {
+  try {
+    localStorage.setItem(COMPLETE_KEY, JSON.stringify(all));
+  } catch {
+    // Storage full or blocked: the model just won't be marked as ready for offline use.
+  }
+}
+
+/** Record that a model's weights in this dtype are fully cached (called once it has loaded). */
+export function markComplete(id: string, dtype: string): void {
+  const all = readComplete();
+  const list = all[id] ?? [];
+  if (!list.includes(dtype)) all[id] = [...list, dtype];
+  writeComplete(all);
+}
+
+function forgetComplete(id: string): void {
+  const all = readComplete();
+  delete all[id];
+  writeComplete(all);
 }
 
 /** The repo id a cached Hub URL belongs to, or null for anything else (e.g. the ORT runtime). */
@@ -37,11 +80,12 @@ export async function listCachedModels(): Promise<Map<string, CachedModel>> {
   const out = new Map<string, CachedModel>();
   const cache = await openCache();
   if (!cache) return out;
+  const complete = readComplete();
   for (const req of await cache.keys()) {
     const id = repoFromUrl(req.url);
     if (!id) continue;
     const res = await cache.match(req);
-    const entry = out.get(id) ?? { id, bytes: 0, files: 0 };
+    const entry = out.get(id) ?? { id, bytes: 0, files: 0, complete: complete[id] ?? [] };
     entry.bytes += res ? await sizeOf(res) : 0;
     entry.files += 1;
     out.set(id, entry);
@@ -50,6 +94,7 @@ export async function listCachedModels(): Promise<Map<string, CachedModel>> {
 }
 
 export async function deleteCachedModel(id: string): Promise<void> {
+  forgetComplete(id);
   const cache = await openCache();
   if (!cache) return;
   for (const req of await cache.keys()) {

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'preact/hooks';
 import { activeId, conversations, newChat, removeConversation } from '../chat/session';
 import { ChipIcon, CloseIcon, PlusIcon, SettingsIcon, TrashIcon } from './icons';
 import { go, sidebarOpen } from './nav';
@@ -14,7 +15,34 @@ function dayLabel(ts: number): string {
   return 'Older';
 }
 
+const DRAWER = '(max-width: 899px)';
+
+/**
+ * On narrow screens the sidebar is a modal drawer: focus moves into it, the page behind is inert,
+ * Escape closes it, and focus returns to where it was. On wide screens it's plain navigation.
+ */
+function useDrawerFocus(open: boolean, first: { current: HTMLButtonElement | null }) {
+  useEffect(() => {
+    if (!open || !matchMedia(DRAWER).matches) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const main = document.querySelector<HTMLElement>('main.main');
+    main?.setAttribute('inert', '');
+    first.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') sidebarOpen.value = false;
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      main?.removeAttribute('inert');
+      if (previous?.isConnected) previous.focus();
+    };
+  }, [open, first]);
+}
+
 export function Sidebar() {
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  useDrawerFocus(sidebarOpen.value, closeBtn);
   const groups: { label: string; items: typeof conversations.value }[] = [];
   for (const c of conversations.value) {
     const label = dayLabel(c.updatedAt);
@@ -37,6 +65,7 @@ export function Sidebar() {
             EdgeChat
           </span>
           <button
+            ref={closeBtn}
             type="button"
             class="icon-btn only-mobile"
             onClick={() => (sidebarOpen.value = false)}
