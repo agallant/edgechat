@@ -14,6 +14,7 @@ import { answerCode, detectCode, type CodeIntent } from './codes';
 import { answerColor, detectColor, type ColorIntent } from './colors';
 import { answerDev, detectDev, type DevIntent } from './devtools';
 import { detectDefine, getDefinition } from './dictionary';
+import { findOverlap, type MeetingIntent } from './meetings';
 import { answerElement, detectElement, type ElementIntent } from './elements';
 import { answerEquation, detectEquation, type EquationIntent } from './equations';
 import { answerMoney, detectMoney, type MoneyIntent } from './money';
@@ -269,6 +270,8 @@ async function datetime(intent: DateIntent, now: Date, lookup: boolean): Promise
     }
     case 'convert':
       return convertTime(intent, now, lookup);
+    case 'meeting':
+      return meetingTimes(intent, now, lookup);
     case 'weekday': {
       const day = intent.date.toLocaleDateString(undefined, { weekday: 'long' });
       const when = intent.date.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
@@ -319,6 +322,56 @@ async function convertTime(intent: Extract<DateIntent, { kind: 'convert' }>, now
       sub: `${to.name} · ${b.date} · ${b.offset}`,
     },
   };
+}
+
+async function meetingTimes(intent: MeetingIntent, now: Date, lookup: boolean): Promise<ToolAnswer> {
+  const found = await Promise.all(intent.places.map((p) => resolveZone(p, lookup)));
+  const unknown = found.filter((z): z is string => typeof z === 'string');
+  if (unknown.length) {
+    return {
+      tool: 'datetime',
+      markdown: lookup
+        ? `I couldn't find a time zone for "${unknown.join('" or "')}".`
+        : `I don't know the time zone for "${unknown.join('" or "')}" on this device. Turn on Weather in Settings to look places up online.`,
+    };
+  }
+  const places = found as { zone: string; name: string }[];
+  const { slots, nearest } = findOverlap(
+    places.map((p) => p.zone),
+    intent.start,
+    intent.end,
+    now,
+  );
+  const hm = (zone: string, d: Date) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: zone }).format(d);
+  const hours = `${clockText(intent.start)}–${clockText(intent.end)}`;
+  const names = places.map((p) => p.name).join(', ');
+  const rowsFor = (slot: { from: Date; to: Date }) => [
+    ...places.map((p) => ({ label: p.name, value: `${hm(p.zone, slot.from)} – ${hm(p.zone, slot.to)}` })),
+    { label: 'Your time', value: `${hm(Intl.DateTimeFormat().resolvedOptions().timeZone, slot.from)} – ${hm(Intl.DateTimeFormat().resolvedOptions().timeZone, slot.to)}` },
+  ];
+  const longest = slots.reduce<{ from: Date; to: Date } | null>((a, b) => (!a || b.to.getTime() - b.from.getTime() > a.to.getTime() - a.from.getTime() ? b : a), null);
+  if (!longest) {
+    const near = nearest ?? { from: now, to: now };
+    return {
+      tool: 'datetime',
+      markdown: `There's no time when it's ${hours} in all of ${names}. The least awkward hour is ${rowsFor(near).map((r) => `${r.label} ${r.value}`).join('; ')}.`,
+      card: { label: 'Meeting times', lead: `${hours} in ${names}`, headline: 'No overlap', sub: 'least awkward hour:', rows: rowsFor(near) },
+    };
+  }
+  const minutes = (longest.to.getTime() - longest.from.getTime()) / 60_000;
+  const length = minutes >= 60 ? `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}` : `${minutes} min`;
+  return {
+    tool: 'datetime',
+    markdown: `${length} when it's ${hours} in all of ${names}: ${rowsFor(longest).map((r) => `${r.label} ${r.value}`).join('; ')}.`,
+    card: { label: 'Meeting times', lead: `${hours} in ${names}`, headline: `${length} overlap`, rows: rowsFor(longest) },
+  };
+}
+
+function clockText(minutes: number): string {
+  const h = Math.floor(minutes / 60) % 24;
+  const m = minutes % 60;
+  const label = `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}`;
+  return `${label}${h < 12 ? 'am' : 'pm'}`;
 }
 
 function random(intent: RandomIntent): ToolAnswer {

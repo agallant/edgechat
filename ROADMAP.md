@@ -95,8 +95,8 @@ Settings.
   (passwords and UUIDs from the cryptographic RNG).
 - Done: sun and moon (sunrise, sunset and day length for a place and date, moon phases and the
   next full or new moon), calculated locally.
-- Time zones: meeting-time overlaps. (Done: converting a time between places, "3pm London in
-  Tokyo", "9am PST to CET", "15:00 UTC to my time".)
+- Done: time zones (converting a time between places, "3pm London in Tokyo", "9am PST to CET";
+  when working hours overlap, "meeting time for London, New York and Tokyo").
 - Done: reference answers (the periodic table and the molar mass of a formula, the NATO
   alphabet, Morse code both ways, HTTP status codes, ISO country and currency codes).
 - Done: checks (Luhn for card numbers, ISBN, IBAN), IPv4 subnet calculations, explaining a

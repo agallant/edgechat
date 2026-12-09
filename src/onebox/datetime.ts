@@ -3,6 +3,7 @@
  * "what day of the week was July 4 1976". City time zones come from the browser's own list
  * (Intl), so this works offline for most big cities; other places are looked up online.
  */
+import { detectMeeting, type MeetingIntent } from './meetings';
 
 export type DateIntent =
   | { kind: 'now'; what: 'time' | 'date' | 'day' }
@@ -10,7 +11,8 @@ export type DateIntent =
   | { kind: 'until'; label: string; date: Date }
   | { kind: 'weekday'; label: string; date: Date }
   /** A wall-clock time in one place, in another. A null place is this device's own zone. */
-  | { kind: 'convert'; hour: number; minute: number; from: string | null; to: string | null };
+  | { kind: 'convert'; hour: number; minute: number; from: string | null; to: string | null }
+  | MeetingIntent;
 
 const MONTHS = [
   'january',
@@ -110,6 +112,8 @@ export function detectDate(message: string, today = new Date()): DateIntent | nu
   if (m) return { kind: 'time-in', place: (m[1] ?? m[2] ?? '').trim() };
   const convert = detectConvert(s);
   if (convert) return convert;
+  const meeting = detectMeeting(s);
+  if (meeting) return meeting;
   m = /^(?:how (?:many|long) )?(?:days? )?(?:is it )?(?:left )?(?:until|till|til|to|before) (.+)$/.exec(s);
   if (m && /^how |^days? /.test(s)) {
     const label = (m[1] ?? '').replace(/^the /, '');
