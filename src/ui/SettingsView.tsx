@@ -18,7 +18,7 @@ const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
     key: 'weather',
     name: 'Weather',
     detail:
-      'Sends the place name (or, if you allow it, your approximate location) to Open-Meteo. Also looks up time zones for towns this device doesn’t know.',
+      'Sends the place name (or, if you allow it, your approximate location) to Open-Meteo, for the forecast and air quality. Also looks up time zones for towns this device doesn’t know.',
   },
   { key: 'currency', name: 'Exchange rates', detail: 'Sends the two currency codes to Frankfurter (ECB rates).' },
   { key: 'dictionary', name: 'Definitions', detail: 'Sends the word to the Free Dictionary API.' },

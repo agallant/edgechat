@@ -109,7 +109,8 @@ Settings.
 - Country facts: capital, population, currency, languages (REST Countries).
 - Structured facts from Wikidata ("population of France", "height of Everest"), which the model
   can't misread.
-- Air quality and marine forecasts (Open-Meteo, like Weather).
+- Air quality (done: "air quality in Delhi", part of Weather, from Open-Meteo's CAMS data) and
+  marine forecasts (Open-Meteo, like Weather).
 - Recent earthquakes (USGS feeds).
 - Books by title or author (Open Library); paper metadata by DOI (Crossref).
 - Cryptocurrency prices (CoinGecko's free tier, if its limits allow).

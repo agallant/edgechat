@@ -27,6 +27,7 @@ import { answerTimer, detectTimer, type TimerIntent } from './timers';
 import { answerText, codeBlock, detectText, type TextIntent } from './texttools';
 import type { ToolAnswer, ToolId } from './types';
 import { detectConversion, type Conversion } from './units';
+import { detectAir, getAir, type AirIntent } from './air';
 import { detectWeather, geocode, getWeather, type WeatherIntent } from './weather';
 import { detectLookup } from './wikipedia';
 
@@ -67,7 +68,7 @@ export type Route =
   | { tool: 'sky'; intent: SkyIntent; lookup: boolean }
   | { tool: 'codes'; intent: CodeIntent }
   | { tool: 'timer'; intent: TimerIntent }
-  | { tool: 'weather'; intent: WeatherIntent }
+  | { tool: 'weather'; intent: WeatherIntent | AirIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
   | { tool: 'wikipedia'; query: string };
@@ -123,6 +124,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     if (calc) return { tool: 'calculator', ...calc };
   }
   if (tools.weather) {
+    const air = detectAir(text);
+    if (air) return { tool: 'weather', intent: air };
     const weather = detectWeather(text);
     if (weather) return { tool: 'weather', intent: weather };
   }
@@ -131,7 +134,7 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     if (word) return { tool: 'dictionary', word };
   }
   // A request for a tool that is switched off goes to the model, not to a Wikipedia search.
-  if (!tools.weather && detectWeather(text)) return null;
+  if (!tools.weather && (detectWeather(text) || detectAir(text))) return null;
   if (!tools.currency && detectCurrency(text)) return null;
   if (!tools.dictionary && detectDefine(text)) return null;
   if (tools.wikipedia) {
@@ -201,7 +204,7 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
     case 'timer':
       return answerTimer(r.intent, now);
     case 'weather':
-      return getWeather(r.intent);
+      return 'kind' in r.intent ? getAir(r.intent) : getWeather(r.intent);
     case 'currency':
       return getExchange(r.intent);
     case 'dictionary':
