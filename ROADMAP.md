@@ -55,8 +55,13 @@ Steps, each its own PR:
    catalog, a free-space check, download from Kiwix's own server with pause and resume (also
    across reloads), and delete. The Content-Security-Policy gains Kiwix's catalog and download
    hosts.
-4. **Search quality**: title search first; full-text search, using the file's own index or a
-   small one built on the device, if the first steps show it's needed.
+4. **Search quality**: title search now also tries singulars ("volcanoes" finds Volcano) and
+   capitals for short words ("dna" finds DNA), and passes over disambiguation pages when a
+   real article matches. Still to do: full-text search, for questions that don't name their
+   subject. Kiwix files carry a Xapian full-text index, but reading Xapian's on-disk format in
+   the browser means porting a large part of it (or compiling libzim to WebAssembly, several
+   megabytes). A small index of titles and first sentences built on the device is the likely
+   next step.
 5. ~~Settings~~ (done): the Knowledge screen asks where to look things up: offline first, then
    Wikipedia; offline collections only; live Wikipedia only; or nowhere.
 

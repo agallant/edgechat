@@ -5,8 +5,9 @@ import { articleText } from './text';
 /**
  * Factual lookups in offline collections, by article title: the search phrase from the
  * Wikipedia tool ("invented the telephone") is tried as a title whole, then in shorter runs of
- * its words, longest first, in the capitalisations encyclopedia titles use. Prefixes come last,
- * so "photosynth" still finds Photosynthesis.
+ * its words, longest first, in the capitalisations encyclopedia titles use and singular as
+ * well as plural. Disambiguation pages give way to a real article. Prefixes come last, so
+ * "photosynth" still finds Photosynthesis.
  */
 
 export interface SearchTarget {
@@ -39,14 +40,36 @@ export function titleCandidates(query: string): string[] {
   return [...new Set(out)];
 }
 
-/** "ada lovelace" as titles are written: "Ada lovelace", "Ada Lovelace", and as typed. */
+/**
+ * "ada lovelace" as titles are written: "Ada lovelace", "Ada Lovelace", and as typed. A short
+ * single word is also tried in capitals, for abbreviations ("dna" → "DNA").
+ */
 export function capitalisations(phrase: string): string[] {
   const first = phrase.charAt(0).toUpperCase() + phrase.slice(1);
   const title = phrase.replace(/(^|[\s(-])(\p{Ll})/gu, (_, sep: string, c: string) => sep + c.toUpperCase());
-  return [...new Set([first, title, phrase])];
+  const caps = /^\p{L}{2,5}$/u.test(phrase) ? [phrase.toUpperCase()] : [];
+  return [...new Set([first, title, phrase, ...caps])];
 }
 
-async function findArticle(archive: ZimArchive, phrase: string): Promise<DirEntry | null> {
+/**
+ * The phrase with its last word made singular, the way encyclopedia titles are written
+ * ("volcanoes" → "volcano", "black holes" → "black hole", "galaxies" → "galaxy"). Several guesses
+ * where English is ambiguous; the caller keeps the first that names an article.
+ */
+export function singulars(phrase: string): string[] {
+  const m = /^(.*?)(\p{L}+)$/u.exec(phrase);
+  if (!m) return [];
+  const [, head = '', word = ''] = m;
+  const lower = word.toLowerCase();
+  if (lower.length < 4 || /(?:ss|us|is)$/.test(lower)) return [];
+  const out: string[] = [];
+  if (lower.endsWith('ies')) out.push(`${word.slice(0, -3)}y`);
+  if (/(?:oes|ses|xes|zes|ches|shes)$/.test(lower)) out.push(word.slice(0, -2));
+  if (lower.endsWith('s')) out.push(word.slice(0, -1));
+  return [...new Set(out)].map((w) => head + w);
+}
+
+async function findExact(archive: ZimArchive, phrase: string): Promise<DirEntry | null> {
   for (const variant of capitalisations(phrase)) {
     // Wikipedia-style paths are titles with underscores, and the path index includes redirects.
     const byPath = await archive.findByPath(variant.replace(/ /g, '_'));
@@ -55,6 +78,20 @@ async function findArticle(archive: ZimArchive, phrase: string): Promise<DirEntr
     if (byTitle?.mime === 'text/html') return byTitle;
   }
   return null;
+}
+
+async function findArticle(archive: ZimArchive, phrase: string): Promise<DirEntry | null> {
+  for (const p of [phrase, ...singulars(phrase)]) {
+    const e = await findExact(archive, p);
+    if (e) return e;
+  }
+  return null;
+}
+
+/** A page that only lists articles a word may mean ("Mercury may refer to: …"). */
+export function isDisambiguation(html: string): boolean {
+  if (/\b(?:id|class)="[^"]*disambig/i.test(html)) return true;
+  return /\bmay (?:also )?(?:refer to|mean|stand for)\b/i.test(articleText(html, 300));
 }
 
 export function articleUrl(collectionId: string, path: string): string {
@@ -81,6 +118,10 @@ export function parseArticleHash(hash: string): ArticleRef | null {
  * Up to `limit` articles for `query` across the collections, as passages for the model, each
  * with a link that opens the article inside EdgeChat.
  */
+async function readHtml(target: SearchTarget, entry: DirEntry): Promise<string> {
+  return new TextDecoder().decode((await target.archive.read(entry)).data);
+}
+
 export async function searchCollections(
   targets: SearchTarget[],
   query: string,
@@ -97,6 +138,8 @@ export async function searchCollections(
   const candidates = titleCandidates(query);
   const words = (s: string) => s.split(' ').length;
   let best = 0;
+  /** Disambiguation pages found on the way: used only if nothing better turns up. */
+  const lists: { target: SearchTarget; entry: DirEntry }[] = [];
   for (const phrase of candidates) {
     // The longest runs that name articles are the answer; shorter ones are parts of them
     // ("Graham Bell" inside "Alexander Graham Bell").
@@ -104,10 +147,13 @@ export async function searchCollections(
     for (const target of targets) {
       if (signal?.aborted || found.length >= limit) break;
       const e = await findArticle(target.archive, phrase);
-      if (e) {
-        add(target, e);
-        best ||= words(phrase);
+      if (!e) continue;
+      if (isDisambiguation(await readHtml(target, e))) {
+        lists.push({ target, entry: e });
+        continue;
       }
+      add(target, e);
+      best ||= words(phrase);
     }
   }
   if (!found.length && candidates[0]) {
@@ -118,12 +164,13 @@ export async function searchCollections(
       }
     }
   }
+  if (!found.length) for (const l of lists) add(l.target, l.entry);
   const passages = [];
   /** Which collection each passage came from, by title. */
   const from: string[] = [];
   for (const { target, entry } of found) {
     if (signal?.aborted) break;
-    const html = new TextDecoder().decode((await target.archive.read(entry)).data);
+    const html = await readHtml(target, entry);
     const text = articleText(html, chars);
     if (!text) continue;
     passages.push({ title: entry.title, text, url: articleUrl(target.id, entry.path) });
