@@ -210,6 +210,26 @@ describe('reply recovery', () => {
     expect(storage().getItem(KEY('a1'))).toBeNull();
   });
 
+  it('shows a recovered reply and warns when storage refuses it, keeping the draft for next time', async () => {
+    const { saveConversation } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    storage().setItem(KEY('a1'), draft('c1', 'a1', 'The telephone was'));
+    vi.doMock('../src/chat/store', async (original) => ({
+      ...(await original<typeof import('../src/chat/store')>()),
+      appendMessage: () => Promise.reject(new Error('quota')),
+      saveConversation: () => Promise.reject(new Error('quota')),
+    }));
+    try {
+      const session = await import('../src/chat/session');
+      await session.loadConversations();
+      expect(session.conversations.value[0]?.messages.at(-1)?.id).toBe('a1');
+      await vi.waitFor(() => expect(session.saveError.value).not.toBeNull());
+      expect(storage().getItem(KEY('a1'))).not.toBeNull();
+    } finally {
+      vi.doUnmock('../src/chat/store');
+    }
+  });
+
   it('puts the reply back into the newer copy in memory, in order, when this tab changed the chat', async () => {
     const { saveConversation, listConversations } = await import('../src/chat/store');
     await saveConversation(convo('c1'));

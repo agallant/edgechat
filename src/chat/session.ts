@@ -126,7 +126,15 @@ async function recoverReply(id: string): Promise<void> {
   const clearsBefore = clears;
   // Added to the stored chat in one transaction, so another tab putting back a different reply
   // to the same chat can't overwrite this one, nor this one a reply another tab just stored.
-  const stored = await appendMessage(cid, reply, draft.savedAt);
+  let stored: Conversation | undefined;
+  try {
+    stored = await appendMessage(cid, reply, draft.savedAt);
+  } catch {
+    // Storage refused it: show the reply from memory and save it the usual way, so the failure
+    // is reported and the draft stays for the next try.
+    if (clears === clearsBefore) recoverInMemory(id, cid, reply, draft.savedAt);
+    return;
+  }
   // Every chat was deleted meanwhile: the delete ran after this and wins.
   if (!stored || clears !== clearsBefore) return clearDraft(id);
   // Changed in this tab meanwhile (deleted, or saved from a copy without the reply): go by memory.
