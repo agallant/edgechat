@@ -25,7 +25,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   largest models are GPU-only).
 - **Smart answers** (the "one box"): before a message reaches the model, EdgeChat checks whether
   plain code or a free public service can answer it exactly. Arithmetic, unit conversions, dates
-  and time zones, and dice run on the device; weather (Open-Meteo), exchange rates (Frankfurter,
+  and time zones, dice, and number tools (bases, Roman numerals, numbers in words, prime
+  factors, GCD and LCM, and check digits for card numbers, ISBNs and IBANs) run on the device; weather (Open-Meteo), exchange rates (Frankfurter,
   ECB data) and definitions (Free Dictionary) need a connection. The time in a town the browser
   doesn't know by name is looked up on Open-Meteo too, and only while Weather is turned on. Factual questions ("who was…",
   "what is…") fetch a few Wikipedia passages that the model answers from, with numbered
