@@ -122,3 +122,57 @@ Done for chats: a save merges with the stored copy in one step, Regenerate remem
 messages it took out so a merge can't bring them back, and tabs tell each other about new or
 changed chats, deletes and imports. Notes are saved one note at a time, so tabs can't
 overwrite each other's; a note added in another tab shows up after a reload.
+
+## 5. Artifacts: documents, slides, notebooks and spreadsheets
+
+Make things, not just chat, still entirely in the browser and offline. The person drives; the
+model helps with suggestions they can take or leave. Small models can't call tools or produce
+reliable structures, so every artifact follows the same guardrails (see
+[docs/artifacts.md](docs/artifacts.md)):
+
+- **Suggest, never apply.** Model output appears as a preview the person accepts (Tab or a
+  button) or dismisses. Nothing is inserted, run or saved on its own, and each acceptance is one
+  undo step.
+- **Check before showing.** Every suggestion is parsed by the same parser the format uses
+  (Markdown, Python's `ast`, a formula parser, Marp). Invalid output is retried once with a
+  narrower request, then silently dropped: the person never sees a broken suggestion.
+- **Code builds structure; the model fills text.** Slides are split from a document by code and
+  the model writes one slide's bullets; a formula's function is picked from a list and the model
+  fills its arguments, which are checked against real cells.
+- **Features scale with the model.** Each AI action names the smallest model it needs. Below that
+  it isn't offered.
+- **Every editor is good without AI**, and every artifact can be exported to open formats.
+- Editors load only when first opened, and are cached for offline use from then on.
+
+Steps, each one or more PRs:
+
+1. **Documents**: an Artifacts list (new, open, rename, duplicate, delete), a Markdown document
+   editor with formatting (Milkdown) and a raw Markdown view that always agree, saved on the
+   device as you type. Export: Markdown, HTML, and PDF (the browser's Save as PDF, with a print
+   stylesheet), plus all artifacts in the backup file.
+2. **Writing help**: the suggestion framework (generate, check, preview, accept or dismiss) and
+   its first uses: continue writing, rewrite or shorten a selection, draft a section from your
+   notes or a source, outline from a title.
+3. **Slides** from Markdown with Marp: write slides, or make them from a document's headings.
+   Export: HTML, PDF, Marp Markdown, and later PowerPoint (pptxgenjs). The model suggests a
+   slide's bullets and speaker notes.
+4. **Notebooks** on Pyodide, an optional download like the models, run in a worker. They follow
+   **marimo's rules from the start**: each global name is defined in one cell, cells re-run when
+   what they use changes, names starting with `_` stay in their cell, no cycles. Stop ends the
+   Python worker and restarts it (GitHub Pages can't enable the cross-origin isolation that
+   interrupting needs). Export: marimo `.py` (with packages as a PEP 723 header, data files in a
+   `.zip`, and a warning for browser-only code), `.ipynb` with outputs, and HTML. Measure memory
+   on an iPhone with a model loaded before shipping.
+5. **Notebook help**: suggest the next cell or explain an error, with a small coder model. A
+   suggestion must parse, define no name another cell defines, and use only names that exist;
+   it runs only when the person presses Run.
+6. **Import**: marimo `.py` (read with Python's own `ast`), `.ipynb`, Markdown and Marp files.
+7. **Spreadsheets**, starting without the model: a grid (Fortune-sheet or jspreadsheet CE),
+   formulas, fill by example, function-name autocomplete. Export and import `.xlsx` and `.csv`
+   (SheetJS). Univer is impressive, but its `.xlsx` exchange needs its server, and HyperFormula
+   is GPL or paid: check both before choosing. Model help comes last and is narrow: "explain
+   this formula", and "write a formula from a description" shown with its result on sample rows.
+
+Collaboration here means the person working with the model. Several people editing together
+would need at least a signalling server, which this app doesn't have; sharing works by exporting
+and importing files.
