@@ -19,6 +19,7 @@ import { answerMoney, detectMoney, type MoneyIntent } from './money';
 import { answerNumbers, detectNumbers, type NumberIntent } from './numbers';
 import { detectRandom, makePassword, randomInt, type RandomIntent } from './random';
 import { answerReference, detectReference, type ReferenceIntent } from './reference';
+import { answerSky, detectSky, type SkyIntent } from './sky';
 import { answerList, detectList, type ListIntent } from './stats';
 import { answerText, codeBlock, detectText, type TextIntent } from './texttools';
 import type { ToolAnswer, ToolId } from './types';
@@ -60,6 +61,7 @@ export type Route =
   | { tool: 'elements'; intent: ElementIntent }
   | { tool: 'dev'; intent: DevIntent }
   | { tool: 'equations'; intent: EquationIntent }
+  | { tool: 'sky'; intent: SkyIntent; lookup: boolean }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
@@ -84,6 +86,9 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     if (reference) return { tool: 'reference', intent: reference };
     const dev = detectDev(text);
     if (dev) return { tool: 'dev', intent: dev };
+    // Places are found on Open-Meteo, so only with Weather on, as for "time in …".
+    const sky = detectSky(text, now);
+    if (sky) return { tool: 'sky', intent: sky, lookup: tools.weather };
     const equation = detectEquation(text);
     if (equation) return { tool: 'equations', intent: equation };
     const element = detectElement(text);
@@ -141,6 +146,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   elements: 'Periodic table',
   dev: 'Developer tools',
   equations: 'Equation solver',
+  sky: 'Sun & moon',
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
@@ -177,6 +183,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return answerDev(r.intent);
     case 'equations':
       return answerEquation(r.intent);
+    case 'sky':
+      return answerSky(r.intent, now, r.lookup);
     case 'weather':
       return getWeather(r.intent);
     case 'currency':

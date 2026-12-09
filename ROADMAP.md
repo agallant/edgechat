@@ -93,7 +93,8 @@ Settings.
 - Done: text tools (word and character counts, case conversion, Base64 and URL encoding and
   decoding, SHA hashes with Web Crypto, JSON validation and formatting) and generators
   (passwords and UUIDs from the cryptographic RNG).
-- Sun and moon: sunrise, sunset and moon phase for a place and date, calculated locally.
+- Done: sun and moon (sunrise, sunset and day length for a place and date, moon phases and the
+  next full or new moon), calculated locally.
 - Time zones: meeting-time overlaps. (Done: converting a time between places, "3pm London in
   Tokyo", "9am PST to CET", "15:00 UTC to my time".)
 - Reference tables bundled with the app: ISO country and currency codes. (Done: the periodic

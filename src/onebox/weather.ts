@@ -216,7 +216,7 @@ export async function geocode(asked: string): Promise<Place | null> {
   return { name: placeLabel(r), latitude: r.latitude, longitude: r.longitude, timezone: r.timezone };
 }
 
-function deviceLocation(): Promise<Place | null> {
+export function deviceLocation(): Promise<Place | null> {
   return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(null);
     navigator.geolocation.getCurrentPosition(
