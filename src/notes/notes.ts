@@ -163,9 +163,9 @@ export async function importNotes(items: NoteExport[]): Promise<number> {
   try {
     for (const n of items) {
       const existing = notes.value.find((x) => x.id === n.id);
-      // A copy here that failed to save is replaced even at the same revision, so importing
-      // again can store it.
-      if (existing && existing.updatedAt >= n.updatedAt && !unsaved.has(existing.id)) continue;
+      // An older copy never replaces a newer one, saved or not. A copy here at the same
+      // revision that failed to save is replaced, so importing again can store it.
+      if (existing && (existing.updatedAt > n.updatedAt || (existing.updatedAt === n.updatedAt && !unsaved.has(existing.id)))) continue;
       await put({ ...n, chunks: chunkText(n.text).map((t) => ({ text: t })) });
       added++;
     }

@@ -117,6 +117,16 @@ describe('notes state', () => {
     expect((await store.listNotes()).some((n) => n.id === 'x')).toBe(true);
   });
 
+  it('keeps a newer unsaved note when an older copy is imported', async () => {
+    await m.loadNotes();
+    await m.importNotes([note('y', 'Old.', 10)]);
+    failNext.save = true;
+    await expect(m.importNotes([note('y', 'Newest.', 20)])).rejects.toThrow('Only 0 of 1');
+    expect(await m.importNotes([note('y', 'Older.', 5)])).toBe(0);
+    expect(m.notes.value.find((n) => n.id === 'y')?.text).toBe('Newest.');
+    expect((await store.listNotes()).find((n) => n.id === 'y')?.text).toBe('Old.');
+  });
+
   it('searches by keywords when the embedding worker is busy', async () => {
     await m.loadNotes();
     await m.importNotes([note('w', 'The guest wifi password is tulip42.', 2)]);
