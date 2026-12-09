@@ -117,3 +117,8 @@ Each tab keeps its own copy of the chats in memory and saves a whole chat at a t
 tabs change the same chat, the last one to save wins (a reply put back after a crash included).
 Tabs will tell each other when a chat changes (BroadcastChannel), reload it, and add their
 changes to the latest stored copy in one step rather than overwriting it.
+
+Done for chats: a save merges with the stored copy in one step, Regenerate remembers which
+messages it took out so a merge can't bring them back, and tabs tell each other about new or
+changed chats, deletes and imports. Notes are saved one note at a time, so tabs can't
+overwrite each other's; a note added in another tab shows up after a reload.

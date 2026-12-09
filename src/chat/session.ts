@@ -17,6 +17,8 @@ import {
   exportFile,
   getConversation,
   listConversations,
+  MAX_REMOVED,
+  mergeConversations,
   saveConversation,
   titleFrom,
   withMessage,
@@ -159,6 +161,7 @@ async function recoverReply(id: string): Promise<void> {
   const others = conversations.value.filter((c) => c.id !== cid);
   conversations.value = [stored, ...others].sort((x, y) => y.updatedAt - x.updatedAt);
   clearDraft(id);
+  announce({ type: 'changed', id: cid });
 }
 
 /**
@@ -206,10 +209,100 @@ export function upsert(c: Conversation): void {
   save(c).catch(() => undefined);
 }
 
+/**
+ * Put a chat in memory and save it. The save merges with the stored copy, so messages another
+ * tab added meanwhile are kept and, once it's stored, shown here too; then other tabs are told.
+ */
 function save(c: Conversation): Promise<void> {
+  putInMemory(c);
+  const stored = saveConversation(c);
+  const done = persist(c.id, stored.then(() => undefined), 'save');
+  const mine = opCount;
+  stored.then(
+    (result) => {
+      if (latestOp.get(c.id) !== mine) return;
+      takeStored(result);
+      announce({ type: 'changed', id: c.id });
+    },
+    () => undefined,
+  );
+  return done;
+}
+
+function putInMemory(c: Conversation): void {
   const others = conversations.value.filter((x) => x.id !== c.id);
   conversations.value = [c, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
-  return persist(c.id, saveConversation(c), 'save');
+}
+
+/** Bring a stored copy of a chat into memory, keeping anything memory has that it doesn't. */
+function takeStored(stored: Conversation): void {
+  const current = conversations.value.find((x) => x.id === stored.id);
+  if (!current) return;
+  const next = mergeConversations(current, stored);
+  const same =
+    next.updatedAt === current.updatedAt &&
+    next.messages.length === current.messages.length &&
+    (next.removed?.length ?? 0) === (current.removed?.length ?? 0);
+  if (!same) putInMemory(next);
+}
+
+// ---- Other tabs ----
+
+/**
+ * What one tab tells the others about the chats it stored: one changed (read it again), one was
+ * deleted, all were deleted, or many changed at once (an import: read them all again).
+ */
+export type TabMessage = { type: 'changed'; id: string } | { type: 'deleted'; id: string } | { type: 'cleared' } | { type: 'reload' };
+
+const channel: BroadcastChannel | null =
+  typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('edgechat-chats') : null;
+channel?.addEventListener('message', (e: MessageEvent) => void onTabMessage(e.data as TabMessage).catch(() => undefined));
+
+function announce(m: TabMessage): void {
+  try {
+    channel?.postMessage(m);
+  } catch {
+    // The other tabs catch up when they next load.
+  }
+}
+
+/** Tell other tabs that chats were imported, so they read them again. */
+export function announceImport(): void {
+  announce({ type: 'reload' });
+}
+
+/** Act on a message from another tab. Exported for tests. */
+export async function onTabMessage(m: TabMessage): Promise<void> {
+  if (!m || typeof m !== 'object') return;
+  switch (m.type) {
+    case 'changed': {
+      if (typeof m.id !== 'string') return;
+      const clearsBefore = clears;
+      const stored = await getConversation(m.id);
+      if (!stored || clears !== clearsBefore) return;
+      if (conversations.value.some((c) => c.id === m.id)) takeStored(stored);
+      // New to this tab, unless this tab deleted it (its delete is the latest word here).
+      else if (!latestOp.has(m.id)) putInMemory(stored);
+      return;
+    }
+    case 'deleted':
+      if (typeof m.id !== 'string') return;
+      if (streaming.value?.conversationId === m.id) cancelReply();
+      conversations.value = conversations.value.filter((c) => c.id !== m.id);
+      if (activeId.value === m.id) activeId.value = null;
+      markFailed(m.id, null);
+      return;
+    case 'cleared':
+      if (streaming.value) cancelReply();
+      conversations.value = [];
+      activeId.value = null;
+      clears++;
+      latestOp.clear();
+      failed.value = new Map();
+      return;
+    case 'reload':
+      return loadConversations();
+  }
 }
 
 export function newChat(): void {
@@ -221,7 +314,9 @@ export async function removeConversation(id: string): Promise<void> {
   if (streaming.value?.conversationId === id) cancelReply();
   conversations.value = conversations.value.filter((c) => c.id !== id);
   if (activeId.value === id) activeId.value = null;
-  persist(id, deleteConversation(id), 'delete');
+  const op = persist(id, deleteConversation(id), 'delete');
+  const mine = opCount;
+  op.then(() => latestOp.get(id) === mine && announce({ type: 'deleted', id }), () => undefined);
 }
 
 /**
@@ -239,6 +334,7 @@ export async function removeAllConversations(): Promise<void> {
   // Even if listing failed at startup, chats may still be stored: always try the clear.
   await clearConversations();
   storageDown.value = false;
+  announce({ type: 'cleared' });
 }
 
 /**
@@ -541,10 +637,12 @@ export async function regenerate(): Promise<void> {
   const convo = active.value;
   if (!convo || streaming.value) return;
   const msgs = [...convo.messages];
-  if (msgs.at(-1)?.role === 'assistant') msgs.pop();
-  const lastUser = msgs.at(-1);
+  const lastReply = msgs.at(-1)?.role === 'assistant' ? msgs.pop() : undefined;
+  const lastUser = msgs.pop();
   if (lastUser?.role !== 'user') return;
-  msgs.pop();
-  upsert({ ...convo, messages: msgs });
+  const dropped = lastReply ? [lastReply.id, lastUser.id] : [lastUser.id];
+  // Remembered, so merging with a copy that still has them (stored, or another tab's) doesn't bring them back.
+  const removed = [...(convo.removed ?? []), ...dropped].slice(-MAX_REMOVED);
+  upsert({ ...convo, messages: msgs, removed });
   await send(lastUser.content);
 }
