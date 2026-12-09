@@ -1,0 +1,168 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+
+/**
+ * Artifacts: things the person makes (documents now; slides, notebooks and sheets later), kept
+ * on the device in their own IndexedDB database, apart from the chats.
+ */
+
+export type ArtifactKind = 'doc';
+
+export interface Artifact {
+  id: string;
+  kind: ArtifactKind;
+  title: string;
+  /** The document as Markdown. */
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Bumped by every save, so a save from a stale copy (another tab) can be caught. */
+  rev: number;
+}
+
+interface ArtifactDB extends DBSchema {
+  artifacts: { key: string; value: Artifact; indexes: { updatedAt: number } };
+}
+
+let dbPromise: Promise<IDBPDatabase<ArtifactDB>> | null = null;
+
+function db(): Promise<IDBPDatabase<ArtifactDB>> {
+  dbPromise ??= openDB<ArtifactDB>('edgechat-artifacts', 1, {
+    upgrade(d) {
+      d.createObjectStore('artifacts', { keyPath: 'id' }).createIndex('updatedAt', 'updatedAt');
+    },
+  });
+  return dbPromise;
+}
+
+export const MAX_TITLE = 120;
+/** A generous cap (about 5 MB of text) that keeps one document from filling the device. */
+export const MAX_CONTENT = 5_000_000;
+
+export async function listArtifacts(): Promise<Artifact[]> {
+  return (await (await db()).getAllFromIndex('artifacts', 'updatedAt')).reverse();
+}
+
+export async function getArtifact(id: string): Promise<Artifact | undefined> {
+  return (await db()).get('artifacts', id);
+}
+
+export function newDoc(title = 'Untitled document', content = '', now = Date.now()): Artifact {
+  return { id: crypto.randomUUID(), kind: 'doc', title, content, createdAt: now, updatedAt: now, rev: 0 };
+}
+
+export type SaveResult = { kind: 'saved'; artifact: Artifact } | { kind: 'conflict'; copy: Artifact };
+
+/**
+ * Save `a`, which was last read or saved at revision `a.rev`. If the stored copy has moved on
+ * since (another tab saved it), neither is lost: this one is saved as a new "conflict copy".
+ */
+export async function saveArtifact(a: Artifact, now = Date.now()): Promise<SaveResult> {
+  if (a.content.length > MAX_CONTENT) throw new Error('This document is too large to save on this device.');
+  const tx = (await db()).transaction('artifacts', 'readwrite');
+  const stored = await tx.store.get(a.id);
+  let result: SaveResult;
+  if (stored && stored.rev !== a.rev) {
+    const copy: Artifact = { ...a, id: crypto.randomUUID(), title: conflictTitle(a.title), createdAt: now, updatedAt: now, rev: 1 };
+    await tx.store.put(copy);
+    result = { kind: 'conflict', copy };
+  } else {
+    const saved: Artifact = { ...a, title: cleanTitle(a.title), updatedAt: now, rev: a.rev + 1 };
+    await tx.store.put(saved);
+    result = { kind: 'saved', artifact: saved };
+  }
+  await tx.done;
+  return result;
+}
+
+export async function deleteArtifact(id: string): Promise<void> {
+  await (await db()).delete('artifacts', id);
+}
+
+export function cleanTitle(title: string): string {
+  return title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE) || 'Untitled document';
+}
+
+/** Preview for the list: the first line with text in it, without its Markdown markers. */
+export function excerpt(markdown: string): string {
+  let fenced = false;
+  let code = '';
+  for (const line of markdown.split('\n')) {
+    const raw = line.trim();
+    if (/^(?:`{3,}|~{3,})/.test(raw)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) {
+      code ||= raw;
+      continue;
+    }
+    if (/^(?:[-*_]\s*){3,}$/.test(raw)) continue;
+    const t = raw
+      .replace(/^(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)+/, '')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/[*_`~]/g, '')
+      .trim();
+    if (t) return t.slice(0, 120);
+  }
+  return code.slice(0, 120) || 'Empty';
+}
+
+function conflictTitle(title: string): string {
+  return cleanTitle(`${cleanTitle(title)} (conflict copy)`);
+}
+
+// ---- Backup ----
+
+export interface ArtifactExport {
+  id: string;
+  kind: ArtifactKind;
+  title: string;
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export function toExport(a: Artifact): ArtifactExport {
+  return { id: a.id, kind: a.kind, title: a.title, content: a.content, createdAt: a.createdAt, updatedAt: a.updatedAt };
+}
+
+/** Artifacts from a backup file, keeping only well-formed ones. A file without any is fine. */
+export function parseArtifacts(value: unknown): ArtifactExport[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error('The artifacts in this file are damaged.');
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  return value
+    .filter(
+      (a): a is ArtifactExport =>
+        !!a &&
+        typeof a === 'object' &&
+        typeof a.id === 'string' &&
+        a.id.length > 0 &&
+        a.id.length <= 100 &&
+        a.kind === 'doc' &&
+        typeof a.title === 'string' &&
+        typeof a.content === 'string' &&
+        a.content.length <= MAX_CONTENT &&
+        num(a.createdAt) &&
+        num(a.updatedAt),
+    )
+    .map((a) => ({ id: a.id, kind: a.kind, title: cleanTitle(a.title), content: a.content, createdAt: a.createdAt, updatedAt: a.updatedAt }));
+}
+
+/** Add artifacts from a backup, keeping the newer copy when an id is already here. */
+export async function importArtifacts(items: ArtifactExport[]): Promise<number> {
+  const tx = (await db()).transaction('artifacts', 'readwrite');
+  let added = 0;
+  for (const a of items) {
+    const existing = await tx.store.get(a.id);
+    if (existing && existing.updatedAt >= a.updatedAt) continue;
+    await tx.store.put({ ...a, rev: (existing?.rev ?? 0) + 1 });
+    added++;
+  }
+  await tx.done;
+  return added;
+}
+
+export async function clearArtifacts(): Promise<void> {
+  await (await db()).clear('artifacts');
+}

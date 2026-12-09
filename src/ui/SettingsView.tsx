@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { exportArtifacts, importBackup } from '../artifacts/artifacts';
 import { reduced, resetBudget } from '../llm/budget';
 import { announceImport, exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
@@ -42,21 +43,23 @@ function download(name: string, data: unknown): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
 export function SettingsView() {
   const s = settings.value;
   const [note, setNote] = useState('');
 
   const doExport = async () => {
     try {
-      const notes = await exportNotes();
-      const file = { ...(await exportChats()), notes: notes ?? [] };
+      const [notes, docs] = await Promise.all([exportNotes(), exportArtifacts()]);
+      const file = { ...(await exportChats()), notes: notes ?? [], artifacts: docs ?? [] };
       download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, file);
+      const parts = ['chats', notes?.length ? 'notes' : '', docs?.length ? 'documents' : ''].filter(Boolean);
+      const missing = [notes === null ? 'notes' : '', docs === null ? 'documents' : ''].filter(Boolean);
       setNote(
-        notes === null
-          ? "Exported your chats. Your saved notes couldn't be read, so they aren't in this file."
-          : notes.length
-            ? 'Exported your chats and notes.'
-            : 'Exported your chats.',
+        `Exported your ${list(parts)}.` +
+          (missing.length ? ` Your saved ${list(missing)} couldn't be read, so they aren't in this file.` : ''),
       );
     } catch (err) {
       setNote(err instanceof Error ? `Export failed: ${err.message}` : 'Export failed.');
@@ -70,14 +73,23 @@ export function SettingsView() {
       const added = await importConversations(parseExport(json));
       await loadConversations();
       announceImport();
-      const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+      // The chats are in already: report each other part separately, so one bad part doesn't hide the rest.
+      const done = [plural(added, 'chat')];
+      const failed: string[] = [];
+      const field = (k: string) => (json as Record<string, unknown>)[k];
       try {
-        const notesAdded = await importNotes(parseNotes((json as { notes?: unknown }).notes));
-        setNote(`Imported ${plural(added, 'chat')}${notesAdded ? ` and ${plural(notesAdded, 'note')}` : ''}.`);
+        const n = await importNotes(parseNotes(field('notes')));
+        if (n) done.push(plural(n, 'note'));
       } catch (err) {
-        // The chats are in already: say so, along with what went wrong with the notes.
-        setNote(`Imported ${plural(added, 'chat')}. ${err instanceof Error ? err.message : 'Your notes could not be imported.'}`);
+        failed.push(err instanceof Error ? err.message : 'Your notes could not be imported.');
       }
+      try {
+        const n = await importBackup(field('artifacts'));
+        if (n) done.push(plural(n, 'document'));
+      } catch (err) {
+        failed.push(err instanceof Error ? err.message : 'Your documents could not be imported.');
+      }
+      setNote([`Imported ${list(done)}.`, ...failed].join(' '));
     } catch (err) {
       setNote(err instanceof Error ? err.message : 'Import failed.');
     }
@@ -192,15 +204,15 @@ export function SettingsView() {
       <section class="panel" aria-labelledby="set-data">
         <h2 id="set-data">Your data</h2>
         <p>
-          Chats are stored only in this browser. Safari can clear a site's data if you don't visit for a while, so
-          export anything you want to keep.
+          Chats, notes and documents are stored only in this browser. Safari can clear a site's data if you don't visit
+          for a while, so export anything you want to keep. The backup file holds all three.
         </p>
         <div class="row">
           <button type="button" class="btn" onClick={doExport}>
-            Export chats
+            Export backup
           </button>
           <label class="btn file-btn">
-            Import chats
+            Import backup
             <input type="file" accept="application/json,.json" onChange={(e) => doImport(e.currentTarget.files?.[0])} />
           </label>
           <button type="button" class="btn danger" onClick={doClear}>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { activeId, conversations, newChat, removeConversation } from '../chat/session';
-import { ChipIcon, CloseIcon, NotesIcon, PlusIcon, SettingsIcon, TrashIcon } from './icons';
+import { ChipIcon, CloseIcon, DocIcon, NotesIcon, PlusIcon, SettingsIcon, TrashIcon } from './icons';
 import { go, sidebarOpen } from './nav';
 
 function dayLabel(ts: number): string {
@@ -134,6 +134,9 @@ export function Sidebar() {
         <div class="sidebar-bottom">
           <button type="button" class="nav-btn" onClick={() => go('models')}>
             <ChipIcon size={18} /> Models
+          </button>
+          <button type="button" class="nav-btn" onClick={() => go('artifacts')}>
+            <DocIcon size={18} /> Artifacts
           </button>
           <button type="button" class="nav-btn" onClick={() => go('notes')}>
             <NotesIcon size={18} /> Notes
