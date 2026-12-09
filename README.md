@@ -35,7 +35,9 @@ on it runs on your own device, even offline. Your chats never leave it.
   sources. These work even before a model is downloaded. Each can be turned off in Settings.
   A lookup sends only what it needs (the place, currency codes, word or search phrase, or for
   weather where you are, coordinates rounded to about 1 km if you allow location access), never
-  the chat.
+  the chat. **What can I ask?** (in the menu, and linked from a new chat) lists them with
+  examples to tap, and typing `/` in the message box offers shortcuts such as `/weather Lisbon`
+  or `/timer 5 min`; `/help` opens the list.
 - **Ask your notes**: paste notes or add text files on the Notes screen, then ask about them in
   any chat. EdgeChat finds the matching passages on the device and the model answers from them,
   with the exact lines from the note shown underneath so you can check. Without a model loaded,

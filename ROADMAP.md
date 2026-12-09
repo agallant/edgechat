@@ -118,6 +118,10 @@ Settings.
 Each candidate is checked before it's built: browser access (CORS), rate limits, terms of use,
 and whether it's reliable enough to show as a fact.
 
+Finding them: a **What can I ask?** screen lists every kind of smart answer with examples to
+tap, and `/` in the message box suggests shortcuts. Each example and shortcut is checked against
+the router in the tests. (Done.)
+
 ## 4. Several tabs at once
 
 Each tab keeps its own copy of the chats in memory and saves a whole chat at a time, so when two
