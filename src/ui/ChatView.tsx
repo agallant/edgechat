@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { active, regenerate, saveError, send, stop, streaming } from '../chat/session';
 import { formatBytes } from '../llm/cache';
 import { CATALOG } from '../llm/catalog';
@@ -7,10 +7,11 @@ import { caps, engine, generating, loadedModel } from '../llm/engine';
 import { downloaded } from '../llm/library';
 import { settings } from '../settings';
 import { Composer } from './Composer';
-import { ChevronIcon, LockIcon, MenuIcon, PlusIcon } from './icons';
+import { ChevronIcon, HelpIcon, LockIcon, MenuIcon, PlusIcon } from './icons';
 import { MessageView } from './MessageView';
 import { ModelCard } from './ModelCard';
-import { go, sidebarOpen } from './nav';
+import { compose, composeRequest, go, sidebarOpen } from './nav';
+import { expandSlash, isHelpCommand } from '../onebox/help';
 import { newChat } from '../chat/session';
 
 const SUGGESTIONS = [
@@ -42,6 +43,18 @@ function ModelChip() {
   );
 }
 
+/** Where to find everything the one box answers, and the "/" shortcuts. */
+function HelpLink() {
+  return (
+    <p class="help-link">
+      <button type="button" class="link-btn" onClick={() => go('help')}>
+        <HelpIcon size={16} /> What else can I ask?
+      </button>{' '}
+      Or type <kbd>/</kbd> for shortcuts.
+    </p>
+  );
+}
+
 function Welcome({ onPick }: { onPick: (t: string) => void }) {
   const s = engine.value;
   const c = caps.value;
@@ -56,13 +69,16 @@ function Welcome({ onPick }: { onPick: (t: string) => void }) {
         <LockIcon size={16} /> Runs entirely in your browser. No account, no server, works offline.
       </p>
       {ready ? (
-        <div class="suggestions">
-          {SUGGESTIONS.map((t) => (
-            <button key={t} type="button" class="suggestion" onClick={() => onPick(t)}>
-              {t}
-            </button>
-          ))}
-        </div>
+        <>
+          <div class="suggestions">
+            {SUGGESTIONS.map((t) => (
+              <button key={t} type="button" class="suggestion" onClick={() => onPick(t)}>
+                {t}
+              </button>
+            ))}
+          </div>
+          <HelpLink />
+        </>
       ) : (
         <div class="onboard">
           {rec ? (
@@ -93,6 +109,7 @@ function Welcome({ onPick }: { onPick: (t: string) => void }) {
               </button>
             ))}
           </div>
+          <HelpLink />
         </div>
       )}
     </div>
@@ -105,7 +122,6 @@ export function ChatView() {
   const s = engine.value;
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const [prefill, setPrefill] = useState<{ text: string; n: number }>();
 
   const messages = convo?.messages ?? [];
   const showLive = live && live.conversationId === convo?.id;
@@ -157,7 +173,7 @@ export function ChatView() {
       >
         <div class="messages-inner" role="log" aria-live="polite" aria-relevant="additions">
           {messages.length === 0 && !showLive ? (
-            <Welcome onPick={(text) => setPrefill({ text, n: Date.now() })} />
+            <Welcome onPick={(text) => compose(text)} />
           ) : (
             messages.map((m) => (
               <MessageView
@@ -181,11 +197,14 @@ export function ChatView() {
           busy={generating.value || !!live}
           placeholder={placeholder}
           onSend={(t) => {
+            if (isHelpCommand(t)) return go('help');
             stick.current = true;
-            void send(t);
+            // "/weather Lisbon" is sent, and shown, as the question it stands for.
+            void send(expandSlash(t));
           }}
           onStop={stop}
-          prefill={prefill}
+          prefill={composeRequest.value}
+          onPrefilled={() => (composeRequest.value = undefined)}
         />
         <p class="footnote">
           {s.kind === 'ready'

@@ -1,15 +1,24 @@
 import { signal } from '@preact/signals';
 
-export type View = 'chat' | 'models' | 'notes' | 'settings';
+export type View = 'chat' | 'models' | 'notes' | 'settings' | 'help';
 
 function fromHash(): View {
   const h = location.hash.replace('#', '');
-  return h === 'models' || h === 'notes' || h === 'settings' ? h : 'chat';
+  return h === 'models' || h === 'notes' || h === 'settings' || h === 'help' ? h : 'chat';
 }
 
 /** The current screen, mirrored in the URL hash so the back button/gesture works. */
 export const view = signal<View>(fromHash());
 export const sidebarOpen = signal(false);
+
+/** Text for the message box from another screen (a help example), with what of it to select. */
+export const composeRequest = signal<{ text: string; n: number; start?: number; end?: number } | undefined>(undefined);
+
+/** Open the chat with `text` in the message box, ready to send or finish. */
+export function compose(text: string, start?: number, end?: number): void {
+  composeRequest.value = { text, n: Date.now(), start, end };
+  go('chat');
+}
 
 window.addEventListener('hashchange', () => {
   view.value = fromHash();

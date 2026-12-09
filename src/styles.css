@@ -851,6 +851,63 @@ a {
   box-shadow: 0 1px 6px rgb(0 0 0 / 0.06);
 }
 
+.composer {
+  position: relative;
+}
+
+/* "/" shortcuts, just above the message box. */
+.slash-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: min(50vh, 400px);
+  max-height: min(50dvh, 400px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.12);
+}
+
+.slash-menu li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  align-items: baseline;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.slash-menu li.active,
+.slash-menu li:hover {
+  background: var(--bg-soft);
+}
+
+.slash-cmd {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.slash-title {
+  font-weight: 600;
+}
+
+.slash-example {
+  grid-column: 1 / -1;
+  font-size: 0.8125rem;
+  color: var(--text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .composer:focus-within {
   border-color: var(--accent);
 }
@@ -1477,4 +1534,122 @@ a {
   font-size: 0.875rem;
   margin: 4px 0 8px;
   color: var(--text-soft, inherit);
+}
+
+/* ---- What can I ask? ---- */
+
+.help-list {
+  margin: 0;
+}
+
+.help-item + .help-item {
+  margin-top: 14px;
+}
+
+.help-item dt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-weight: 600;
+}
+
+.help-item dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 0;
+}
+
+.help-item .suggestion {
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 0.9375rem;
+}
+
+.help-item .suggestion.ghost {
+  border-style: dashed;
+}
+
+.help-cmd,
+.help-link kbd,
+.page kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--bg-soft);
+  color: var(--text-soft);
+}
+
+.help-off {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.help-link {
+  margin: 12px 0 0;
+  color: var(--text-soft);
+  font-size: 0.9375rem;
+}
+
+.help-link .link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.link-btn.inline {
+  min-height: 0;
+  padding: 0;
+}
+
+.help-section > summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.help-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.help-section > summary::after {
+  content: '';
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-soft);
+  border-bottom: 2px solid var(--text-soft);
+  transform: rotate(45deg);
+}
+
+.help-section[open] > summary::after {
+  transform: rotate(-135deg);
+}
+
+.help-section > summary h2 {
+  margin: 0;
+}
+
+.help-section > summary .hint {
+  grid-column: 1;
+  margin: 4px 0 0;
+}
+
+.help-section[open] > summary {
+  margin-bottom: 12px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .help-section > summary::after {
+    transition: transform 0.15s;
+  }
 }

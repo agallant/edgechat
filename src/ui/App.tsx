@@ -6,6 +6,7 @@ import { engine, initCaps, loadModel, modelRequests, planForDevice } from '../ll
 import { downloaded, refreshLibrary } from '../llm/library';
 import { settings } from '../settings';
 import { ChatView } from './ChatView';
+import { HelpView } from './HelpView';
 import { ModelsView } from './ModelsView';
 import { view } from './nav';
 import { NotesView } from './NotesView';
@@ -39,7 +40,17 @@ export function App() {
     <div class="app">
       <Sidebar />
       <main class="main">
-        {v === 'models' ? <ModelsView /> : v === 'notes' ? <NotesView /> : v === 'settings' ? <SettingsView /> : <ChatView />}
+        {v === 'models' ? (
+          <ModelsView />
+        ) : v === 'notes' ? (
+          <NotesView />
+        ) : v === 'settings' ? (
+          <SettingsView />
+        ) : v === 'help' ? (
+          <HelpView />
+        ) : (
+          <ChatView />
+        )}
       </main>
       <UpdatePrompt />
     </div>
