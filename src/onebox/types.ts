@@ -4,6 +4,7 @@ export type ToolId =
   | 'datetime'
   | 'random'
   | 'numbers'
+  | 'text'
   | 'weather'
   | 'currency'
   | 'dictionary'
