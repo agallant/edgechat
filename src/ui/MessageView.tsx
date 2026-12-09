@@ -1,6 +1,7 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { ChatMessage } from '../chat/store';
 import { TOOL_LABELS } from '../onebox/router';
+import { clockFormat, ring } from '../onebox/timers';
 import type { Card } from '../onebox/types';
 import { CheckIcon, CopyIcon, RetryIcon } from './icons';
 import { Markdown } from './Markdown';
@@ -22,7 +23,7 @@ function ToolCard({ card }: { card: Card }) {
             {card.swatchText ? 'Aa' : ''}
           </span>
         )}
-        <div class="tool-headline">{card.headline}</div>
+        {card.timer ? <Countdown {...card.timer} /> : <div class="tool-headline">{card.headline}</div>}
       </div>
       {card.sub && <div class="tool-sub">{card.sub}</div>}
       {card.rows && card.rows.length > 0 && (
@@ -35,6 +36,39 @@ function ToolCard({ card }: { card: Card }) {
           ))}
         </dl>
       )}
+    </div>
+  );
+}
+
+/**
+ * The time left on a timer, ticking. It rings once if it runs out while the page is open; one
+ * that ended while the page was closed just says when.
+ */
+function Countdown({ endsAt }: { endsAt: number; seconds: number }) {
+  const [now, setNow] = useState(Date.now);
+  const left = (endsAt - now) / 1000;
+  useEffect(() => {
+    if (Date.now() >= endsAt) return;
+    const id = setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      if (t >= endsAt) {
+        clearInterval(id);
+        ring();
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [endsAt]);
+  if (left <= 0) {
+    return (
+      <div class="tool-headline" role="status">
+        Done
+      </div>
+    );
+  }
+  return (
+    <div class="tool-headline timer-left" aria-label={`${Math.ceil(left)} seconds left`}>
+      {clockFormat(left)}
     </div>
   );
 }

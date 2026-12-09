@@ -14,6 +14,7 @@ export type ToolId =
   | 'equations'
   | 'sky'
   | 'codes'
+  | 'timer'
   | 'weather'
   | 'currency'
   | 'dictionary'
@@ -39,6 +40,8 @@ export interface Card {
   swatch?: string;
   /** With a swatch: a text color (#rrggbb) shown on it, for contrast checks. */
   swatchText?: string;
+  /** A live countdown: when it ends (ms since 1970) and how long it was set for. */
+  timer?: { endsAt: number; seconds: number };
 }
 
 /** A tool that answered by itself; the model isn't involved. */

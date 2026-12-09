@@ -101,7 +101,7 @@ Settings.
   alphabet, Morse code both ways, HTTP status codes, ISO country and currency codes).
 - Done: checks (Luhn for card numbers, ISBN, IBAN), IPv4 subnet calculations, explaining a
   cron expression.
-- Timers and stopwatches as live cards.
+- Stopwatches as live cards. (Done: timers, which count down in the chat and beep at the end.)
 
 **Online, keyless**
 

@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { parseExport } from '../src/chat/store';
+import { DEFAULT_TOOLS, route, runTool } from '../src/onebox/router';
+import { answerTimer, clockFormat, detectTimer, durationWords, parseDuration } from '../src/onebox/timers';
+
+describe('timers', () => {
+  it.each([
+    ['set a timer for 5 minutes', 300, undefined],
+    ['timer 10 min', 600, undefined],
+    ['10 minute timer', 600, undefined],
+    ['a 3-minute timer for the eggs', 180, 'the eggs'],
+    ['set a timer for 1 hour 30 minutes', 5400, undefined],
+    ['timer for 1h30m', 5400, undefined],
+    ['countdown 90 seconds', 90, undefined],
+    ['start a timer for half an hour', 1800, undefined],
+    ['set a timer for an hour called pizza', 3600, 'pizza'],
+  ])('%s', (q, seconds, label) => {
+    expect(detectTimer(q)).toEqual(label ? { kind: 'timer', seconds, label } : { kind: 'timer', seconds });
+  });
+
+  it('leaves the rest alone', () => {
+    expect(detectTimer('how do timers work')).toBeNull();
+    expect(detectTimer('set a timer')).toBeNull();
+    expect(detectTimer('timer for 25 hours')).toBeNull();
+    expect(detectTimer('5 minutes in seconds')).toBeNull();
+  });
+
+  it('formats', () => {
+    expect(parseDuration('2 hrs and 5 secs')).toBe(7205);
+    expect(clockFormat(3900)).toBe('1:05:00');
+    expect(clockFormat(42.2)).toBe('0:43');
+    expect(clockFormat(-5)).toBe('0:00');
+    expect(durationWords(3661)).toBe('1 hour 1 minute 1 second');
+  });
+
+  it('answers with a live card that ends at the right time', async () => {
+    const now = new Date('2026-12-09T12:00:00Z');
+    const r = route('set a timer for 5 minutes', DEFAULT_TOOLS, now);
+    if (r?.tool !== 'timer') throw new Error('expected timer');
+    const a = await runTool(r, now);
+    expect(a.card?.timer).toEqual({ endsAt: now.getTime() + 300_000, seconds: 300 });
+    expect(a.card?.headline).toBe('5:00');
+    expect(answerTimer({ kind: 'timer', seconds: 60, label: 'tea' }, now).card?.label).toBe('Timer · tea');
+    expect(route('5 minutes in seconds', DEFAULT_TOOLS)?.tool).toBe('units');
+  });
+
+  it('keeps only a well-formed timer from an imported file', () => {
+    const msg = (timer: unknown) => ({ id: 'm', role: 'assistant', content: 'x', createdAt: 1, meta: { card: { label: 'Timer', headline: '5:00', timer } } });
+    const out = parseExport({
+      app: 'edgechat',
+      conversations: [
+        { id: 'a', title: 'a', createdAt: 1, updatedAt: 1, messages: [msg({ endsAt: 5, seconds: 300 })] },
+        { id: 'b', title: 'b', createdAt: 1, updatedAt: 1, messages: [msg({ endsAt: 'soon', seconds: 300 })] },
+      ],
+    });
+    expect(out[0]?.messages[0]?.meta?.card?.timer).toEqual({ endsAt: 5, seconds: 300 });
+    expect(out[1]?.messages[0]?.meta?.card?.timer).toBeUndefined();
+  });
+});
