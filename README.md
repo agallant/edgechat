@@ -33,15 +33,17 @@ on it runs on your own device, even offline. Your chats never leave it.
   any chat. EdgeChat finds the matching passages on the device and the model answers from them,
   with the exact lines from the note shown underneath so you can check. Without a model loaded,
   you get those lines directly. Notes never leave the device and are included in exports.
-- **Offline knowledge**: add a [Kiwix](https://library.kiwix.org) collection (a ZIM file, such
-  as offline Wikipedia, WikiMed or Wikivoyage) on the Knowledge screen, and factual questions are
-  answered from it first, with no lookup leaving the device. Sources open the article inside
-  EdgeChat. Live Wikipedia is asked only when the collection has nothing and the Wikipedia tool is
-  on. A curated list with in-app downloads is next; see [`ROADMAP.md`](ROADMAP.md).
+- **Offline knowledge**: the Knowledge screen lists suggested [Kiwix](https://library.kiwix.org)
+  collections, from Chemistry by Wikipedia (23 MB, to try it) and Best of Wikipedia (about
+  300 MB, for phones) to all of Wikipedia (14 GB of introductions, 53 GB in full), with live
+  sizes from Kiwix's catalog. Download one into EdgeChat with pause and resume, or add a ZIM file
+  you already have. Factual questions are then answered from it first, with no lookup leaving the
+  device, and sources open the article inside EdgeChat. Live Wikipedia is asked only when the
+  collection has nothing and the Wikipedia tool is on.
 - **Works offline**: the app installs to the home screen, and downloaded models load from the
   device's storage with no network.
-- **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face and
-  the keyless services above, the ONNX runtime ships with the app rather than coming from a CDN,
+- **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face,
+  the keyless services above and Kiwix (its catalog, while the Knowledge screen is open), the ONNX runtime ships with the app rather than coming from a CDN,
   and there's no analytics.
   Export your chats as a JSON file from Settings, and import them on another device.
 
