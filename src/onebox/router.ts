@@ -12,6 +12,7 @@ import { detectCurrency, getExchange, type CurrencyIntent } from './currency';
 import { daysBetween, detectDate, formatTimeIn, instantAt, zoneFor, zoneForCity, type DateIntent } from './datetime';
 import { answerColor, detectColor, type ColorIntent } from './colors';
 import { detectDefine, getDefinition } from './dictionary';
+import { answerElement, detectElement, type ElementIntent } from './elements';
 import { answerMoney, detectMoney, type MoneyIntent } from './money';
 import { answerNumbers, detectNumbers, type NumberIntent } from './numbers';
 import { detectRandom, makePassword, randomInt, type RandomIntent } from './random';
@@ -54,6 +55,7 @@ export type Route =
   | { tool: 'money'; intent: MoneyIntent }
   | { tool: 'colors'; intent: ColorIntent }
   | { tool: 'reference'; intent: ReferenceIntent }
+  | { tool: 'elements'; intent: ElementIntent }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
@@ -76,6 +78,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     if (color) return { tool: 'colors', intent: color };
     const reference = detectReference(text);
     if (reference) return { tool: 'reference', intent: reference };
+    const element = detectElement(text);
+    if (element) return { tool: 'elements', intent: element };
     const money = detectMoney(text);
     if (money) return { tool: 'money', intent: money };
     const numbers = detectNumbers(text);
@@ -126,6 +130,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   money: 'Money',
   colors: 'Colors',
   reference: 'Reference',
+  elements: 'Periodic table',
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
@@ -156,6 +161,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return answerColor(r.intent);
     case 'reference':
       return answerReference(r.intent);
+    case 'elements':
+      return answerElement(r.intent);
     case 'weather':
       return getWeather(r.intent);
     case 'currency':
