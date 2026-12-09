@@ -86,7 +86,7 @@ Settings.
 - Done: splitting a bill with a tip; loan, mortgage and compound-interest sums; statistics over a
   list of numbers (mean, median, mode, sum, range, standard deviation); sorting and
   de-duplicating a list. (Percentages and tips were already in the calculator.)
-- Equations: linear and quadratic.
+- Done: equations, linear and quadratic, in one variable.
 - Done: prime factors and prime checks, greatest common divisor and least common multiple,
   number bases (binary, hex, octal), Roman numerals, number to words.
 - Done: colors (hex, RGB and HSL conversions, with a swatch; contrast ratio between two colors).
