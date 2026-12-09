@@ -1666,3 +1666,64 @@ a {
     background: #fff;
   }
 }
+
+/* Writing help */
+.write-help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.write-help-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+.write-help-toggle svg {
+  width: 18px;
+  height: 18px;
+}
+.write-help-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 100%;
+  margin: 0;
+}
+.write-help-panel .btn {
+  min-height: 44px;
+}
+.write-help-panel.preview {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 10px 12px;
+  border: 1px dashed var(--accent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.write-help-label {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-soft);
+}
+.write-help-text {
+  max-height: 40dvh;
+  overflow-y: auto;
+}
+.write-help kbd {
+  margin-left: 4px;
+  padding: 0 4px;
+  font-size: 0.75em;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  opacity: 0.7;
+}
+@media (hover: none) {
+  .write-help kbd {
+    display: none;
+  }
+}

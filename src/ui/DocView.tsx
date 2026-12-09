@@ -5,7 +5,8 @@ import { downloadText, fileName, htmlPage, safeHref } from '../artifacts/export'
 import { cleanTitle, type Artifact } from '../artifacts/store';
 import { BackIcon } from './icons';
 import { closeArtifact, openArtifact } from './nav';
-import type { DocEditor, Format } from './artifacts/milkdown';
+import type { Anchor, DocEditor, Format } from './artifacts/milkdown';
+import { WriteHelp, type WriteTarget } from './WriteHelp';
 
 /** Shown on the next document opened, e.g. after a conflict copy was made. */
 const notice = signal<string | null>(null);
@@ -39,6 +40,9 @@ export function DocView({ id }: { id: string }) {
   const [status, setStatus] = useState<Status>('saved');
   const [message, setMessage] = useState<string | null>(notice.value);
   const [editorReady, setEditorReady] = useState(false);
+  /** Counts changes to the text, so a pending suggestion is dropped when the person types on. */
+  const [version, setVersion] = useState(0);
+  const raw = useRef<HTMLTextAreaElement>(null);
   const latest = useRef<Artifact | null>(null);
   /** Changed since the last save started. A ref, so a delayed save never reads a stale status. */
   const dirty = useRef(false);
@@ -114,6 +118,7 @@ export function DocView({ id }: { id: string }) {
   const change = (patch: Partial<Pick<Artifact, 'title' | 'content'>>) => {
     if (!latest.current) return;
     latest.current = { ...latest.current, ...patch };
+    if (patch.content !== undefined) setVersion((v) => v + 1);
     dirty.current = true;
     setStatus('unsaved');
     if (timer.current) clearTimeout(timer.current);
@@ -189,6 +194,48 @@ export function DocView({ id }: { id: string }) {
     } catch {
       setMessage("Couldn't prepare the export. Try Markdown, which always works.");
     }
+  };
+
+  const richTarget: WriteTarget<Anchor> = {
+    context: () => editor.current?.context() ?? null,
+    apply: (anchor, text, inline) => editor.current?.apply(anchor, text, inline) ?? false,
+    changed: (anchor) => editor.current?.changed(anchor) ?? true,
+  };
+  const rawTarget: WriteTarget<RawAnchor> = {
+    context: () => {
+      const t = raw.current;
+      if (!t) return null;
+      const { value, selectionStart: s, selectionEnd: e } = t;
+      const selected = value.slice(s, e);
+      return {
+        ctx: { before: value.slice(0, s), selected, after: value.slice(e), inline: !selected.includes('\n') },
+        anchor: { value, from: s, to: e },
+      };
+    },
+    apply: (anchor, text, inline) => {
+      const t = raw.current;
+      if (!t || t.value !== anchor.value) return false;
+      let { from, to } = anchor;
+      let insert = text;
+      if (!anchor.value.trim()) {
+        from = 0;
+        to = anchor.value.length;
+      } else if (from === to && !inline) {
+        // A new paragraph after the one the cursor is in.
+        const end = anchor.value.indexOf('\n\n', from);
+        from = to = end < 0 ? anchor.value.length : end;
+        insert = `${anchor.value.slice(0, from).trimEnd() ? '\n\n' : ''}${text}`;
+      }
+      t.focus();
+      t.setSelectionRange(from, to);
+      // execCommand keeps the browser's own undo working; setRangeText is the fallback.
+      if (!document.execCommand('insertText', false, insert)) {
+        t.setRangeText(insert, from, to, 'end');
+        change({ content: t.value });
+      }
+      return true;
+    },
+    changed: (anchor) => raw.current?.value !== anchor.value,
   };
 
   const link = () => {
@@ -295,6 +342,11 @@ export function DocView({ id }: { id: string }) {
           </button>
         </div>
       )}
+      {mode === 'rich' ? (
+        editorReady && <WriteHelp key="rich" target={richTarget} title={current().title} version={version} />
+      ) : (
+        <WriteHelp key="raw" target={rawTarget} title={current().title} version={version} />
+      )}
       <div class="page-body doc-body">
         {mode === 'rich' ? (
           <>
@@ -307,6 +359,7 @@ export function DocView({ id }: { id: string }) {
               Markdown
             </label>
             <textarea
+              ref={raw}
               id="doc-raw"
               class="doc-raw"
               spellcheck
@@ -318,6 +371,12 @@ export function DocView({ id }: { id: string }) {
       </div>
     </div>
   );
+}
+
+interface RawAnchor {
+  value: string;
+  from: number;
+  to: number;
 }
 
 /** Print the document on its own; "Save as PDF" in the print dialog makes the PDF. */
