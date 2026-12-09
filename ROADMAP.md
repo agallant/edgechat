@@ -97,9 +97,8 @@ Settings.
   next full or new moon), calculated locally.
 - Time zones: meeting-time overlaps. (Done: converting a time between places, "3pm London in
   Tokyo", "9am PST to CET", "15:00 UTC to my time".)
-- Reference tables bundled with the app: ISO country and currency codes. (Done: the periodic
-  table and the molar mass of a formula, the NATO alphabet, Morse code both ways, HTTP status
-  codes.)
+- Done: reference answers (the periodic table and the molar mass of a formula, the NATO
+  alphabet, Morse code both ways, HTTP status codes, ISO country and currency codes).
 - Done: checks (Luhn for card numbers, ISBN, IBAN), IPv4 subnet calculations, explaining a
   cron expression.
 - Timers and stopwatches as live cards.

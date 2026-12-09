@@ -27,7 +27,7 @@ on it runs on your own device, even offline. Your chats never leave it.
   (passwords, UUIDs), statistics, sorting and de-duplicating lists, and money sums (loan
   payments, compound interest, splitting a bill with a tip) and colors (hex, RGB and HSL, and
   the WCAG contrast ratio between two), and reference answers (the periodic table and molar
-  masses, NATO spelling, Morse code, HTTP status codes, IPv4 subnets, cron
+  masses, NATO spelling, Morse code, HTTP status codes, ISO country and currency codes, IPv4 subnets, cron
   expressions in words) run on the device; weather (Open-Meteo), exchange rates (Frankfurter,
   ECB data) and definitions (Free Dictionary) need a connection. The time in a town the browser
   doesn't know by name is looked up on Open-Meteo too, and only while Weather is turned on. Factual questions ("who was…",

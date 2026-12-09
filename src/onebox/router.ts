@@ -10,6 +10,7 @@
 import { detectCalc, formatNumber } from './calc';
 import { detectCurrency, getExchange, type CurrencyIntent } from './currency';
 import { daysBetween, detectDate, formatTimeIn, instantAt, zoneFor, zoneForCity, type DateIntent } from './datetime';
+import { answerCode, detectCode, type CodeIntent } from './codes';
 import { answerColor, detectColor, type ColorIntent } from './colors';
 import { answerDev, detectDev, type DevIntent } from './devtools';
 import { detectDefine, getDefinition } from './dictionary';
@@ -62,6 +63,7 @@ export type Route =
   | { tool: 'dev'; intent: DevIntent }
   | { tool: 'equations'; intent: EquationIntent }
   | { tool: 'sky'; intent: SkyIntent; lookup: boolean }
+  | { tool: 'codes'; intent: CodeIntent }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
@@ -89,6 +91,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     // Places are found on Open-Meteo, so only with Weather on, as for "time in …".
     const sky = detectSky(text, now);
     if (sky) return { tool: 'sky', intent: sky, lookup: tools.weather };
+    const code = detectCode(text);
+    if (code) return { tool: 'codes', intent: code };
     const equation = detectEquation(text);
     if (equation) return { tool: 'equations', intent: equation };
     const element = detectElement(text);
@@ -147,6 +151,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   dev: 'Developer tools',
   equations: 'Equation solver',
   sky: 'Sun & moon',
+  codes: 'ISO codes',
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
@@ -185,6 +190,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return answerEquation(r.intent);
     case 'sky':
       return answerSky(r.intent, now, r.lookup);
+    case 'codes':
+      return answerCode(r.intent);
     case 'weather':
       return getWeather(r.intent);
     case 'currency':
