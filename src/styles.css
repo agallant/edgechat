@@ -1239,6 +1239,28 @@ a {
   color: var(--accent);
 }
 
+.tool-headline-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tool-headline-row > .tool-headline {
+  min-width: 0;
+}
+
+.tool-swatch {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font-weight: 700;
+  font-size: 1.25rem;
+}
+
 .tool-headline {
   font-size: 1.75rem;
   font-weight: 700;

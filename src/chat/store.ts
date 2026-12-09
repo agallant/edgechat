@@ -173,7 +173,7 @@ export async function exportAll(): Promise<ExportFile> {
 
 const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'numbers', 'text', 'stats', 'money', 'weather', 'currency', 'dictionary', 'wikipedia', 'knowledge', 'notes']);
+const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'numbers', 'text', 'stats', 'money', 'colors', 'weather', 'currency', 'dictionary', 'wikipedia', 'knowledge', 'notes']);
 
 /** A web link, or an in-app one: the Notes screen, or an article in an offline collection. */
 function isWebUrl(v: unknown): v is string {
@@ -199,7 +199,14 @@ function cleanCard(v: unknown): Card | undefined {
     ...(str(c.sub) && { sub: c.sub }),
     ...(rows?.length && { rows }),
     ...(str(c.note) && { note: c.note }),
+    ...(isHexColor(c.swatch) && { swatch: c.swatch }),
+    ...(isHexColor(c.swatch) && isHexColor(c.swatchText) && { swatchText: c.swatchText }),
   };
+}
+
+/** Only plain #rrggbb colors reach a style, whatever an imported file holds. */
+function isHexColor(v: unknown): v is string {
+  return typeof v === 'string' && /^#[\da-f]{6}$/i.test(v);
 }
 
 /**
