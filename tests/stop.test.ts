@@ -8,6 +8,7 @@ const wiki = vi.hoisted(() => ({ release: null as (() => void) | null }));
 vi.mock('../src/llm/engine', () => ({
   engine: signal({ kind: 'ready', modelId: 'm', contextLimit: 2048 }),
   loadedModel: signal({ name: 'Test model' }),
+  caps: signal(null),
   generate: llm.generate,
   interrupt: llm.interrupt,
 }));

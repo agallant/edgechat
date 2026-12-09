@@ -8,6 +8,7 @@ const llm = vi.hoisted(() => ({ generate: vi.fn(), interrupt: vi.fn() }));
 vi.mock('../src/llm/engine', () => ({
   engine: signal({ kind: 'ready', modelId: 'm', contextLimit: 2048 }),
   loadedModel: signal({ name: 'Test model' }),
+  caps: signal(null),
   generate: llm.generate,
   interrupt: llm.interrupt,
 }));
@@ -125,11 +126,49 @@ describe('reply recovery', () => {
     expect(reply?.id).toBe('a1');
     expect(reply?.content).toBe('The telephone was');
     expect(reply?.meta?.interrupted).toBe(true);
-    expect(reply?.meta?.note).toBe(session.CUT_OFF);
+    expect(reply?.meta?.note).toBe(`${session.CUT_OFF} ${session.SHORTER}`);
     expect(reply?.meta?.tool).toBe('wikipedia');
     await vi.waitFor(() => expect(storage().getItem(KEY('a1'))).toBeNull());
     // Stored, so it's there after the next reload too.
     expect((await listConversations())[0]?.messages.at(-1)?.id).toBe('a1');
+  });
+
+  it('gives the model shorter prompts after a crash, once per cut-off reply', async () => {
+    const { saveConversation } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    storage().setItem(KEY('a1'), draft('c1', 'a1', 'The telephone was'));
+    const session = await import('../src/chat/session');
+    const budget = await import('../src/llm/budget');
+    await session.loadConversations();
+    expect(budget.budgetScale('Test model')).toBe(0.75);
+    // Recovered again later (say its save failed): not counted twice.
+    storage().setItem(KEY('a2'), JSON.stringify({ ...JSON.parse(draft('c1', 'a2', 'x')), notACrash: true }));
+    vi.resetModules();
+    const again = await import('../src/chat/session');
+    await again.loadConversations();
+    expect(budget.budgetScale('Test model')).toBe(0.75);
+    expect(again.conversations.value[0]?.messages.at(-1)?.meta?.note).toBe(again.CUT_OFF);
+  });
+
+  it('does not count a reply cut off by the page closing', async () => {
+    let push: ((s: string) => void) | null = null;
+    llm.generate.mockImplementation(
+      (_t: unknown, _o: unknown, onToken: (s: string) => void) =>
+        new Promise(() => {
+          push = onToken;
+        }),
+    );
+    const page = new EventTarget();
+    vi.stubGlobal('addEventListener', page.addEventListener.bind(page));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    void session.send('tell me a story');
+    await vi.waitFor(() => expect(push).not.toBeNull());
+    push!('Once');
+    const { draftIds, readDraft } = await import('../src/chat/draft');
+    await vi.waitFor(() => expect(readDraft(draftIds()[0]!)?.message.content).toBe('Once'));
+    page.dispatchEvent(new Event('pagehide'));
+    expect(readDraft(draftIds()[0]!)?.notACrash).toBe(true);
   });
 
   it('recovers a reply that crashed before writing anything, so the attempt shows', async () => {
@@ -140,7 +179,7 @@ describe('reply recovery', () => {
     await session.loadConversations();
     const reply = session.conversations.value[0]?.messages.at(-1);
     expect(reply?.role).toBe('assistant');
-    expect(reply?.meta?.note).toBe(session.CUT_OFF);
+    expect(reply?.meta?.note).toBe(`${session.CUT_OFF} ${session.SHORTER}`);
     // An empty reply isn't sent back to the model.
     expect(session.toTurns('', session.conversations.value[0]!.messages)).toHaveLength(1);
   });
@@ -289,7 +328,7 @@ describe('reply recovery', () => {
     await sent;
     const c1 = session.conversations.value.find((c) => c.id === 'c1');
     expect(c1?.messages.at(-1)?.content).toBe('The telephone was');
-    expect(c1?.messages.at(-1)?.meta?.note).toBe(session.CUT_OFF);
+    expect(c1?.messages.at(-1)?.meta?.note).toBe(`${session.CUT_OFF} ${session.SHORTER}`);
   });
 });
 

@@ -11,6 +11,12 @@ export interface Draft {
   conversationId: string;
   message: ChatMessage;
   savedAt: number;
+  /**
+   * Set when the reply can't have been cut off by the page running out of memory: the page was
+   * closed or hidden for good while it was being written (`pagehide`), or recovery already
+   * counted it.
+   */
+  notACrash?: boolean;
 }
 
 const PREFIX = 'edgechat:reply-draft:';
@@ -39,7 +45,12 @@ function parse(raw: string | null, messageId: string): Draft | null {
     ) {
       return null;
     }
-    return { conversationId: d.conversationId, message: m, savedAt: typeof d.savedAt === 'number' ? d.savedAt : 0 };
+    return {
+      conversationId: d.conversationId,
+      message: m,
+      savedAt: typeof d.savedAt === 'number' ? d.savedAt : 0,
+      ...(d.notACrash === true ? { notACrash: true } : {}),
+    };
   } catch {
     return null;
   }
@@ -70,11 +81,20 @@ export function draftIds(): string[] {
   }
 }
 
-export function writeDraft(conversationId: string, message: ChatMessage): void {
+export function writeDraft(
+  conversationId: string,
+  message: ChatMessage,
+  opts: { savedAt?: number; notACrash?: boolean } = {},
+): void {
   // Progress text is only for the live view.
   const meta = { ...message.meta };
   delete meta.status;
-  const draft: Draft = { conversationId, message: { ...message, meta }, savedAt: Date.now() };
+  const draft: Draft = {
+    conversationId,
+    message: { ...message, meta },
+    savedAt: opts.savedAt ?? Date.now(),
+    ...(opts.notACrash ? { notACrash: true } : {}),
+  };
   try {
     storage()?.setItem(PREFIX + message.id, JSON.stringify(draft));
   } catch {
@@ -142,8 +162,24 @@ export async function ifLeftBehind(messageId: string, recover: () => Promise<voi
  * Saves the streaming reply at most once a `ms`, plus once more with the latest text when writes
  * stop, so a long reply costs a handful of writes rather than one per token.
  */
+/** Writers with a reply still streaming, so `pagehide` can mark their drafts. */
+const open = new Set<DraftWriter>();
+let listening = false;
+
+function listenForPageHide(): void {
+  if (listening || typeof addEventListener !== 'function') return;
+  listening = true;
+  // Fired when the page is closed, reloaded or put away by the browser, but not when it's
+  // killed for using too much memory: a draft written here wasn't cut off by a crash. A page
+  // that comes back from the back/forward cache writes over it with its next update.
+  addEventListener('pagehide', () => {
+    for (const w of open) w.pageHidden();
+  });
+}
+
 export class DraftWriter {
   private last = 0;
+  private latest: ChatMessage | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pending: ChatMessage | null = null;
   private readonly conversationId: string;
@@ -155,6 +191,8 @@ export class DraftWriter {
   constructor(conversationId: string, ms = 1000, ready?: Promise<void>) {
     this.conversationId = conversationId;
     this.ms = ms;
+    open.add(this);
+    listenForPageHide();
     if (!ready) {
       this.started = true;
       return;
@@ -167,6 +205,7 @@ export class DraftWriter {
 
   update(message: ChatMessage): void {
     this.pending = message;
+    this.latest = message;
     if (!this.started) return;
     const wait = this.last + this.ms - Date.now();
     if (wait <= 0) this.flush();
@@ -182,8 +221,19 @@ export class DraftWriter {
     this.last = Date.now();
   }
 
+  /** The page is going away: save the latest text, marked as not cut off by a crash. */
+  pageHidden(): void {
+    if (this.closed || !this.started || !this.latest) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.pending = null;
+    writeDraft(this.conversationId, this.latest, { notACrash: true });
+    this.last = Date.now();
+  }
+
   /** Stop writing: the reply is finished and saved with its chat (or abandoned). */
   close(): void {
+    open.delete(this);
     this.closed = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;

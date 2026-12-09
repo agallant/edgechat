@@ -1,5 +1,6 @@
 import { computed, signal } from '@preact/signals';
-import { engine, generate, interrupt, loadedModel } from '../llm/engine';
+import { budgetScale, contextCap, lowerBudget, promptTokens, sourceChars } from '../llm/budget';
+import { caps, engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
 import { excerptAnswer, withContext } from '../onebox/prompt';
 import { route, runTool, TOOL_LABELS, type Route } from '../onebox/router';
@@ -8,7 +9,7 @@ import { searchWikipedia } from '../onebox/wikipedia';
 import { detectNotesQuery } from '../notes/intent';
 import { notes, searchNotes } from '../notes/notes';
 import { settings } from '../settings';
-import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft } from './draft';
+import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft, writeDraft } from './draft';
 import {
   appendMessage,
   clearConversations,
@@ -96,6 +97,8 @@ export async function loadConversations(): Promise<void> {
   }
 }
 
+export const SHORTER = 'EdgeChat will give this model less of the chat at a time on this device from now on.';
+
 export const CUT_OFF =
   'EdgeChat closed before this reply finished. If that keeps happening, the device may be running ' +
   'low on memory: try a smaller model or a new chat.';
@@ -117,7 +120,17 @@ async function recoverReply(id: string): Promise<void> {
   const cid = draft.conversationId;
   const meta = { ...draft.message.meta };
   delete meta.status;
-  const note = [meta.note, CUT_OFF].filter(Boolean).join(' ');
+  // Cut off while the model was writing, and not by the page closing: most likely the tab ran
+  // out of memory, so this model gets shorter prompts on this device from now on. Counted once,
+  // even if the draft has to wait for another try.
+  const model = meta.model;
+  let lowered = false;
+  if (typeof model === 'string' && model !== '' && !draft.notACrash) {
+    const before = budgetScale(model);
+    lowered = lowerBudget(model) < before;
+    writeDraft(cid, draft.message, { savedAt: draft.savedAt, notACrash: true });
+  }
+  const note = [meta.note, CUT_OFF, lowered ? SHORTER : ''].filter(Boolean).join(' ');
   const reply: ChatMessage = { ...draft.message, meta: { ...meta, interrupted: true, note } };
   // This tab has changed the chat since it started (a message sent, a save that failed, a
   // delete): its copy in memory is the newest, so the reply goes there.
@@ -436,7 +449,25 @@ async function answerFromContext(
   const turns = toTurns(settings.value.systemPrompt, history);
   // Answering from sources wants precision more than variety, and must be free to copy from them.
   const sampling = { temperature: Math.min(settings.value.temperature, 0.3), repetitionPenalty: 1 };
-  await answerWithModel(reply, ctx ? withContext(turns, [ctx]) : turns, show, sampling);
+  await answerWithModel(reply, ctx ? withContext(turns, [ctx], sourceChars(promptBudget())) : turns, show, sampling);
+}
+
+/** Tokens the loaded model's prompt may use on this device (0 when no model is loaded). */
+function promptBudget(): number {
+  const state = engine.value;
+  if (state.kind !== 'ready') return 0;
+  return promptTokens({
+    contextLimit: state.contextLimit,
+    cap: contextCap(caps.value, state.backend),
+    maxNewTokens: settings.value.maxNewTokens,
+    scale: budgetScale(modelName()),
+  });
+}
+
+/** The loaded model as replies name it, which is also what its prompt size is kept under. */
+function modelName(): string {
+  const state = engine.value;
+  return loadedModel.value?.name ?? (state.kind === 'ready' ? state.modelId : '');
 }
 
 async function answerWithModel(
@@ -448,10 +479,13 @@ async function answerWithModel(
   const state = engine.value;
   if (state.kind !== 'ready') return;
   const s = settings.value;
-  const model = loadedModel.value?.name ?? state.modelId;
+  const model = modelName();
   const base = { ...reply.meta, model };
   reply.meta = base;
-  const contextTokens = Math.max(512, Math.min(state.contextLimit, 4096) - s.maxNewTokens);
+  const contextTokens = promptBudget();
+  // In the draft before the prompt is read, the step most likely to run out of memory, so a
+  // crash there counts against this model.
+  show({ ...reply, meta: { ...base, status: streaming.peek()?.message.meta?.status } });
   try {
     const result = await generate(
       turns,

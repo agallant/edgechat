@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { reducedModels, resetBudget } from '../llm/budget';
 import { exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
 import { exportNotes, importNotes } from '../notes/notes';
@@ -136,6 +137,7 @@ export function SettingsView() {
             onInput={(e) => updateSettings({ maxNewTokens: Number(e.currentTarget.value) })}
           />
         </label>
+        <PromptSizes />
         <label class="check">
           <input
             type="checkbox"
@@ -224,5 +226,28 @@ export function SettingsView() {
         </p>
       </section>
     </Page>
+  );
+}
+
+/** Models given shorter prompts after a reply was cut off, with a way back to full size. */
+function PromptSizes() {
+  const [reduced, setReduced] = useState(reducedModels);
+  const names = Object.keys(reduced);
+  if (!names.length) return null;
+  const reset = () => {
+    resetBudget();
+    setReduced({});
+  };
+  return (
+    <div class="field">
+      <span>Shorter prompts</span>
+      <small>
+        After a reply was cut off, probably because the page ran out of memory, these models are given less of the
+        chat at a time: {names.map((n) => `${n} (${Math.round(reduced[n]! * 100)}%)`).join(', ')}.
+      </small>
+      <button type="button" class="link-btn" onClick={reset}>
+        Back to full size
+      </button>
+    </div>
   );
 }
