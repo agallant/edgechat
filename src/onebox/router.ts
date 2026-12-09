@@ -15,6 +15,7 @@ import { detectDefine, getDefinition } from './dictionary';
 import { answerMoney, detectMoney, type MoneyIntent } from './money';
 import { answerNumbers, detectNumbers, type NumberIntent } from './numbers';
 import { detectRandom, makePassword, randomInt, type RandomIntent } from './random';
+import { answerReference, detectReference, type ReferenceIntent } from './reference';
 import { answerList, detectList, type ListIntent } from './stats';
 import { answerText, codeBlock, detectText, type TextIntent } from './texttools';
 import type { ToolAnswer, ToolId } from './types';
@@ -52,6 +53,7 @@ export type Route =
   | { tool: 'stats'; intent: ListIntent }
   | { tool: 'money'; intent: MoneyIntent }
   | { tool: 'colors'; intent: ColorIntent }
+  | { tool: 'reference'; intent: ReferenceIntent }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
@@ -72,6 +74,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
   if (tools.offline) {
     const color = detectColor(text);
     if (color) return { tool: 'colors', intent: color };
+    const reference = detectReference(text);
+    if (reference) return { tool: 'reference', intent: reference };
     const money = detectMoney(text);
     if (money) return { tool: 'money', intent: money };
     const numbers = detectNumbers(text);
@@ -121,6 +125,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   stats: 'Lists & statistics',
   money: 'Money',
   colors: 'Colors',
+  reference: 'Reference',
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
@@ -149,6 +154,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return answerMoney(r.intent);
     case 'colors':
       return answerColor(r.intent);
+    case 'reference':
+      return answerReference(r.intent);
     case 'weather':
       return getWeather(r.intent);
     case 'currency':

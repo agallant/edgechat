@@ -8,6 +8,7 @@ export type ToolId =
   | 'stats'
   | 'money'
   | 'colors'
+  | 'reference'
   | 'weather'
   | 'currency'
   | 'dictionary'

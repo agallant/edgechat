@@ -96,8 +96,8 @@ Settings.
 - Sun and moon: sunrise, sunset and moon phase for a place and date, calculated locally.
 - Time zones: meeting-time overlaps. (Done: converting a time between places, "3pm London in
   Tokyo", "9am PST to CET", "15:00 UTC to my time".)
-- Reference tables bundled with the app: the periodic table (and molar mass of a formula), the
-  NATO alphabet, Morse code, HTTP status codes, ISO country and currency codes.
+- Reference tables bundled with the app: the periodic table (and molar mass of a formula), ISO
+  country and currency codes. (Done: the NATO alphabet, Morse code both ways, HTTP status codes.)
 - Checks: IP subnet calculations; explaining a cron expression. (Done: Luhn for card numbers,
   ISBN, IBAN.)
 - Timers and stopwatches as live cards.
