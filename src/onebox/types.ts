@@ -9,6 +9,7 @@ export type ToolId =
   | 'money'
   | 'colors'
   | 'reference'
+  | 'elements'
   | 'weather'
   | 'currency'
   | 'dictionary'
