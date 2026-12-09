@@ -9,7 +9,8 @@ on it runs on your own device, even offline. Your chats never leave it.
 ## What it does
 
 - **Chat like you're used to**: streaming replies, Markdown and code blocks with copy buttons,
-  stop and regenerate, and a chat history saved on the device.
+  stop and regenerate, and a chat history saved on the device. A reply that's cut off because
+  EdgeChat closed or crashed comes back on the next start, with what was written so far.
 - **Curated models for every device**, from SmolLM2 135M (about 140 MB, fine on any phone)
   through Qwen3, Gemma 3 and Llama 3.2 to Phi-3.5 mini (2.3 GB, desktop GPUs). EdgeChat checks
   what your device can do and suggests a model. Each model card shows its download size, whether

@@ -4,17 +4,6 @@ What's planned for EdgeChat, in the order it's expected to land. Each milestone 
 more small pull requests through the usual pipeline (see `CLAUDE.md`). Items move to the README
 once they're live.
 
-## In review
-
-- **Fewer crashes on long prompts** (#5): long prompts, such as a question with Wikipedia
-  passages, are processed in pieces, which lowers peak memory. This was the cause of iPad Safari
-  closing the tab mid-answer.
-- **Ask your notes** (#4): paste notes or add text files and ask about them, on the device.
-- **Cut-off replies are kept**: a reply that's being written is saved as it streams. If EdgeChat
-  closes or crashes first, the next start brings back what was written, marked as cut off.
-- **Enter sends on tablets too**: Enter sends and Shift+Enter adds a line on every device except
-  phones, where the return key adds a line and the button sends.
-
 ## 1. Memory safety
 
 The iPad crash showed how close a browser tab can run to its memory limit. Safari's limit isn't
