@@ -3,6 +3,7 @@ export type ToolId =
   | 'units'
   | 'datetime'
   | 'random'
+  | 'numbers'
   | 'weather'
   | 'currency'
   | 'dictionary'

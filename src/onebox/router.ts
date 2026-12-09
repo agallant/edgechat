@@ -11,6 +11,7 @@ import { detectCalc, formatNumber } from './calc';
 import { detectCurrency, getExchange, type CurrencyIntent } from './currency';
 import { daysBetween, detectDate, formatTimeIn, zoneForCity, type DateIntent } from './datetime';
 import { detectDefine, getDefinition } from './dictionary';
+import { answerNumbers, detectNumbers, type NumberIntent } from './numbers';
 import { detectRandom, randomInt, type RandomIntent } from './random';
 import type { ToolAnswer, ToolId } from './types';
 import { detectConversion, type Conversion } from './units';
@@ -18,7 +19,7 @@ import { detectWeather, geocode, getWeather, type WeatherIntent } from './weathe
 import { detectLookup } from './wikipedia';
 
 export interface ToolSettings {
-  /** Calculator, conversions, dates and random: all on-device. */
+  /** Calculator, conversions, dates, number tools and random: all on-device. */
   offline: boolean;
   weather: boolean;
   currency: boolean;
@@ -42,6 +43,7 @@ export type Route =
   | { tool: 'units'; conversion: Conversion }
   | { tool: 'datetime'; intent: DateIntent; lookup: boolean }
   | { tool: 'random'; intent: RandomIntent }
+  | { tool: 'numbers'; intent: NumberIntent }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
@@ -52,6 +54,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
   const text = message.trim();
   if (!text || text.length > 300) return null;
   if (tools.offline) {
+    const numbers = detectNumbers(text);
+    if (numbers) return { tool: 'numbers', intent: numbers };
     const random = detectRandom(text);
     if (random) return { tool: 'random', intent: random };
     const date = detectDate(text, now);
@@ -92,6 +96,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   units: 'Unit converter',
   datetime: 'Date & time',
   random: 'Random',
+  numbers: 'Number tools',
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
@@ -110,6 +115,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return datetime(r.intent, now, r.lookup);
     case 'random':
       return random(r.intent);
+    case 'numbers':
+      return answerNumbers(r.intent);
     case 'weather':
       return getWeather(r.intent);
     case 'currency':

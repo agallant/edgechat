@@ -85,8 +85,9 @@ Settings.
 
 - Percentages, tips and splitting a bill; loan, mortgage and compound-interest payments.
 - Statistics over a list of numbers (mean, median, sum, range); sorting and deduplicating a list.
-- Equations: linear and quadratic, prime factors, greatest common divisor and least common multiple.
-- Number bases (binary, hex, octal), Roman numerals, number to words.
+- Equations: linear and quadratic.
+- Done: prime factors and prime checks, greatest common divisor and least common multiple,
+  number bases (binary, hex, octal), Roman numerals, number to words.
 - Colors: hex, RGB and HSL conversions, with a swatch; contrast ratio between two colors.
 - Text tools: word and character counts, case conversion, Base64 and URL encoding and decoding,
   SHA-256 and other hashes (Web Crypto), JSON validation and formatting.
@@ -95,7 +96,8 @@ Settings.
 - Time zones: "3pm London in Tokyo", meeting-time overlaps.
 - Reference tables bundled with the app: the periodic table (and molar mass of a formula), the
   NATO alphabet, Morse code, HTTP status codes, ISO country and currency codes.
-- Checks: Luhn (card numbers), ISBN, IBAN; IP subnet calculations; explaining a cron expression.
+- Checks: IP subnet calculations; explaining a cron expression. (Done: Luhn for card numbers,
+  ISBN, IBAN.)
 - Timers and stopwatches as live cards.
 
 **Online, keyless**
