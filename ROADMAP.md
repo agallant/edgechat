@@ -99,8 +99,8 @@ Settings.
 - Reference tables bundled with the app: ISO country and currency codes. (Done: the periodic
   table and the molar mass of a formula, the NATO alphabet, Morse code both ways, HTTP status
   codes.)
-- Checks: IP subnet calculations; explaining a cron expression. (Done: Luhn for card numbers,
-  ISBN, IBAN.)
+- Done: checks (Luhn for card numbers, ISBN, IBAN), IPv4 subnet calculations, explaining a
+  cron expression.
 - Timers and stopwatches as live cards.
 
 **Online, keyless**

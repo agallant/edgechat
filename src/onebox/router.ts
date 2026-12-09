@@ -11,6 +11,7 @@ import { detectCalc, formatNumber } from './calc';
 import { detectCurrency, getExchange, type CurrencyIntent } from './currency';
 import { daysBetween, detectDate, formatTimeIn, instantAt, zoneFor, zoneForCity, type DateIntent } from './datetime';
 import { answerColor, detectColor, type ColorIntent } from './colors';
+import { answerDev, detectDev, type DevIntent } from './devtools';
 import { detectDefine, getDefinition } from './dictionary';
 import { answerElement, detectElement, type ElementIntent } from './elements';
 import { answerMoney, detectMoney, type MoneyIntent } from './money';
@@ -56,6 +57,7 @@ export type Route =
   | { tool: 'colors'; intent: ColorIntent }
   | { tool: 'reference'; intent: ReferenceIntent }
   | { tool: 'elements'; intent: ElementIntent }
+  | { tool: 'dev'; intent: DevIntent }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
@@ -78,6 +80,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     if (color) return { tool: 'colors', intent: color };
     const reference = detectReference(text);
     if (reference) return { tool: 'reference', intent: reference };
+    const dev = detectDev(text);
+    if (dev) return { tool: 'dev', intent: dev };
     const element = detectElement(text);
     if (element) return { tool: 'elements', intent: element };
     const money = detectMoney(text);
@@ -131,6 +135,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   colors: 'Colors',
   reference: 'Reference',
   elements: 'Periodic table',
+  dev: 'Developer tools',
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
@@ -163,6 +168,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return answerReference(r.intent);
     case 'elements':
       return answerElement(r.intent);
+    case 'dev':
+      return answerDev(r.intent);
     case 'weather':
       return getWeather(r.intent);
     case 'currency':
