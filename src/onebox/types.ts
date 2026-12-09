@@ -12,6 +12,7 @@ export type ToolId =
   | 'elements'
   | 'dev'
   | 'equations'
+  | 'sky'
   | 'weather'
   | 'currency'
   | 'dictionary'
