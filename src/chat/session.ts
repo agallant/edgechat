@@ -8,13 +8,16 @@ import { searchWikipedia } from '../onebox/wikipedia';
 import { detectNotesQuery } from '../notes/intent';
 import { notes, searchNotes } from '../notes/notes';
 import { settings } from '../settings';
+import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft } from './draft';
 import {
+  appendMessage,
   clearConversations,
   deleteConversation,
   exportFile,
   listConversations,
   saveConversation,
   titleFrom,
+  withMessage,
   type ChatMessage,
   type Conversation,
   type ExportFile,
@@ -59,6 +62,8 @@ let opCount = 0;
 /** Bumped by delete-all, so a storage read that started before it doesn't bring chats back. */
 let clears = 0;
 
+let recoveryDone = false;
+
 let markLoaded: () => void = () => undefined;
 /** Settles once the first load from storage has finished, whether or not it worked. */
 const firstLoad = new Promise<void>((resolve) => (markLoaded = resolve));
@@ -80,11 +85,73 @@ export async function loadConversations(): Promise<void> {
     const kept = conversations.value.filter((c) => mine(c.id));
     conversations.value = [...stored.filter((c) => !mine(c.id)), ...kept].sort((a, b) => b.updatedAt - a.updatedAt);
     storageDown.value = false;
+    if (!recoveryDone) {
+      recoveryDone = true;
+      await recoverReplies();
+    }
   } catch {
     storageDown.value = true;
   } finally {
     markLoaded();
   }
+}
+
+export const CUT_OFF =
+  'EdgeChat closed before this reply finished. If that keeps happening, the device may be running ' +
+  'low on memory: try a smaller model or a new chat.';
+
+/**
+ * Put back each reply that was still being written when a page closed or crashed, marked as cut
+ * off, so what was written isn't lost and Regenerate can try again. A reply still being written
+ * in a tab (this one included) holds its lock and is left alone; the draft is read again under
+ * the lock, so its latest text is restored. A draft whose chat is gone, or already has the
+ * reply, is dropped.
+ */
+async function recoverReplies(): Promise<void> {
+  for (const id of draftIds()) await ifLeftBehind(id, () => recoverReply(id)).catch(() => undefined);
+}
+
+async function recoverReply(id: string): Promise<void> {
+  const draft = readDraft(id);
+  if (!draft) return clearDraft(id);
+  const cid = draft.conversationId;
+  const meta = { ...draft.message.meta };
+  delete meta.status;
+  const note = [meta.note, CUT_OFF].filter(Boolean).join(' ');
+  const reply: ChatMessage = { ...draft.message, meta: { ...meta, interrupted: true, note } };
+  // This tab has changed the chat since it started (a message sent, a save that failed, a
+  // delete): its copy in memory is the newest, so the reply goes there.
+  if (latestOp.has(cid) || failed.value.has(cid)) return recoverInMemory(id, cid, reply, draft.savedAt);
+  const opsBefore = opCount;
+  const clearsBefore = clears;
+  // Added to the stored chat in one transaction, so another tab putting back a different reply
+  // to the same chat can't overwrite this one, nor this one a reply another tab just stored.
+  let stored: Conversation | undefined;
+  try {
+    stored = await appendMessage(cid, reply, draft.savedAt);
+  } catch {
+    // Storage refused it: show the reply from memory and save it the usual way, so the failure
+    // is reported and the draft stays for the next try.
+    if (clears === clearsBefore) recoverInMemory(id, cid, reply, draft.savedAt);
+    return;
+  }
+  // Every chat was deleted meanwhile: the delete ran after this and wins.
+  if (!stored || clears !== clearsBefore) return clearDraft(id);
+  // Changed in this tab meanwhile (deleted, or saved from a copy without the reply): go by memory.
+  if ((latestOp.get(cid) ?? 0) > opsBefore) return recoverInMemory(id, cid, reply, draft.savedAt);
+  const others = conversations.value.filter((c) => c.id !== cid);
+  conversations.value = [stored, ...others].sort((x, y) => y.updatedAt - x.updatedAt);
+  clearDraft(id);
+}
+
+function recoverInMemory(id: string, cid: string, reply: ChatMessage, at: number): void {
+  const current = conversations.value.find((c) => c.id === cid);
+  // Deleted in this tab: the reply goes with it.
+  if (!current) return clearDraft(id);
+  // The finished reply is here (its save may have failed): the draft stays until it's stored.
+  if (current.messages.some((m) => m.id === id)) return;
+  // Kept until the chat with the reply is stored, so a failed save can try again next time.
+  save(withMessage(current, reply, at)).then(() => clearDraft(id), () => undefined);
 }
 
 function markFailed(id: string, failure: Failure | null): void {
@@ -96,20 +163,26 @@ function markFailed(id: string, failure: Failure | null): void {
 }
 
 
-function persist(id: string, op: Promise<void>, kind: Failure): void {
+/** Track a save or delete; the returned promise settles with it. */
+function persist(id: string, op: Promise<void>, kind: Failure): Promise<void> {
   const mine = ++opCount;
   latestOp.set(id, mine);
   op.then(
     () => latestOp.get(id) === mine && markFailed(id, null),
     () => latestOp.get(id) === mine && markFailed(id, kind),
   );
+  return op;
 }
 
 /** Put a chat in memory (newest first) and save it. */
 export function upsert(c: Conversation): void {
+  save(c).catch(() => undefined);
+}
+
+function save(c: Conversation): Promise<void> {
   const others = conversations.value.filter((x) => x.id !== c.id);
   conversations.value = [c, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
-  persist(c.id, saveConversation(c), 'save');
+  return persist(c.id, saveConversation(c), 'save');
 }
 
 export function newChat(): void {
@@ -206,7 +279,12 @@ export async function send(text: string): Promise<void> {
   const id = convo.id;
 
   const reply = message('assistant', '');
-  const show = (m: ChatMessage) => (streaming.value = { conversationId: id, message: m });
+  const lock = holdReplyLock(reply.id);
+  const draft = new DraftWriter(id, 1000, lock.ready);
+  const show = (m: ChatMessage) => {
+    streaming.value = { conversationId: id, message: m };
+    draft.update(m);
+  };
   const s = settings.value;
   const routed = route(content, s.tools);
   const tool = routed && routed.tool !== 'wikipedia' ? routed : null;
@@ -273,9 +351,18 @@ export async function send(text: string): Promise<void> {
   function finish(): void {
     if (replyControl === control) replyControl = null;
     streaming.value = null;
+    draft.close();
     const latest = conversations.value.find((c) => c.id === id);
     // The chat may have been deleted while the reply was being written.
-    if (latest) upsert({ ...latest, updatedAt: Date.now(), messages: [...latest.messages, reply] });
+    if (!latest) {
+      clearDraft(reply.id);
+      return lock.release();
+    }
+    // The draft stays until the finished reply is stored, so a save that fails can still be
+    // recovered. The lock is held until then, so no other tab recovers it meanwhile.
+    save({ ...latest, updatedAt: Date.now(), messages: [...latest.messages, reply] })
+      .then(() => clearDraft(reply.id), () => undefined)
+      .finally(lock.release);
   }
 }
 
