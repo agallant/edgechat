@@ -58,6 +58,10 @@ export async function listConversations(): Promise<Conversation[]> {
   return all.reverse();
 }
 
+export async function getConversation(id: string): Promise<Conversation | undefined> {
+  return (await db()).get('conversations', id);
+}
+
 export async function saveConversation(c: Conversation): Promise<void> {
   await (await db()).put('conversations', c);
 }

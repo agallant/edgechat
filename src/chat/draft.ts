@@ -1,10 +1,11 @@
 import type { ChatMessage } from './store';
 
 /**
- * The reply being written, kept on the device while it streams so it survives the page dying
+ * A reply being written, kept on the device while it streams so it survives the page dying
  * (iOS Safari closes a tab that runs out of memory, and the person may close the app mid-reply).
- * Only one reply streams at a time, so one slot is enough. Kept in localStorage: it's synchronous,
- * so a write can't be lost to a crash halfway through an async save.
+ * Each reply has its own slot, so replies written in two tabs at once can't replace or remove
+ * each other's. Kept in localStorage: it's synchronous, so a write can't be lost to a crash
+ * halfway through an async save.
  */
 export interface Draft {
   conversationId: string;
@@ -12,7 +13,7 @@ export interface Draft {
   savedAt: number;
 }
 
-const KEY = 'edgechat:reply-draft';
+const PREFIX = 'edgechat:reply-draft:';
 
 function storage(): Storage | null {
   try {
@@ -23,16 +24,15 @@ function storage(): Storage | null {
   }
 }
 
-export function readDraft(): Draft | null {
+function parse(raw: string | null, messageId: string): Draft | null {
   try {
-    const raw: unknown = JSON.parse(storage()?.getItem(KEY) ?? 'null');
-    const d = raw as Partial<Draft> | null;
+    const d = JSON.parse(raw ?? 'null') as Partial<Draft> | null;
     const m = d?.message;
     if (
       !d ||
       typeof d.conversationId !== 'string' ||
       !m ||
-      typeof m.id !== 'string' ||
+      m.id !== messageId ||
       m.role !== 'assistant' ||
       typeof m.content !== 'string' ||
       typeof m.createdAt !== 'number'
@@ -45,53 +45,97 @@ export function readDraft(): Draft | null {
   }
 }
 
+/** The latest saved copy of reply `messageId`, if there is one. */
+export function readDraft(messageId: string): Draft | null {
+  try {
+    return parse(storage()?.getItem(PREFIX + messageId) ?? null, messageId);
+  } catch {
+    return null;
+  }
+}
+
+/** The ids of every reply with a draft on this device. */
+export function draftIds(): string[] {
+  const s = storage();
+  if (!s) return [];
+  try {
+    const ids: string[] = [];
+    for (let i = 0; i < s.length; i++) {
+      const key = s.key(i);
+      if (key?.startsWith(PREFIX)) ids.push(key.slice(PREFIX.length));
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
 export function writeDraft(conversationId: string, message: ChatMessage): void {
   // Progress text is only for the live view.
   const meta = { ...message.meta };
   delete meta.status;
   const draft: Draft = { conversationId, message: { ...message, meta }, savedAt: Date.now() };
   try {
-    storage()?.setItem(KEY, JSON.stringify(draft));
+    storage()?.setItem(PREFIX + message.id, JSON.stringify(draft));
   } catch {
     // Full or blocked: the reply still streams, it just can't be recovered.
   }
 }
 
-/** Remove the draft, but only if it's still the reply `messageId` (a newer one may have replaced it). */
+/** Remove reply `messageId`'s draft (and only that one). */
 export function clearDraft(messageId: string): void {
-  if (readDraft()?.message.id !== messageId) return;
   try {
-    storage()?.removeItem(KEY);
+    storage()?.removeItem(PREFIX + messageId);
   } catch {
     // Nothing to do.
   }
 }
 
-const LOCK = 'edgechat-reply';
+const LOCK = 'edgechat-reply:';
 
-/**
- * Held by the tab writing a reply, so another tab opening meanwhile doesn't mistake the draft for
- * one a crash left behind. A crashed tab's lock is released with it. Without Web Locks (Safari
- * before 15.4), every draft found at startup counts as left behind.
- */
-export function holdReplyLock(): () => void {
-  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  if (!locks) return () => undefined;
-  let release: () => void = () => undefined;
-  const held = new Promise<void>((resolve) => (release = resolve));
-  locks.request(LOCK, () => held).catch(() => undefined);
-  return release;
+function webLocks(): LockManager | undefined {
+  return typeof navigator === 'undefined' ? undefined : navigator.locks;
 }
 
-/** Whether a reply is being written in another tab right now. */
-export async function replyInProgressElsewhere(): Promise<boolean> {
-  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  if (!locks) return false;
-  try {
-    return await locks.request(LOCK, { ifAvailable: true }, (lock) => lock === null);
-  } catch {
-    return false;
+/**
+ * Held by the tab writing reply `messageId` until the finished reply is stored, so no other tab
+ * mistakes its draft for one a crash left behind. A crashed tab's locks are released with it.
+ * `ready` settles once the lock is held: write no draft before then, or another tab could find
+ * the draft with its lock still free. Without Web Locks (Safari before 15.4) `ready` settles at
+ * once, and every draft found at startup counts as left behind.
+ */
+export function holdReplyLock(messageId: string): { ready: Promise<void>; release: () => void } {
+  const locks = webLocks();
+  if (!locks) return { ready: Promise.resolve(), release: () => undefined };
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const ready = new Promise<void>((granted) => {
+    locks
+      .request(LOCK + messageId, () => {
+        granted();
+        return held;
+      })
+      // No lock to be had: write drafts anyway rather than lose the reply to a crash.
+      .catch(() => granted());
+  });
+  return { ready, release };
+}
+
+/**
+ * Run `recover` for reply `messageId` if no tab is writing it, holding its lock meanwhile so
+ * two tabs can't recover it at once. Returns false when it's being written elsewhere.
+ */
+export async function ifLeftBehind(messageId: string, recover: () => Promise<void>): Promise<boolean> {
+  const locks = webLocks();
+  if (!locks) {
+    await recover();
+    return true;
   }
+  return locks.request(LOCK + messageId, { ifAvailable: true }, async (lock) => {
+    if (!lock) return false;
+    await recover();
+    return true;
+  });
 }
 
 /**
@@ -104,14 +148,26 @@ export class DraftWriter {
   private pending: ChatMessage | null = null;
   private readonly conversationId: string;
   private readonly ms: number;
+  private started = false;
+  private closed = false;
 
-  constructor(conversationId: string, ms = 1000) {
+  /** Writes start once `ready` settles (the reply's lock is held); updates before then wait. */
+  constructor(conversationId: string, ms = 1000, ready?: Promise<void>) {
     this.conversationId = conversationId;
     this.ms = ms;
+    if (!ready) {
+      this.started = true;
+      return;
+    }
+    void ready.then(() => {
+      this.started = true;
+      if (!this.closed && this.pending) this.flush();
+    });
   }
 
   update(message: ChatMessage): void {
     this.pending = message;
+    if (!this.started) return;
     const wait = this.last + this.ms - Date.now();
     if (wait <= 0) this.flush();
     else this.timer ??= setTimeout(() => this.flush(), wait);
@@ -128,6 +184,7 @@ export class DraftWriter {
 
   /** Stop writing: the reply is finished and saved with its chat (or abandoned). */
   close(): void {
+    this.closed = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.pending = null;

@@ -15,8 +15,9 @@ for rather than trying to detect the limit.
   tablets, lower on the CPU path) and the model. A reply that's cut off by a crash lowers the
   budget for that model on that device.
 - **Free the notes model when it isn't in use**: notes search runs its embedding model in a
-  second worker, so chat never waits on it. Stop that worker after a minute or so without use, so
-  its runtime and model aren't held in memory next to the chat model.
+  second worker, separate from the chat model (a question waits at most two seconds for it before
+  searching by keywords). Stop that worker after a minute or so without use, so its runtime and
+  model aren't held in memory next to the chat model.
 
 Checked on real devices by the owner: long chats and Wikipedia answers on iPad and iPhone.
 
