@@ -189,10 +189,16 @@ export function indexPending(): Promise<void> {
 }
 
 async function runIndex(): Promise<void> {
+  let embedded = false;
   try {
     for (;;) {
       const todo = notes.value.filter((n) => !indexed(n));
-      if (!todo.length) break;
+      if (!todo.length) {
+        // Everything is indexed: an earlier failure is over. (A run with nothing to do leaves
+        // the error from a failed question as it is.)
+        if (embedded) semanticError.value = null;
+        break;
+      }
       const total = notes.value.length;
       const note = todo[0];
       if (!note) break;
@@ -208,7 +214,7 @@ async function runIndex(): Promise<void> {
           }),
       );
       if (vectors.length !== note.chunks.length) throw new Error('The search model returned no result.');
-      semanticError.value = null;
+      embedded = true;
       // The note may have been deleted, edited or replaced by an import while it was embedded:
       // only the revision that was embedded gets these vectors (a replacement is picked up next).
       const current = notes.value.find((n) => n.id === note.id);

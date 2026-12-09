@@ -131,6 +131,20 @@ describe('notes state', () => {
     }
   });
 
+  it('keeps the search error until every note is indexed', async () => {
+    await m.loadNotes();
+    await m.importNotes([note('p', 'First.', 2), note('q', 'Second.', 2)]);
+    await tick();
+    m.semanticError.value = 'offline';
+    await vi.waitFor(() => expect(embedCalls).toHaveLength(1));
+    embedCalls.shift()?.release();
+    // The second note's request means the first was stored: the error must still show.
+    await vi.waitFor(() => expect(embedCalls).toHaveLength(1));
+    expect(m.semanticError.value).toBe('offline');
+    embedCalls.shift()?.release();
+    await vi.waitFor(() => expect(m.semanticError.value).toBeNull());
+  });
+
   it('drops vectors for a revision that was replaced while it was embedded', async () => {
     await m.loadNotes();
     await m.importNotes([note('n', 'First version.', 2)]);
