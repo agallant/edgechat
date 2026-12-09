@@ -61,6 +61,7 @@ const CONNECT_SRC = [
   // Smart answers (src/onebox/), each only when the user asks that kind of question.
   'https://api.open-meteo.com',
   'https://geocoding-api.open-meteo.com',
+  'https://air-quality-api.open-meteo.com',
   'https://api.frankfurter.dev',
   'https://api.dictionaryapi.dev',
   'https://en.wikipedia.org',
