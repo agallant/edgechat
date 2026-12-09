@@ -6,6 +6,7 @@ import { route, runTool, TOOL_LABELS, type Route, type ToolSettings } from '../o
 import type { RetrievedContext } from '../onebox/types';
 import { searchWikipedia } from '../onebox/wikipedia';
 import { collections, searchOffline } from '../zim/collections';
+import { usesOffline } from '../zim/mode';
 import { detectNotesQuery } from '../notes/intent';
 import { notes, searchNotes } from '../notes/notes';
 import { settings } from '../settings';
@@ -296,7 +297,7 @@ export async function send(text: string): Promise<void> {
     : askNotes && notes.value.length
       ? 'Searching your notes…'
       : routed
-        ? collections.value.length
+        ? offlineOn()
           ? 'Searching your offline collections…'
           : 'Wikipedia…'
         : undefined;
@@ -399,7 +400,7 @@ async function answerWithLookup(
   const notes: string[] = [];
   reply.meta = { tool: 'wikipedia' };
   // Offline collections first: when they have the answer, nothing leaves the device.
-  if (collections.value.length) {
+  if (offlineOn()) {
     try {
       const found = await unlessStopped(searchOffline(query, signal), signal);
       if (found.passages.length) {
@@ -428,9 +429,14 @@ async function answerWithLookup(
   await answerFromContext(reply, ctx, meta, history, show, signal);
 }
 
+/** Whether factual questions are looked up in offline collections now. */
+function offlineOn(): boolean {
+  return usesOffline(settings.value, collections.value.length > 0);
+}
+
 /** Tool settings for routing: factual questions are looked up when there's anywhere to look. */
 function lookupTools(tools: ToolSettings): ToolSettings {
-  return collections.value.length ? { ...tools, wikipedia: true } : tools;
+  return offlineOn() ? { ...tools, wikipedia: true } : tools;
 }
 
 /** Answer from retrieved passages: with the model when one is loaded, else with an excerpt. */

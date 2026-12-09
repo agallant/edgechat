@@ -38,8 +38,9 @@ on it runs on your own device, even offline. Your chats never leave it.
   300 MB, for phones) to all of Wikipedia (14 GB of introductions, 53 GB in full), with live
   sizes from Kiwix's catalog. Download one into EdgeChat with pause and resume, or add a ZIM file
   you already have. Factual questions are then answered from it first, with no lookup leaving the
-  device, and sources open the article inside EdgeChat. Live Wikipedia is asked only when the
-  collection has nothing and the Wikipedia tool is on.
+  device, and sources open the article inside EdgeChat. The Knowledge screen also says where to
+  look things up: offline first, then live Wikipedia (the default); offline only; Wikipedia only;
+  or nowhere.
 - **Works offline**: the app installs to the home screen, and downloaded models load from the
   device's storage with no network.
 - **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face,

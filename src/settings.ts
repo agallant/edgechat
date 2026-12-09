@@ -14,6 +14,8 @@ export interface Settings {
   preferCpu: boolean;
   /** Which one-box tools may answer before the model. */
   tools: ToolSettings;
+  /** Look factual questions up in offline collections, when there are any. */
+  offlineLookups: boolean;
 }
 
 export const DEFAULT_SYSTEM_PROMPT =
@@ -28,6 +30,7 @@ export const DEFAULTS: Settings = {
   lastModelId: null,
   preferCpu: false,
   tools: { ...DEFAULT_TOOLS },
+  offlineLookups: true,
 };
 
 const KEY = 'edgechat:settings';
@@ -44,6 +47,7 @@ export function parseSettings(raw: string | null): Settings {
       lastModelId: typeof v.lastModelId === 'string' ? v.lastModelId : null,
       preferCpu: v.preferCpu === true,
       tools: parseTools(v.tools),
+      offlineLookups: v.offlineLookups !== false,
     };
   } catch {
     return { ...DEFAULTS };

@@ -51,7 +51,7 @@ beforeEach(() => {
   mocks.offline = [];
   mocks.offlineCalls = [];
   mocks.liveCalls = [];
-  updateSettings({ tools: { ...settings.value.tools, wikipedia: true } });
+  updateSettings({ tools: { ...settings.value.tools, wikipedia: true }, offlineLookups: true });
   session.newChat();
 });
 
@@ -86,6 +86,24 @@ describe('factual questions with offline collections', () => {
     expect(session.active.value?.messages.at(-1)?.content).toContain('Offline text about telephones.');
     mocks.offline = [];
     await session.send('who was ada lovelace?');
+    expect(mocks.liveCalls).toEqual([]);
+  });
+
+  it('skips the collections when set to live Wikipedia only', async () => {
+    updateSettings({ offlineLookups: false });
+    mocks.collections.value = [{ id: 'w1' }];
+    mocks.offline = [telephone];
+    await session.send('who invented the telephone?');
+    expect(mocks.offlineCalls).toEqual([]);
+    expect(mocks.liveCalls).toHaveLength(1);
+    expect(session.active.value?.messages.at(-1)?.content).toContain('Live text about telephones.');
+  });
+
+  it('looks nothing up when both are off', async () => {
+    updateSettings({ offlineLookups: false, tools: { ...settings.value.tools, wikipedia: false } });
+    mocks.collections.value = [{ id: 'w1' }];
+    await session.send('who invented the telephone?');
+    expect(mocks.offlineCalls).toEqual([]);
     expect(mocks.liveCalls).toEqual([]);
   });
 

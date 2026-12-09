@@ -25,7 +25,8 @@ const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
   {
     key: 'wikipedia',
     name: 'Wikipedia for factual questions',
-    detail: 'Sends the search phrase (not your chat) to Wikipedia, and the model answers from the articles.',
+    detail:
+      'Sends the search phrase (not your chat) to Wikipedia, and the model answers from the articles. With offline collections, choose where to look under Knowledge.',
   },
   { key: 'notes', name: 'Your notes', detail: 'Searched on this device. Nothing is sent anywhere.' },
 ];

@@ -1,7 +1,8 @@
 import { useRef, useState } from 'preact/hooks';
 import { formatBytes } from '../llm/cache';
-import { settings } from '../settings';
+import { settings, updateSettings } from '../settings';
 import { adding, addFromFile, canStoreCollections, cancelAdd, collections, removeCollection } from '../zim/collections';
+import { lookupMode, MODE_CHOICES, modePatch } from '../zim/mode';
 import { TrashIcon, UploadIcon } from './icons';
 import { KnowledgeCatalog } from './KnowledgeCatalog';
 import { Page } from './Page';
@@ -22,7 +23,11 @@ export function KnowledgeView() {
     setError('');
     try {
       const c = await addFromFile(file);
-      setMessage(`Added “${c.title}”. Factual questions are now looked up in it first.`);
+      setMessage(
+        lookupMode(settings.value, true) === 'wikipedia' || lookupMode(settings.value, true) === 'off'
+          ? `Added “${c.title}”. To look things up in it, choose “Offline first” or “Offline collections only” under “Look things up in”.`
+          : `Added “${c.title}”. Factual questions are now looked up in it first.`,
+      );
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       if (text === 'Cancelled.') setMessage('Stopped. Nothing was added.');
@@ -39,10 +44,9 @@ export function KnowledgeView() {
           Kiwix
         </a>{' '}
         as ZIM files.
-        {settings.value.tools.wikipedia
-          ? ' When a collection has nothing on a question, live Wikipedia is asked instead (turn that off under Settings → Smart answers).'
-          : ' Live Wikipedia is off, so nothing else is asked.'}
       </p>
+
+      {collections.value.length > 0 && <LookupChoice />}
 
       <KnowledgeCatalog />
 
@@ -135,5 +139,33 @@ export function KnowledgeView() {
         )}
       </section>
     </Page>
+  );
+}
+
+/** Where factual questions are looked up: offline first, offline only, Wikipedia only, or neither. */
+function LookupChoice() {
+  const s = settings.value;
+  const current = lookupMode(s, true);
+  return (
+    <section class="panel" aria-labelledby="zim-mode">
+      <h2 id="zim-mode">Look things up in</h2>
+      <div class="tool-list" role="radiogroup" aria-labelledby="zim-mode">
+        {MODE_CHOICES.map((c) => (
+          <label class="check" key={c.mode}>
+            <input
+              type="radio"
+              name="lookup-mode"
+              value={c.mode}
+              checked={current === c.mode}
+              onChange={() => updateSettings(modePatch(c.mode, settings.value))}
+            />
+            <span>
+              {c.label}
+              <small>{c.hint}</small>
+            </span>
+          </label>
+        ))}
+      </div>
+    </section>
   );
 }
