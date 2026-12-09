@@ -151,6 +151,7 @@ function cleanCard(v: unknown): Card | undefined {
     ...(isHexColor(c.swatch) && { swatch: c.swatch }),
     ...(isHexColor(c.swatch) && isHexColor(c.swatchText) && { swatchText: c.swatchText }),
     ...(c.timer && num(c.timer.endsAt) && num(c.timer.seconds) && c.timer.seconds > 0 && { timer: { endsAt: c.timer.endsAt, seconds: c.timer.seconds } }),
+    ...(c.stopwatch && num(c.stopwatch.startedAt) && c.stopwatch.startedAt > 0 && { stopwatch: { startedAt: c.stopwatch.startedAt } }),
   };
 }
 

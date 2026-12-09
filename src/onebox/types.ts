@@ -42,6 +42,8 @@ export interface Card {
   swatchText?: string;
   /** A live countdown: when it ends (ms since 1970) and how long it was set for. */
   timer?: { endsAt: number; seconds: number };
+  /** A stopwatch that counts up from this time; its pause and laps are kept on the device. */
+  stopwatch?: { startedAt: number };
 }
 
 /** A tool that answered by itself; the model isn't involved. */
