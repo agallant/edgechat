@@ -94,7 +94,8 @@ Settings.
   decoding, SHA hashes with Web Crypto, JSON validation and formatting) and generators
   (passwords and UUIDs from the cryptographic RNG).
 - Sun and moon: sunrise, sunset and moon phase for a place and date, calculated locally.
-- Time zones: "3pm London in Tokyo", meeting-time overlaps.
+- Time zones: meeting-time overlaps. (Done: converting a time between places, "3pm London in
+  Tokyo", "9am PST to CET", "15:00 UTC to my time".)
 - Reference tables bundled with the app: the periodic table (and molar mass of a formula), the
   NATO alphabet, Morse code, HTTP status codes, ISO country and currency codes.
 - Checks: IP subnet calculations; explaining a cron expression. (Done: Luhn for card numbers,

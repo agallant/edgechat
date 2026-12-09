@@ -21,7 +21,7 @@ on it runs on your own device, even offline. Your chats never leave it.
   largest models are GPU-only).
 - **Smart answers** (the "one box"): before a message reaches the model, EdgeChat checks whether
   plain code or a free public service can answer it exactly. Arithmetic, unit conversions, dates
-  and time zones, dice, and number tools (bases, Roman numerals, numbers in words, prime
+  and time zones (including "3pm London in Tokyo"), dice, and number tools (bases, Roman numerals, numbers in words, prime
   factors, GCD and LCM, and check digits for card numbers, ISBNs and IBANs), text tools (word
   counts, case changes, Base64 and URL encoding, SHA hashes, JSON checking), generators
   (passwords, UUIDs), statistics, sorting and de-duplicating lists, and money sums (loan

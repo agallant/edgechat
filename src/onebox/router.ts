@@ -9,7 +9,7 @@
  */
 import { detectCalc, formatNumber } from './calc';
 import { detectCurrency, getExchange, type CurrencyIntent } from './currency';
-import { daysBetween, detectDate, formatTimeIn, zoneForCity, type DateIntent } from './datetime';
+import { daysBetween, detectDate, formatTimeIn, instantAt, zoneFor, zoneForCity, type DateIntent } from './datetime';
 import { answerColor, detectColor, type ColorIntent } from './colors';
 import { detectDefine, getDefinition } from './dictionary';
 import { answerMoney, detectMoney, type MoneyIntent } from './money';
@@ -224,6 +224,8 @@ async function datetime(intent: DateIntent, now: Date, lookup: boolean): Promise
         card: { label: 'Date & time', headline, sub: `until ${titleCase(intent.label)} · ${when}` },
       };
     }
+    case 'convert':
+      return convertTime(intent, now, lookup);
     case 'weekday': {
       const day = intent.date.toLocaleDateString(undefined, { weekday: 'long' });
       const when = intent.date.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
@@ -235,6 +237,45 @@ async function datetime(intent: DateIntent, now: Date, lookup: boolean): Promise
       };
     }
   }
+}
+
+/** A place's zone and how to name it, looking it up online only when allowed. Null is this device. */
+async function resolveZone(place: string | null, lookup: boolean): Promise<{ zone: string; name: string } | string> {
+  if (place === null) return { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, name: 'your time' };
+  const zone = zoneFor(place);
+  if (zone) return { zone, name: /^[a-z]{1,4}$/.test(place) && !zoneForCity(place) ? place.toUpperCase() : titleCase(place) };
+  if (lookup) {
+    const found = await geocode(place);
+    if (found?.timezone) return { zone: found.timezone, name: found.name };
+  }
+  return place;
+}
+
+async function convertTime(intent: Extract<DateIntent, { kind: 'convert' }>, now: Date, lookup: boolean): Promise<ToolAnswer> {
+  const [from, to] = await Promise.all([resolveZone(intent.from, lookup), resolveZone(intent.to, lookup)]);
+  const unknown = [from, to].filter((z): z is string => typeof z === 'string');
+  if (typeof from === 'string' || typeof to === 'string') {
+    return {
+      tool: 'datetime',
+      markdown: lookup
+        ? `I couldn't find a time zone for "${unknown.join('" or "')}".`
+        : `I don't know the time zone for "${unknown.join('" or "')}" on this device. Turn on Weather in Settings to look places up online.`,
+    };
+  }
+  const at = instantAt(from.zone, intent.hour, intent.minute, now);
+  const a = formatTimeIn(from.zone, at);
+  const b = formatTimeIn(to.zone, at);
+  const dayNote = a.date === b.date ? '' : ` (${b.date})`;
+  return {
+    tool: 'datetime',
+    markdown: `${a.time} in ${from.name} (${a.offset}) is **${b.time}${dayNote}** in ${to.name} (${b.offset}).`,
+    card: {
+      label: `Time zones · ${from.name} → ${to.name}`,
+      lead: `${a.time} ${from.name} · ${a.date} · ${a.offset}`,
+      headline: b.time,
+      sub: `${to.name} · ${b.date} · ${b.offset}`,
+    },
+  };
 }
 
 function random(intent: RandomIntent): ToolAnswer {
