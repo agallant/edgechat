@@ -96,10 +96,12 @@ export async function exportAll(): Promise<ExportFile> {
 
 const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'weather', 'currency', 'dictionary', 'wikipedia']);
+const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'weather', 'currency', 'dictionary', 'wikipedia', 'notes']);
 
+/** A web link, or the in-app link to the Notes screen that note sources use. */
 function isWebUrl(v: unknown): v is string {
   if (!str(v)) return false;
+  if (v === '#notes') return true;
   try {
     const u = new URL(v);
     return u.protocol === 'https:' || u.protocol === 'http:';

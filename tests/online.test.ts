@@ -127,6 +127,79 @@ describe('weather', () => {
     expect(a.card?.label).toContain('Fairview');
   });
 
+  it.each([
+    ['share a county', 'Davidson'],
+    ['have no county', undefined],
+  ])('takes an offered coordinate option back when places %s', async (_, admin2) => {
+    const twins = {
+      results: [
+        { name: 'Oakwood', latitude: 36.1, longitude: -86.8, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2 },
+        { name: 'Oakwood', latitude: 36.25, longitude: -86.65, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2 },
+      ],
+    };
+    const calls = mockFetch({
+      'geocoding-api': twins,
+      'api.open-meteo.com': {
+        current: { temperature_2m: 5, apparent_temperature: 3, relative_humidity_2m: 70, wind_speed_10m: 8, weather_code: 0 },
+        current_units: { temperature_2m: '°F', wind_speed_10m: 'mph' },
+        daily: { time: ['2026-12-08'], weather_code: [0], temperature_2m_max: [9], temperature_2m_min: [1], precipitation_probability_max: [0] },
+      },
+    });
+    const err = await getWeather({ place: 'oakwood, tn', day: 'now' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AmbiguousPlace);
+    const options = (err as AmbiguousPlace).options;
+    expect(options).toEqual(['Oakwood, Tennessee, United States (36.10, -86.80)', 'Oakwood, Tennessee, United States (36.25, -86.65)']);
+    const followUp = detectWeather(`What's the weather in ${options[1]}?`);
+    expect(followUp?.place).toBe('oakwood, tennessee, united states (36.25, -86.65)');
+    calls.length = 0;
+    const a = await getWeather({ place: followUp?.place ?? null, day: 'now' });
+    expect(calls.find((c) => c.startsWith('https://api.open-meteo.com/'))).toContain('latitude=36.25');
+    expect(a.card?.label).toContain('Oakwood');
+  });
+
+  it('picks the place whose coordinates round to the offered ones', async () => {
+    const hit = (latitude: number) => ({ name: 'Oakwood', latitude, longitude: -86.8, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Davidson' });
+    // 36.1049 and 36.1051 are within the old ±0.006 window of each other, but round apart.
+    mockFetch({ 'geocoding-api': { results: [hit(36.1049), hit(36.1051)] } });
+    const err = await geocode('oakwood, tn').catch((e: unknown) => e);
+    expect((err as AmbiguousPlace).options).toEqual(['Oakwood, Tennessee, United States (36.10, -86.80)', 'Oakwood, Tennessee, United States (36.11, -86.80)']);
+    expect((await geocode('Oakwood, Tennessee, United States (36.11, -86.80)'))?.latitude).toBe(36.1051);
+    expect((await geocode('Oakwood, Tennessee, United States (36.10, -86.80)'))?.latitude).toBe(36.1049);
+  });
+
+  it('offers more digits when two decimals still clash', async () => {
+    const hit = (latitude: number) => ({ name: 'Oakwood', latitude, longitude: -86.8, country: 'United States', country_code: 'US', admin1: 'Tennessee', admin2: 'Davidson' });
+    mockFetch({ 'geocoding-api': { results: [hit(36.1012), hit(36.1038)] } });
+    const err = await geocode('oakwood, tn').catch((e: unknown) => e);
+    const options = (err as AmbiguousPlace).options;
+    expect(options).toEqual(['Oakwood, Tennessee, United States (36.1012, -86.8000)', 'Oakwood, Tennessee, United States (36.1038, -86.8000)']);
+    expect((await geocode(options[1] ?? ''))?.latitude).toBe(36.1038);
+    // The two-decimal form can't choose between them, so it asks again rather than guess.
+    await expect(geocode('Oakwood, Tennessee, United States (36.10, -86.80)')).rejects.toBeInstanceOf(AmbiguousPlace);
+    expect(detectWeather(`weather in ${options[1]}`)?.place).toBe('oakwood, tennessee, united states (36.1038, -86.8000)');
+  });
+
+  it('takes back an offered option with accents and a long region name', () => {
+    expect(detectWeather('weather in San José, Costa Rica (9.93, -84.08)')?.place).toBe('san josé, costa rica (9.93, -84.08)');
+    const long = 'Fairview, Williamson County, Tennessee, United States of America (35.98, -87.12)';
+    expect(detectWeather(`what's the weather in ${long}?`)?.place).toBe(long.toLowerCase());
+  });
+
+  it('matches an offered option at latitude zero', async () => {
+    const hit = (latitude: number, longitude: number) => ({ name: 'Equator Town', latitude, longitude, country: 'Ecuador', country_code: 'EC', admin1: 'Pichincha' });
+    mockFetch({ 'geocoding-api': { results: [hit(-0.001, -78.45), hit(-0.2, -78.5)] } });
+    const err = await geocode('equator town, ecuador').catch((e: unknown) => e);
+    const options = (err as AmbiguousPlace).options;
+    expect(options[0]).toBe('Equator Town, Pichincha, Ecuador (0.00, -78.45)');
+    expect((await geocode(options[0] ?? ''))?.latitude).toBe(-0.001);
+  });
+
+  it('prefers the exact name when resolving an offered option', async () => {
+    const hit = (name: string, latitude: number) => ({ name, latitude, longitude: -86.8, country: 'United States', country_code: 'US', admin1: 'Tennessee' });
+    mockFetch({ 'geocoding-api': { results: [hit('Springfield', 36.1), hit('Springfield', 36.25), hit('Springfield Gardens', 36.1001)] } });
+    expect((await geocode('Springfield, Tennessee, United States (36.10, -86.80)'))?.latitude).toBe(36.1);
+  });
+
   it('says so when a place is unknown', async () => {
     mockFetch({ 'geocoding-api': { results: [] } });
     const a = await getWeather({ place: 'nowhereville', day: 'now' });

@@ -1,4 +1,5 @@
 import type { ChatTurn } from '../llm/protocol';
+import { terms } from '../notes/search';
 import type { RetrievedContext } from './types';
 
 /**
@@ -12,16 +13,34 @@ export function withContext(turns: ChatTurn[], ctx: RetrievedContext[]): ChatTur
   if (!passages.length || last?.role !== 'user') return turns;
   const sources = passages.map((p, i) => `[${i + 1}] ${p.title}\n${p.text}`).join('\n\n');
   const content =
-    'Use the sources below to answer the question. Cite them like [1]. ' +
+    'Use the sources below to answer the question. Cite them like [1], and copy names, numbers ' +
+    'and codes exactly as written. ' +
     "If they don't contain the answer, say so and answer briefly from what you know.\n\n" +
     `${sources}\n\nQuestion: ${last.content}`;
   return [...turns.slice(0, -1), { role: 'user', content }];
 }
 
-/** A short answer straight from the first passage, for when no model is loaded. */
-export function excerptAnswer(ctx: RetrievedContext): string | null {
+/**
+ * A short answer straight from the first passage, for when no model is loaded. Its opening
+ * sentences by default (right for encyclopedia intros); with `focus`, the sentences that share
+ * the most words with the question (right for notes, where the answer can be anywhere).
+ */
+export function excerptAnswer(ctx: RetrievedContext, focus = false): string | null {
+  const e = excerpt(ctx, focus);
+  return e && `**${e.title}**: ${e.text}`;
+}
+
+export function excerpt(ctx: RetrievedContext, focus = false): { title: string; text: string } | null {
   const p = ctx.passages[0];
   if (!p) return null;
-  const sentences = p.text.match(/[^.!?]+[.!?]+(\s|$)/g) ?? [p.text];
-  return `**${p.title}**: ${sentences.slice(0, 3).join('').trim()}`;
+  // A period between digits ("3.5") is part of a number, not a sentence end.
+  const sentences = p.text.match(/(?:\d\.(?=\d)|[^.!?])+(?:[.!?]+|$)\s*/g) ?? [p.text];
+  let picked = sentences.slice(0, 3);
+  if (focus) {
+    const q = new Set(terms(ctx.query));
+    const scored = sentences.map((text, i) => ({ text, i, score: terms(text).filter((t) => q.has(t)).length }));
+    const best = scored.filter((x) => x.score > 0).sort((a, b) => b.score - a.score || a.i - b.i).slice(0, 2);
+    if (best.length) picked = best.sort((a, b) => a.i - b.i).map((x) => x.text);
+  }
+  return { title: p.title, text: picked.join(' ').replace(/\s+/g, ' ').trim() };
 }

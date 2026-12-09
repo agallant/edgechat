@@ -1,10 +1,10 @@
 import { signal } from '@preact/signals';
 
-export type View = 'chat' | 'models' | 'settings';
+export type View = 'chat' | 'models' | 'notes' | 'settings';
 
 function fromHash(): View {
   const h = location.hash.replace('#', '');
-  return h === 'models' || h === 'settings' ? h : 'chat';
+  return h === 'models' || h === 'notes' || h === 'settings' ? h : 'chat';
 }
 
 /** The current screen, mirrored in the URL hash so the back button/gesture works. */

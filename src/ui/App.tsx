@@ -1,5 +1,6 @@
 import { useEffect } from 'preact/hooks';
 import { loadConversations } from '../chat/session';
+import { loadNotes } from '../notes/notes';
 import { findModel } from '../llm/catalog';
 import { engine, initCaps, loadModel, modelRequests, planForDevice } from '../llm/engine';
 import { downloaded, refreshLibrary } from '../llm/library';
@@ -7,6 +8,7 @@ import { settings } from '../settings';
 import { ChatView } from './ChatView';
 import { ModelsView } from './ModelsView';
 import { view } from './nav';
+import { NotesView } from './NotesView';
 import { SettingsView } from './SettingsView';
 import { Sidebar } from './Sidebar';
 import { UpdatePrompt } from './UpdatePrompt';
@@ -14,6 +16,8 @@ import { UpdatePrompt } from './UpdatePrompt';
 async function start(): Promise<void> {
   const picked = modelRequests();
   const [, c] = await Promise.all([loadConversations(), initCaps(), refreshLibrary()]);
+  // A failed read shows in `notesError`.
+  loadNotes().catch(() => undefined);
   // Bring back the last model automatically, but only if it's fully on the device and the person
   // hasn't already picked one while we were checking.
   const { lastModelId, preferCpu } = settings.value;
@@ -34,7 +38,9 @@ export function App() {
   return (
     <div class="app">
       <Sidebar />
-      <main class="main">{v === 'models' ? <ModelsView /> : v === 'settings' ? <SettingsView /> : <ChatView />}</main>
+      <main class="main">
+        {v === 'models' ? <ModelsView /> : v === 'notes' ? <NotesView /> : v === 'settings' ? <SettingsView /> : <ChatView />}
+      </main>
       <UpdatePrompt />
     </div>
   );

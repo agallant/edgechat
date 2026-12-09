@@ -78,8 +78,11 @@ export function MessageView({ message, streaming, onRegenerate }: Props) {
       {meta?.sources && meta.sources.length > 0 && (
         <ol class="sources" aria-label="Sources">
           {meta.sources.map((src, i) => (
-            <li key={src.url}>
-              <a href={src.url} target="_blank" rel="noopener noreferrer">
+            <li key={`${i}-${src.url}`}>
+              <a
+                href={src.url}
+                {...(src.url.startsWith('#') ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
+              >
                 <span class="source-n">{i + 1}</span>
                 {src.title}
               </a>

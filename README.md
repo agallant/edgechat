@@ -28,6 +28,10 @@ on it runs on your own device, even offline. Your chats never leave it.
   A lookup sends only what it needs (the place, currency codes, word or search phrase, or for
   weather where you are, coordinates rounded to about 1 km if you allow location access), never
   the chat.
+- **Ask your notes**: paste notes or add text files on the Notes screen, then ask about them in
+  any chat. EdgeChat finds the matching passages on the device and the model answers from them,
+  with the exact lines from the note shown underneath so you can check. Without a model loaded,
+  you get those lines directly. Notes never leave the device and are included in exports.
 - **Works offline**: the app installs to the home screen, and downloaded models load from the
   device's storage with no network.
 - **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face and
@@ -77,6 +81,7 @@ and open http://localhost:4173/edgechat/.
 | Inference worker (transformers.js) | `src/llm/llm.worker.ts`, driven by `src/llm/engine.ts` |
 | Downloaded-model management (Cache Storage) | `src/llm/cache.ts`, `src/llm/library.ts` |
 | Smart answers: intent detection, tools, Wikipedia retrieval | `src/onebox/` |
+| Notes: chunking, hybrid search, storage | `src/notes/` |
 | Build, PWA manifest, service worker, CSP | `vite.config.ts` |
 
 - Models run in a Web Worker with [transformers.js](https://huggingface.co/docs/transformers.js)
@@ -93,6 +98,14 @@ and open http://localhost:4173/edgechat/.
   not by the model or by embeddings: a rule either matches exactly or the message goes to the
   model untouched, and routing costs no download. The calculator has its own parser; nothing is
   passed to `eval`.
+- Notes are split into passages of about 400 characters on sentence boundaries and embedded in
+  the model worker with [all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2)
+  (23 MB, downloaded once, run on the CPU so it never competes with the chat model for GPU
+  memory). A question is matched by meaning (cosine similarity) and by keywords (BM25), merged by
+  reciprocal rank, so exact names and codes are found as well as paraphrases. Until the
+  embedding model is available (say, offline before its first download) search falls back to
+  keywords. A question matches a note only above measured thresholds, so ordinary chat isn't
+  pulled toward your notes; "what do my notes say about…" lowers the bar.
 - Long chats are trimmed to fit the model's context, oldest question-and-answer pairs first. The
   system prompt and your latest message are always kept whole, so a single very long message can
   still exceed a small model's context.

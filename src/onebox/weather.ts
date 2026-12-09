@@ -22,7 +22,7 @@ export function detectWeather(message: string): WeatherIntent | null {
     .toLowerCase()
     .replace(/[?!.]+$/, '')
     .replace(/’/g, "'");
-  if (!WEATHER_WORDS.test(s) || s.length > 120) return null;
+  if (!WEATHER_WORDS.test(s) || s.length > 160) return null;
   // Questions that mention "hot"/"cold" etc. must still be about the weather somewhere.
   const weatherish =
     /\b(weather|forecast)\b/.test(s) ||
@@ -41,18 +41,24 @@ export function detectWeather(message: string): WeatherIntent | null {
     .replace(/\s+/g, ' ')
     .trim();
   let place: string | null;
-  const after = /\b(?:in|at|for|near) ([a-z][a-z .,'-]{1,60})$/.exec(stripped);
+  // A "(lat, lon)" suffix from an offered option is taken off first, so the name before it can be
+  // any label the geocoder gave (accents, long region names), then put back for geocode().
+  const pin = COORDS.exec(stripped);
+  const words = pin ? stripped.slice(0, pin.index) : stripped;
+  const suffix = pin ? ` (${pin[1]}, ${pin[2]})` : '';
+  const after = /\b(?:in|at|for|near) (\p{L}[\p{L}\p{M} .,'-]{1,100})$/u.exec(words);
   if (after) place = after[1] ?? null;
   else {
     // "paris weather", "weather paris", "london forecast tomorrow"
-    const before = /^([a-z][a-z .,'-]{1,40}?) (?:weather|forecast)$/.exec(stripped);
-    const lead = /^(?:weather|forecast) ([a-z][a-z .,'-]{1,40})$/.exec(stripped);
+    const before = /^(\p{L}[\p{L}\p{M} .,'-]{1,40}?) (?:weather|forecast)$/u.exec(words);
+    const lead = /^(?:weather|forecast) (\p{L}[\p{L}\p{M} .,'-]{1,40})$/u.exec(words);
     place = before?.[1] ?? lead?.[1] ?? null;
   }
   if (place) {
     place = place.replace(/\b(the weather|weather|forecast|like|be|going to|gonna)\b/g, '').replace(/\s+/g, ' ').trim();
     place = place.replace(/^(the|my|our)\b\s*/, '').replace(/[ ,.]+$/, '');
     if (!place || /^(here|my area|my location|me|outside)$/.test(place)) place = null;
+    else place += suffix;
   }
   // "what's the weather like?" with no place: use the device location.
   return { place, day };
@@ -107,18 +113,49 @@ function placeLabel(r: GeoHit): string {
 }
 
 /** Labels for a list of different places, adding the county (or coordinates) where labels clash. */
+function countyLabel(r: GeoHit): string {
+  return [r.name, r.admin2, r.admin1, r.country].filter(Boolean).join(', ');
+}
+
+/** A coordinate at `digits` decimals, with no "-0.00": it parses back to 0 and must match it. */
+function fixed(v: number, digits: number): string {
+  const s = v.toFixed(digits);
+  return Number(s) === 0 ? (0).toFixed(digits) : s;
+}
+
+function coordinateLabel(r: GeoHit, digits = 2): string {
+  return `${placeLabel(r)} (${fixed(r.latitude, digits)}, ${fixed(r.longitude, digits)})`;
+}
+
+/** One hit per spot, keeping the first (Open-Meteo lists the best match first). */
+function uniqueByCoords(hits: GeoHit[]): GeoHit[] {
+  const byCoords = new Map<string, GeoHit>();
+  for (const hit of hits) {
+    const key = `${hit.latitude},${hit.longitude}`;
+    if (!byCoords.has(key)) byCoords.set(key, hit);
+  }
+  return [...byCoords.values()];
+}
+
+const unique = (labels: string[], label: string) => labels.indexOf(label) === labels.lastIndexOf(label);
+
+/**
+ * Labels for places that share a name, each one something the user can type back as
+ * "weather in <label>": the plain label when it is unique, else with the county, else with
+ * the coordinates (when no county tells them apart).
+ */
 function distinctLabels(places: GeoHit[]): string[] {
   const base = places.map(placeLabel);
+  const county = places.map((p) => (p.admin2 ? countyLabel(p) : coordinateLabel(p)));
   return places.map((p, i) => {
-    const label = base[i] ?? p.name;
-    if (base.indexOf(label) === base.lastIndexOf(label)) return label;
-    // Comma form, so the option can be typed straight back as "weather in <option>".
-    if (p.admin2) return [p.name, p.admin2, p.admin1, p.country].filter(Boolean).join(', ');
-    return `${label} (${p.latitude.toFixed(2)}, ${p.longitude.toFixed(2)})`;
+    if (unique(base, base[i] ?? '')) return base[i] ?? p.name;
+    if (p.admin2 && unique(county, county[i] ?? '')) return county[i] ?? p.name;
+    // Places within about a kilometre of each other need more digits to tell apart.
+    const coarse = places.map((q) => coordinateLabel(q));
+    return coordinateLabel(p, unique(coarse, coarse[i] ?? '') ? 2 : 4);
   });
 }
 
-/** A place name with a qualifier that still fits more than one place ("Springfield, US"). */
 export class AmbiguousPlace extends Error {
   constructor(
     readonly asked: string,
@@ -130,18 +167,40 @@ export class AmbiguousPlace extends Error {
   }
 }
 
+/** A trailing "(lat, lon)", as offered when only coordinates tell two places apart. */
+const COORDS = /\s*\((-?\d{1,2}(?:\.\d+)?), ?(-?\d{1,3}(?:\.\d+)?)\)$/;
+
 /**
  * Find a place by name. Without a qualifier, Open-Meteo's best match wins ("Paris"). With one
  * ("Springfield, IL"), the qualifier picks among the candidates: none matching means no answer,
  * and several different places matching throws AmbiguousPlace so the user can say which.
  */
-export async function geocode(name: string): Promise<Place | null> {
+export async function geocode(asked: string): Promise<Place | null> {
+  const at = COORDS.exec(asked);
+  const lat = at ? Number(at[1]) : NaN;
+  const lon = at ? Number(at[2]) : NaN;
+  // Compare at the precision the option was written with.
+  const digits = Math.max(at?.[1]?.split('.')[1]?.length ?? 0, at?.[2]?.split('.')[1]?.length ?? 0);
+  const pinned = Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+  const name = at ? asked.slice(0, at.index) : asked;
   const [query = name, ...rest] = name.split(',').map((p) => p.trim());
   const qualifiers = rest.filter(Boolean);
-  const url = `https://geocoding-api.open-meteo.com/v1/search?count=${qualifiers.length ? 20 : 1}&language=en&format=json&name=${encodeURIComponent(query)}`;
+  const url = `https://geocoding-api.open-meteo.com/v1/search?count=${qualifiers.length || pinned ? 20 : 1}&language=en&format=json&name=${encodeURIComponent(query)}`;
   const data = await getJSON<GeoResult>(url, 'Open-Meteo');
   let r = data.results?.[0];
-  if (qualifiers.length) {
+  if (pinned) {
+    // The option named its spot: take the hit whose coordinates round to exactly what it says.
+    const round = (v: number) => fixed(v, digits);
+    const there = (data.results ?? []).filter(
+      (hit) => round(hit.latitude) === round(lat) && round(hit.longitude) === round(lon) && qualifiers.every((q) => matchesQualifier(hit, q)),
+    );
+    // The same preference for the exact name as below, so a nearby "Springfield Gardens" can't
+    // make a "Springfield" option ambiguous again.
+    const exact = there.filter((hit) => hit.name.toLowerCase() === query.toLowerCase());
+    const spots = uniqueByCoords(exact.length ? exact : there);
+    if (spots.length > 1) throw new AmbiguousPlace(asked, distinctLabels(spots));
+    r = spots[0];
+  } else if (qualifiers.length) {
     // "Portland, OR, USA": every qualifier must match the same candidate.
     const matches = (data.results ?? []).filter((hit) => qualifiers.every((q) => matchesQualifier(hit, q)));
     // Prefer places with exactly the name asked for over fuzzy matches ("Springfield Gardens").
@@ -149,13 +208,8 @@ export async function geocode(name: string): Promise<Place | null> {
     const pool = exact.length ? exact : matches;
     // Distinct places are told apart by coordinates, not labels: two Springfields in one state
     // share a label. Duplicate hits for the same spot count once.
-    const byCoords = new Map<string, GeoHit>();
-    for (const hit of pool) {
-      const key = `${hit.latitude},${hit.longitude}`;
-      if (!byCoords.has(key)) byCoords.set(key, hit);
-    }
-    const places = [...byCoords.values()];
-    if (places.length > 1) throw new AmbiguousPlace(name, distinctLabels(places));
+    const places = uniqueByCoords(pool);
+    if (places.length > 1) throw new AmbiguousPlace(asked, distinctLabels(places));
     r = places[0];
   }
   if (!r) return null;
