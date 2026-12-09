@@ -198,6 +198,55 @@ describe('reply recovery', () => {
     release();
   });
 
+  it('does not bring back a chat deleted in this tab before its reply is recovered', async () => {
+    const { saveConversation, listConversations } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    storage().setItem(KEY('a1'), draft('c1', 'a1', 'The telephone'));
+    const session = await import('../src/chat/session');
+    await session.removeConversation('c1');
+    await session.loadConversations();
+    expect(session.conversations.value).toHaveLength(0);
+    expect(await listConversations()).toHaveLength(0);
+    expect(storage().getItem(KEY('a1'))).toBeNull();
+  });
+
+  it('puts the reply back into the newer copy in memory, in order, when this tab changed the chat', async () => {
+    const { saveConversation, listConversations } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    storage().setItem(KEY('a1'), draft('c1', 'a1', 'The telephone was'));
+    const session = await import('../src/chat/session');
+    // A newer copy of the chat, saved by this tab before the stored chats were read.
+    const newer = convo('c1');
+    newer.messages.push({ id: 'u2', role: 'user', content: 'and the radio?', createdAt: 10 });
+    session.upsert({ ...newer, updatedAt: 10 });
+    await session.loadConversations();
+    await vi.waitFor(() => expect(storage().getItem(KEY('a1'))).toBeNull());
+    expect(session.conversations.value[0]?.messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2']);
+    expect((await listConversations())[0]?.messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2']);
+  });
+
+  it('keeps the finished reply this tab holds rather than the older draft', async () => {
+    const { saveConversation } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    storage().setItem(KEY('a1'), draft('c1', 'a1', 'The tele'));
+    const session = await import('../src/chat/session');
+    const full = convo('c1');
+    full.messages.push({ id: 'a1', role: 'assistant', content: 'The telephone was invented by Bell.', createdAt: 2 });
+    session.upsert(full);
+    await session.loadConversations();
+    const messages = session.conversations.value[0]?.messages ?? [];
+    expect(messages).toHaveLength(2);
+    expect(messages[1]?.content).toBe('The telephone was invented by Bell.');
+  });
+
+  it('adds replies to the same stored chat in one step each, so neither overwrites the other', async () => {
+    const { appendMessage, saveConversation, listConversations } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    const reply = (id: string, createdAt: number) => ({ id, role: 'assistant' as const, content: id, createdAt });
+    await Promise.all([appendMessage('c1', reply('a1', 2)), appendMessage('c1', reply('a2', 3))]);
+    expect((await listConversations())[0]?.messages.map((m) => m.id)).toEqual(['u1', 'a1', 'a2']);
+  });
+
   it("keeps each reply's draft apart, so one finishing doesn't remove another's", async () => {
     const { clearDraft, readDraft, writeDraft } = await import('../src/chat/draft');
     const reply = (id: string) => ({ id, role: 'assistant' as const, content: id, createdAt: 1 });

@@ -10,13 +10,14 @@ import { notes, searchNotes } from '../notes/notes';
 import { settings } from '../settings';
 import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft } from './draft';
 import {
+  appendMessage,
   clearConversations,
   deleteConversation,
   exportFile,
   listConversations,
-  getConversation,
   saveConversation,
   titleFrom,
+  withMessage,
   type ChatMessage,
   type Conversation,
   type ExportFile,
@@ -102,30 +103,47 @@ export const CUT_OFF =
 /**
  * Put back each reply that was still being written when a page closed or crashed, marked as cut
  * off, so what was written isn't lost and Regenerate can try again. A reply still being written
- * in a tab (this one included) holds its lock and is left alone. The draft and the chat are read
- * again under the lock, so the latest text is restored and a reply another tab has just stored
- * isn't overwritten. A draft whose chat is gone, or already has the reply, is dropped.
+ * in a tab (this one included) holds its lock and is left alone; the draft is read again under
+ * the lock, so its latest text is restored. A draft whose chat is gone, or already has the
+ * reply, is dropped.
  */
 async function recoverReplies(): Promise<void> {
-  for (const id of draftIds()) {
-    await ifLeftBehind(id, async () => {
-      const draft = readDraft(id);
-      if (!draft) return clearDraft(id);
-      const stored = await getConversation(draft.conversationId);
-      if (!stored || stored.messages.some((m) => m.id === id)) return clearDraft(id);
-      const meta = { ...draft.message.meta };
-      delete meta.status;
-      const note = [meta.note, CUT_OFF].filter(Boolean).join(' ');
-      const reply: ChatMessage = { ...draft.message, meta: { ...meta, interrupted: true, note } };
-      const updated = {
-        ...stored,
-        updatedAt: Math.max(stored.updatedAt, draft.savedAt),
-        messages: [...stored.messages, reply],
-      };
-      // Kept until the chat with the reply is stored, so a failed save can try again next time.
-      await save(updated).then(() => clearDraft(id), () => undefined);
-    }).catch(() => undefined);
-  }
+  for (const id of draftIds()) await ifLeftBehind(id, () => recoverReply(id)).catch(() => undefined);
+}
+
+async function recoverReply(id: string): Promise<void> {
+  const draft = readDraft(id);
+  if (!draft) return clearDraft(id);
+  const cid = draft.conversationId;
+  const meta = { ...draft.message.meta };
+  delete meta.status;
+  const note = [meta.note, CUT_OFF].filter(Boolean).join(' ');
+  const reply: ChatMessage = { ...draft.message, meta: { ...meta, interrupted: true, note } };
+  // This tab has changed the chat since it started (a message sent, a save that failed, a
+  // delete): its copy in memory is the newest, so the reply goes there.
+  if (latestOp.has(cid) || failed.value.has(cid)) return recoverInMemory(id, cid, reply, draft.savedAt);
+  const opsBefore = opCount;
+  const clearsBefore = clears;
+  // Added to the stored chat in one transaction, so another tab putting back a different reply
+  // to the same chat can't overwrite this one, nor this one a reply another tab just stored.
+  const stored = await appendMessage(cid, reply, draft.savedAt);
+  // Every chat was deleted meanwhile: the delete ran after this and wins.
+  if (!stored || clears !== clearsBefore) return clearDraft(id);
+  // Changed in this tab meanwhile (deleted, or saved from a copy without the reply): go by memory.
+  if ((latestOp.get(cid) ?? 0) > opsBefore) return recoverInMemory(id, cid, reply, draft.savedAt);
+  const others = conversations.value.filter((c) => c.id !== cid);
+  conversations.value = [stored, ...others].sort((x, y) => y.updatedAt - x.updatedAt);
+  clearDraft(id);
+}
+
+function recoverInMemory(id: string, cid: string, reply: ChatMessage, at: number): void {
+  const current = conversations.value.find((c) => c.id === cid);
+  // Deleted in this tab: the reply goes with it.
+  if (!current) return clearDraft(id);
+  // The finished reply is here (its save may have failed): the draft stays until it's stored.
+  if (current.messages.some((m) => m.id === id)) return;
+  // Kept until the chat with the reply is stored, so a failed save can try again next time.
+  save(withMessage(current, reply, at)).then(() => clearDraft(id), () => undefined);
 }
 
 function markFailed(id: string, failure: Failure | null): void {

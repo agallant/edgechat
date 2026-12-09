@@ -58,8 +58,32 @@ export async function listConversations(): Promise<Conversation[]> {
   return all.reverse();
 }
 
-export async function getConversation(id: string): Promise<Conversation | undefined> {
-  return (await db()).get('conversations', id);
+/**
+ * Chat `c` with `message` added in its place by time, and `updatedAt` at least `at`. Used to put
+ * back a recovered reply, which may predate messages sent since.
+ */
+export function withMessage(c: Conversation, message: ChatMessage, at = message.createdAt): Conversation {
+  const messages = [...c.messages];
+  const i = messages.findIndex((m) => m.createdAt > message.createdAt);
+  messages.splice(i === -1 ? messages.length : i, 0, message);
+  return { ...c, updatedAt: Math.max(c.updatedAt, at), messages };
+}
+
+/**
+ * Add `message` to stored chat `id` unless it's already there, in one transaction, so two tabs
+ * adding replies to the same chat can't overwrite each other's. Returns the chat as stored
+ * afterwards, or undefined when there's no such chat.
+ */
+export async function appendMessage(id: string, message: ChatMessage, at?: number): Promise<Conversation | undefined> {
+  const tx = (await db()).transaction('conversations', 'readwrite');
+  const c = await tx.store.get(id);
+  let result = c;
+  if (c && !c.messages.some((m) => m.id === message.id)) {
+    result = withMessage(c, message, at);
+    await tx.store.put(result);
+  }
+  await tx.done;
+  return result;
 }
 
 export async function saveConversation(c: Conversation): Promise<void> {
