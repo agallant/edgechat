@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { primeTimerSound } from '../onebox/timers';
 import { SendIcon, StopIcon } from './icons';
 import { enterSends, isPhone } from './keys';
 
@@ -34,6 +35,8 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill 
 
   const submit = () => {
     if (disabled || busy || !text.trim()) return;
+    // Still inside the tap or key press, the only time a browser lets a page start its audio.
+    primeTimerSound(text);
     onSend(text);
     setText('');
   };

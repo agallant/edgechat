@@ -1249,6 +1249,10 @@ a {
   min-width: 0;
 }
 
+.timer-left {
+  font-variant-numeric: tabular-nums;
+}
+
 .tool-swatch {
   flex: none;
   display: grid;
