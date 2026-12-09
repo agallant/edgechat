@@ -1,6 +1,7 @@
 import { computed, signal } from '@preact/signals';
 import { gpuFailed, markComplete, markGpuFailed } from './cache';
 import { CATALOG, findModel, type CatalogModel, type Dtype } from './catalog';
+import { IdleStop } from './idle';
 import { detectCaps, planFor, type Backend, type DeviceCaps, type ModelPlan } from './device';
 import type { ChatTurn, GenerationOptions, WorkerEvent, WorkerRequest } from './protocol';
 
@@ -62,6 +63,14 @@ function getWorker(): Worker {
  */
 let embedWorker: Worker | null = null;
 
+/** How long the notes worker stays up after its last search or indexing job. */
+export const EMBED_IDLE_MS = 60_000;
+
+const embedIdle = new IdleStop(EMBED_IDLE_MS, () => {
+  embedWorker?.terminate();
+  embedWorker = null;
+});
+
 function getEmbedWorker(): Worker {
   if (embedWorker) return embedWorker;
   const w = new Worker(new URL('./llm.worker.ts', import.meta.url), { type: 'module', name: 'edgechat-embed' });
@@ -71,7 +80,10 @@ function getEmbedWorker(): Worker {
     for (const p of embeds.values()) p.reject(new Error(message));
     embeds.clear();
     w.terminate();
-    if (embedWorker === w) embedWorker = null;
+    if (embedWorker === w) {
+      embedWorker = null;
+      embedIdle.reset();
+    }
   });
   embedWorker = w;
   return w;
@@ -252,8 +264,14 @@ export function embed(
 ): Promise<Float32Array[]> {
   if (!texts.length) return Promise.resolve([]);
   const id = crypto.randomUUID();
+  embedIdle.start();
+  const settle = () => embedIdle.finish();
   return new Promise<Float32Array[]>((resolve, reject) => {
-    embeds.set(id, { onProgress, resolve, reject });
+    embeds.set(id, {
+      onProgress,
+      resolve: (v) => (settle(), resolve(v)),
+      reject: (e) => (settle(), reject(e)),
+    });
     getEmbedWorker().postMessage({
       type: 'embed',
       id,
