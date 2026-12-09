@@ -13,6 +13,7 @@ export type ToolId =
   | 'dev'
   | 'equations'
   | 'sky'
+  | 'codes'
   | 'weather'
   | 'currency'
   | 'dictionary'

@@ -70,7 +70,7 @@ const NATO: Record<string, string> = {
 /** Each letter or digit as its NATO word; spaces become " / ", anything else is kept as is. */
 export function toNato(text: string): string[] {
   const out: string[] = [];
-  for (const ch of text.normalize('NFD').replace(/[̀-ͯ]/g, '')) {
+  for (const ch of text.normalize('NFD').replace(/[\u0300-\u036f]/g, '')) {
     if (/\s/.test(ch)) {
       if (out.length && out[out.length - 1] !== '/') out.push('/');
       continue;
@@ -99,7 +99,7 @@ export function toMorse(text: string): { morse: string; skipped: string[] } {
   const skipped = new Set<string>();
   const words = text
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     .toLowerCase()
