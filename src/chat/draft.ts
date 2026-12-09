@@ -231,6 +231,21 @@ export class DraftWriter {
     this.last = Date.now();
   }
 
+  /** Save `message` now, without the once-a-`ms` wait (still only once the lock is held). */
+  updateNow(message: ChatMessage): void {
+    this.update(message);
+    if (this.started && !this.closed) this.flush();
+  }
+
+  /**
+   * The reply is finished, not cut off: if a draft was written, it now holds the final reply,
+   * marked as not a crash, and stays until the chat with the reply is stored.
+   */
+  finish(message: ChatMessage): void {
+    if (this.started && !this.closed && this.last) writeDraft(this.conversationId, message, { notACrash: true });
+    this.close();
+  }
+
   /** Stop writing: the reply is finished and saved with its chat (or abandoned). */
   close(): void {
     open.delete(this);

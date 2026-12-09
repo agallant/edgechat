@@ -1,5 +1,5 @@
 import { computed, signal } from '@preact/signals';
-import { budgetScale, contextCap, lowerBudget, promptTokens, sourceChars } from '../llm/budget';
+import { allowances, budgetScale, contextCap, lowerBudget, sourceChars } from '../llm/budget';
 import { caps, engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
 import { excerptAnswer, withContext } from '../onebox/prompt';
@@ -15,6 +15,7 @@ import {
   clearConversations,
   deleteConversation,
   exportFile,
+  getConversation,
   listConversations,
   saveConversation,
   titleFrom,
@@ -125,7 +126,7 @@ async function recoverReply(id: string): Promise<void> {
   // even if the draft has to wait for another try.
   const model = meta.model;
   let lowered = false;
-  if (typeof model === 'string' && model !== '' && !draft.notACrash) {
+  if (typeof model === 'string' && model !== '' && !draft.notACrash && (await stillMissing(cid, id))) {
     const before = budgetScale(model);
     lowered = lowerBudget(model) < before;
     writeDraft(cid, draft.message, { savedAt: draft.savedAt, notACrash: true });
@@ -155,6 +156,16 @@ async function recoverReply(id: string): Promise<void> {
   const others = conversations.value.filter((c) => c.id !== cid);
   conversations.value = [stored, ...others].sort((x, y) => y.updatedAt - x.updatedAt);
   clearDraft(id);
+}
+
+/**
+ * Whether reply `id` is still missing from chat `cid`. A draft left over from a reply that was
+ * stored after all, or from a chat that was deleted, says nothing about memory: it's just dropped.
+ */
+async function stillMissing(cid: string, id: string): Promise<boolean> {
+  const local = latestOp.has(cid) || failed.value.has(cid);
+  const c = local ? conversations.value.find((x) => x.id === cid) : await getConversation(cid).catch(() => undefined);
+  return !!c && !c.messages.some((m) => m.id === id);
 }
 
 function recoverInMemory(id: string, cid: string, reply: ChatMessage, at: number): void {
@@ -294,9 +305,10 @@ export async function send(text: string): Promise<void> {
   const reply = message('assistant', '');
   const lock = holdReplyLock(reply.id);
   const draft = new DraftWriter(id, 1000, lock.ready);
-  const show = (m: ChatMessage) => {
+  const show = (m: ChatMessage, now = false) => {
     streaming.value = { conversationId: id, message: m };
-    draft.update(m);
+    if (now) draft.updateNow(m);
+    else draft.update(m);
   };
   const s = settings.value;
   const routed = route(content, s.tools);
@@ -364,7 +376,9 @@ export async function send(text: string): Promise<void> {
   function finish(): void {
     if (replyControl === control) replyControl = null;
     streaming.value = null;
-    draft.close();
+    // Kept, marked as finished, until the reply is stored: a reload before then restores it
+    // without counting it as a crash.
+    draft.finish(reply);
     const latest = conversations.value.find((c) => c.id === id);
     // The chat may have been deleted while the reply was being written.
     if (!latest) {
@@ -449,14 +463,14 @@ async function answerFromContext(
   const turns = toTurns(settings.value.systemPrompt, history);
   // Answering from sources wants precision more than variety, and must be free to copy from them.
   const sampling = { temperature: Math.min(settings.value.temperature, 0.3), repetitionPenalty: 1 };
-  await answerWithModel(reply, ctx ? withContext(turns, [ctx], sourceChars(promptBudget())) : turns, show, sampling);
+  await answerWithModel(reply, ctx ? withContext(turns, [ctx], sourceChars(budget().prompt)) : turns, show, sampling);
 }
 
-/** Tokens the loaded model's prompt may use on this device (0 when no model is loaded). */
-function promptBudget(): number {
+/** Tokens the loaded model's prompt and reply may use on this device (0 when no model is loaded). */
+function budget(): { prompt: number; reply: number } {
   const state = engine.value;
-  if (state.kind !== 'ready') return 0;
-  return promptTokens({
+  if (state.kind !== 'ready') return { prompt: 0, reply: 0 };
+  return allowances({
     contextLimit: state.contextLimit,
     cap: contextCap(caps.value, state.backend),
     maxNewTokens: settings.value.maxNewTokens,
@@ -473,7 +487,7 @@ function modelName(): string {
 async function answerWithModel(
   reply: ChatMessage,
   turns: ChatTurn[],
-  show: (m: ChatMessage) => void,
+  show: (m: ChatMessage, now?: boolean) => void,
   sampling: { temperature?: number; repetitionPenalty?: number } = {},
 ): Promise<void> {
   const state = engine.value;
@@ -482,15 +496,15 @@ async function answerWithModel(
   const model = modelName();
   const base = { ...reply.meta, model };
   reply.meta = base;
-  const contextTokens = promptBudget();
-  // In the draft before the prompt is read, the step most likely to run out of memory, so a
-  // crash there counts against this model.
-  show({ ...reply, meta: { ...base, status: streaming.peek()?.message.meta?.status } });
+  const { prompt: contextTokens, reply: maxNewTokens } = budget();
+  // Written to the draft right away, before the prompt is read, the step most likely to run out
+  // of memory, so a crash there counts against this model.
+  show({ ...reply, meta: { ...base, status: streaming.peek()?.message.meta?.status } }, true);
   try {
     const result = await generate(
       turns,
       {
-        maxNewTokens: s.maxNewTokens,
+        maxNewTokens,
         temperature: sampling.temperature ?? s.temperature,
         repetitionPenalty: sampling.repetitionPenalty,
         contextTokens,

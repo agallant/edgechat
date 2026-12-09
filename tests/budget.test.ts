@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  allowances,
   budgetScale,
   contextCap,
   lowerBudget,
   MIN_PROMPT_TOKENS,
   promptTokens,
+  reduced,
   reducedModels,
   resetBudget,
   sourceChars,
@@ -101,5 +103,19 @@ describe('fitting sources to the prompt', () => {
     );
     expect(turns[0]!.content.length).toBeLessThan(long.length);
     expect(turns[0]!.content).toContain('Question: who invented the telephone?');
+  });
+
+  it('fits the reply and a minimum prompt in the cap together', () => {
+    expect(allowances({ contextLimit: 32768, cap: 1536, maxNewTokens: 2048 })).toEqual({ prompt: 384, reply: 1152 });
+    expect(allowances({ contextLimit: 32768, cap: 4096, maxNewTokens: 512 })).toEqual({ prompt: 3584, reply: 512 });
+    expect(allowances({ contextLimit: 32768, cap: 4096, maxNewTokens: 512, scale: 0.5 })).toEqual({ prompt: 1792, reply: 512 });
+    expect(allowances({ contextLimit: 256, cap: 4096, maxNewTokens: 512 })).toEqual({ prompt: 384, reply: 1 });
+  });
+
+  it('keeps the list of reduced models current for the screens that show it', () => {
+    lowerBudget('A');
+    expect(reduced.value).toEqual({ A: 0.75 });
+    resetBudget();
+    expect(reduced.value).toEqual({});
   });
 });

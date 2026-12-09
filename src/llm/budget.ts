@@ -1,3 +1,4 @@
+import { signal } from '@preact/signals';
 import type { Backend, DeviceCaps } from './device';
 
 /**
@@ -24,10 +25,24 @@ export const MIN_PROMPT_TOKENS = 384;
 export const CUT_FACTOR = 0.75;
 export const MIN_SCALE = 0.4;
 
+/**
+ * Tokens the prompt and the reply may use, together within the model's limit and the device cap.
+ * The reply gives way first, so a prompt of `MIN_PROMPT_TOKENS` always fits: with a reply
+ * setting of 2048 and a cap of 1536, the reply gets 1152.
+ */
+export function allowances(opts: { contextLimit: number; cap: number; maxNewTokens: number; scale?: number }): {
+  prompt: number;
+  reply: number;
+} {
+  const total = Math.min(opts.contextLimit, opts.cap);
+  const reply = Math.max(1, Math.min(opts.maxNewTokens, total - MIN_PROMPT_TOKENS));
+  const prompt = Math.max(MIN_PROMPT_TOKENS, Math.floor((total - reply) * (opts.scale ?? 1)));
+  return { prompt, reply };
+}
+
 /** Tokens the prompt may use. */
 export function promptTokens(opts: { contextLimit: number; cap: number; maxNewTokens: number; scale?: number }): number {
-  const room = Math.min(opts.contextLimit, opts.cap) - opts.maxNewTokens;
-  return Math.max(MIN_PROMPT_TOKENS, Math.floor(room * (opts.scale ?? 1)));
+  return allowances(opts).prompt;
 }
 
 /**
@@ -51,6 +66,13 @@ function storage(): Storage | null {
 
 /** The models whose prompts were cut down on this device, with how far (1 = full size). */
 export function reducedModels(): Record<string, number> {
+  return read();
+}
+
+/** The same, kept current for the screens that show it (recovery can change it at any time). */
+export const reduced = signal<Record<string, number>>(read());
+
+function read(): Record<string, number> {
   try {
     const v = JSON.parse(storage()?.getItem(KEY) ?? '{}') as unknown;
     if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
@@ -73,6 +95,7 @@ function write(scales: Record<string, number>): void {
   } catch {
     // Full or blocked: the prompt just stays at its size.
   }
+  reduced.value = read();
 }
 
 export function budgetScale(model: string): number {

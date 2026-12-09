@@ -195,6 +195,8 @@ describe('reply recovery', () => {
     expect(session.conversations.value[0]?.messages).toHaveLength(2);
     expect(session.conversations.value[0]?.messages[1]?.content).toBe('Bell.');
     expect(storage().getItem(KEY('a1'))).toBeNull();
+    // The reply was stored after all: nothing was cut off, so the prompt size stays.
+    expect((await import('../src/llm/budget')).budgetScale('Test model')).toBe(1);
   });
 
   it('drops a draft whose chat was deleted', async () => {
@@ -203,6 +205,32 @@ describe('reply recovery', () => {
     await session.loadConversations();
     expect(session.conversations.value).toHaveLength(0);
     expect(storage().getItem(KEY('a1'))).toBeNull();
+    expect((await import('../src/llm/budget')).budgetScale('Test model')).toBe(1);
+  });
+
+  it('writes the model to the draft before the prompt is read', async () => {
+    let atStart: unknown = 'not called';
+    const { draftIds, readDraft } = await import('../src/chat/draft');
+    llm.generate.mockImplementation(async () => {
+      atStart = readDraft(draftIds()[0] ?? '')?.message.meta?.model;
+      return { text: 'Hi.', tokens: 1, seconds: 1, interrupted: false };
+    });
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    await session.send('tell me a story');
+    expect(atStart).toBe('Test model');
+  });
+
+  it('marks a finished reply as not cut off while it waits to be stored', async () => {
+    const { DraftWriter, draftIds, readDraft } = await import('../src/chat/draft');
+    const w = new DraftWriter('c1', 1000);
+    const msg = { id: 'a1', role: 'assistant' as const, content: 'Part', createdAt: 2, meta: { model: 'Test model' } };
+    w.update(msg);
+    w.finish({ ...msg, content: 'Partly done.' });
+    expect(readDraft(draftIds()[0]!)).toMatchObject({ notACrash: true, message: { content: 'Partly done.' } });
+    // A writer that never wrote leaves nothing behind.
+    new DraftWriter('c2', 1000).finish({ ...msg, id: 'a2' });
+    expect(draftIds()).toEqual(['a1']);
   });
 
   it('ignores a malformed draft', async () => {
