@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { parseExport } from '../src/chat/store';
 import { DEFAULT_TOOLS, route, runTool } from '../src/onebox/router';
-import { answerTimer, clockFormat, detectTimer, durationWords, parseDuration } from '../src/onebox/timers';
+import {
+  answerTimer,
+  clockFormat,
+  detectTimer,
+  durationWords,
+  parseDuration,
+  parseStopwatch,
+  stopwatchElapsed,
+  stopwatchFormat,
+  stopwatchLap,
+  stopwatchReset,
+  stopwatchStart,
+  stopwatchToggle,
+} from '../src/onebox/timers';
 
 describe('timers', () => {
   it.each([
@@ -55,5 +68,70 @@ describe('timers', () => {
     });
     expect(out[0]?.messages[0]?.meta?.card?.timer).toEqual({ endsAt: 5, seconds: 300 });
     expect(out[1]?.messages[0]?.meta?.card?.timer).toBeUndefined();
+  });
+});
+
+describe('stopwatch', () => {
+  it('is detected by name only', () => {
+    for (const s of ['stopwatch', 'Start a stopwatch', 'start stopwatch please', 'stop watch', 'open the stopwatch!']) {
+      expect(detectTimer(s), s).toEqual({ kind: 'stopwatch' });
+    }
+    for (const s of ['what is a stopwatch', 'stopwatch for 5 minutes', 'best stopwatch app']) {
+      expect(detectTimer(s), s).toBeNull();
+    }
+  });
+
+  it('answers with a card that starts now', () => {
+    const now = new Date(2026, 0, 1, 9, 30);
+    const a = answerTimer({ kind: 'stopwatch' }, now);
+    expect(a.card?.label).toBe('Stopwatch');
+    expect(a.card?.stopwatch).toEqual({ startedAt: now.getTime() });
+    expect(a.card?.timer).toBeUndefined();
+  });
+
+  it('pauses, resumes, laps and resets', () => {
+    let s = stopwatchStart(1000);
+    expect(stopwatchElapsed(s, 3500)).toBe(2500);
+    s = stopwatchLap(s, 3500);
+    s = stopwatchToggle(s, 4000); // pause at 3 s
+    expect(s.since).toBeNull();
+    expect(stopwatchElapsed(s, 99_000)).toBe(3000);
+    expect(stopwatchLap(s, 99_000)).toBe(s); // no laps while paused
+    s = stopwatchToggle(s, 10_000); // resume
+    expect(stopwatchElapsed(s, 11_500)).toBe(4500);
+    s = stopwatchLap(s, 11_500);
+    expect(s.laps).toEqual([2500, 4500]);
+    expect(stopwatchReset()).toEqual({ banked: 0, since: null, laps: [] });
+  });
+
+  it('formats tenths without running ahead', () => {
+    expect(stopwatchFormat(0)).toBe('0:00.0');
+    expect(stopwatchFormat(42_399)).toBe('0:42.3');
+    expect(stopwatchFormat(725_000)).toBe('12:05.0');
+    expect(stopwatchFormat(3_723_450)).toBe('1:02:03.4');
+  });
+
+  it('only restores a well-formed saved state', () => {
+    const good = { banked: 1200, since: null, laps: [500, 1200] };
+    expect(parseStopwatch(JSON.stringify(good))).toEqual(good);
+    expect(parseStopwatch(JSON.stringify({ banked: 0, since: 5, laps: [] }))).toEqual({ banked: 0, since: 5, laps: [] });
+    for (const bad of [null, '', 'nope', '{}', '{"banked":-1,"since":null,"laps":[]}', '{"banked":0,"since":"x","laps":[]}', '{"banked":0,"since":null,"laps":["1"]}']) {
+      expect(parseStopwatch(bad), String(bad)).toBeNull();
+    }
+  });
+});
+
+describe('stopwatch import', () => {
+  it('keeps only a well-formed stopwatch from an imported file', () => {
+    const msg = (stopwatch: unknown) => ({ id: 'm', role: 'assistant', content: 'x', createdAt: 1, meta: { card: { label: 'Stopwatch', headline: '0:00.0', stopwatch } } });
+    const out = parseExport({
+      app: 'edgechat',
+      conversations: [
+        { id: 'a', title: 'a', createdAt: 1, updatedAt: 1, messages: [msg({ startedAt: 1000 })] },
+        { id: 'b', title: 'b', createdAt: 1, updatedAt: 1, messages: [msg({ startedAt: -4 })] },
+      ],
+    });
+    expect(out[0]?.messages[0]?.meta?.card?.stopwatch).toEqual({ startedAt: 1000 });
+    expect(out[1]?.messages[0]?.meta?.card?.stopwatch).toBeUndefined();
   });
 });

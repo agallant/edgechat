@@ -1,15 +1,12 @@
 /**
  * Timers as live cards: "set a timer for 5 minutes", "10 min timer", "countdown 90 seconds".
  * The card counts down in the chat, keeps going across a reload (it stores when it ends), and
- * beeps when it's done if the page is open.
+ * beeps when it's done if the page is open. "Stopwatch" starts one that counts up, with pause
+ * and laps.
  */
 import type { ToolAnswer } from './types';
 
-export interface TimerIntent {
-  kind: 'timer';
-  seconds: number;
-  label?: string;
-}
+export type TimerIntent = { kind: 'timer'; seconds: number; label?: string } | { kind: 'stopwatch' };
 
 const UNIT = String.raw`(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)`;
 const PART = String.raw`(\d+(?:\.\d+)?)[\s-]*${UNIT}`;
@@ -23,6 +20,7 @@ export function detectTimer(message: string): TimerIntent | null {
     .replace(/[?!.]+$/, '')
     .replace(/^(?:(?:please|can you|could you|hey)\s+)+/, '');
   if (s.length > 80) return null;
+  if (/^(?:(?:start|open|begin|new) )?(?:a |the )?stop ?watch(?: please)?$/.test(s)) return { kind: 'stopwatch' };
   let m = new RegExp(String.raw`^(?:set |start |make |create )?(?:a |an )?(?:timer|countdown)(?: for| of)? (${DURATION})(?: (?:for|called|named) (?<label>.+))?$`).exec(s);
   m ??= new RegExp(String.raw`^(?:set |start )?(?:a |an )?(${DURATION})[- ](?:timer|countdown)(?: (?:for|called|named) (?<label>.+))?$`).exec(s);
   m ??= new RegExp(String.raw`^(?:count ?down|time me)(?: for| from)? (${DURATION})$`).exec(s);
@@ -68,6 +66,14 @@ export function durationWords(seconds: number): string {
 }
 
 export function answerTimer(intent: TimerIntent, now = new Date()): ToolAnswer {
+  if (intent.kind === 'stopwatch') {
+    const at = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return {
+      tool: 'timer',
+      markdown: `Stopwatch started at ${at}.`,
+      card: { label: 'Stopwatch', lead: `Started at ${at}`, headline: '0:00.0', stopwatch: { startedAt: now.getTime() } },
+    };
+  }
   const endsAt = now.getTime() + intent.seconds * 1000;
   const words = durationWords(intent.seconds);
   const at = new Date(endsAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -83,6 +89,66 @@ export function answerTimer(intent: TimerIntent, now = new Date()): ToolAnswer {
   };
 }
 
+// ---- Stopwatch ----
+
+/**
+ * Where a stopwatch is: time banked from earlier runs, when the current run began (null while
+ * paused), and the total at each lap. Kept per card on the device, so it survives a reload.
+ */
+export interface StopwatchState {
+  banked: number;
+  since: number | null;
+  laps: number[];
+}
+
+export const MAX_LAPS = 99;
+
+export function stopwatchStart(startedAt: number): StopwatchState {
+  return { banked: 0, since: startedAt, laps: [] };
+}
+
+export function stopwatchElapsed(s: StopwatchState, now: number): number {
+  return s.banked + (s.since === null ? 0 : Math.max(0, now - s.since));
+}
+
+/** Pause a running stopwatch, or carry on with a paused one. */
+export function stopwatchToggle(s: StopwatchState, now: number): StopwatchState {
+  return s.since === null ? { ...s, since: now } : { ...s, banked: stopwatchElapsed(s, now), since: null };
+}
+
+export function stopwatchLap(s: StopwatchState, now: number): StopwatchState {
+  if (s.since === null || s.laps.length >= MAX_LAPS) return s;
+  return { ...s, laps: [...s.laps, stopwatchElapsed(s, now)] };
+}
+
+export function stopwatchReset(): StopwatchState {
+  return { banked: 0, since: null, laps: [] };
+}
+
+/** Accepts only a well-formed saved state; anything else is treated as missing. */
+export function parseStopwatch(raw: string | null): StopwatchState | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<StopwatchState>;
+    const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+    if (!ok(v.banked) || !(v.since === null || ok(v.since)) || !Array.isArray(v.laps) || !v.laps.every(ok)) return null;
+    return { banked: v.banked, since: v.since, laps: v.laps.slice(0, MAX_LAPS) };
+  } catch {
+    return null;
+  }
+}
+
+/** "0:42.3", "12:05.0", "1:02:03.4": tenths, truncated so the display never runs ahead. */
+export function stopwatchFormat(ms: number): string {
+  const tenths = Math.floor(Math.max(0, ms) / 100);
+  const total = Math.floor(tenths / 10);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  return `${h ? `${h}:` : ''}${mm}:${String(sec).padStart(2, '0')}.${tenths % 10}`;
+}
+
 // ---- Sound ----
 
 let audio: AudioContext | null = null;
@@ -92,7 +158,7 @@ let audio: AudioContext | null = null;
  * audio here when the message is a timer, and the beep can play when it ends.
  */
 export function primeTimerSound(message: string): void {
-  if (!detectTimer(message)) return;
+  if (detectTimer(message)?.kind !== 'timer') return;
   try {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
