@@ -16,7 +16,14 @@ function ToolCard({ card }: { card: Card }) {
     <div class="tool-card">
       <div class="tool-label">{card.label}</div>
       {card.lead && <div class="tool-sub">{card.lead}</div>}
-      <div class="tool-headline">{card.headline}</div>
+      <div class="tool-headline-row">
+        {card.swatch && (
+          <span class="tool-swatch" style={{ background: card.swatch, color: card.swatchText }} aria-hidden="true">
+            {card.swatchText ? 'Aa' : ''}
+          </span>
+        )}
+        <div class="tool-headline">{card.headline}</div>
+      </div>
       {card.sub && <div class="tool-sub">{card.sub}</div>}
       {card.rows && card.rows.length > 0 && (
         <dl class="tool-rows">

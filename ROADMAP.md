@@ -89,7 +89,7 @@ Settings.
 - Equations: linear and quadratic.
 - Done: prime factors and prime checks, greatest common divisor and least common multiple,
   number bases (binary, hex, octal), Roman numerals, number to words.
-- Colors: hex, RGB and HSL conversions, with a swatch; contrast ratio between two colors.
+- Done: colors (hex, RGB and HSL conversions, with a swatch; contrast ratio between two colors).
 - Done: text tools (word and character counts, case conversion, Base64 and URL encoding and
   decoding, SHA hashes with Web Crypto, JSON validation and formatting) and generators
   (passwords and UUIDs from the cryptographic RNG).

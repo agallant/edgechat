@@ -10,6 +10,7 @@
 import { detectCalc, formatNumber } from './calc';
 import { detectCurrency, getExchange, type CurrencyIntent } from './currency';
 import { daysBetween, detectDate, formatTimeIn, zoneForCity, type DateIntent } from './datetime';
+import { answerColor, detectColor, type ColorIntent } from './colors';
 import { detectDefine, getDefinition } from './dictionary';
 import { answerMoney, detectMoney, type MoneyIntent } from './money';
 import { answerNumbers, detectNumbers, type NumberIntent } from './numbers';
@@ -50,6 +51,7 @@ export type Route =
   | { tool: 'text'; intent: TextIntent }
   | { tool: 'stats'; intent: ListIntent }
   | { tool: 'money'; intent: MoneyIntent }
+  | { tool: 'colors'; intent: ColorIntent }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
@@ -68,6 +70,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
   }
   if (text.length > 300) return null;
   if (tools.offline) {
+    const color = detectColor(text);
+    if (color) return { tool: 'colors', intent: color };
     const money = detectMoney(text);
     if (money) return { tool: 'money', intent: money };
     const numbers = detectNumbers(text);
@@ -116,6 +120,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   text: 'Text tools',
   stats: 'Lists & statistics',
   money: 'Money',
+  colors: 'Colors',
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
@@ -142,6 +147,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return answerList(r.intent);
     case 'money':
       return answerMoney(r.intent);
+    case 'colors':
+      return answerColor(r.intent);
     case 'weather':
       return getWeather(r.intent);
     case 'currency':

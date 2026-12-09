@@ -25,7 +25,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   factors, GCD and LCM, and check digits for card numbers, ISBNs and IBANs), text tools (word
   counts, case changes, Base64 and URL encoding, SHA hashes, JSON checking), generators
   (passwords, UUIDs), statistics, sorting and de-duplicating lists, and money sums (loan
-  payments, compound interest, splitting a bill with a tip) run on the device; weather (Open-Meteo), exchange rates (Frankfurter,
+  payments, compound interest, splitting a bill with a tip) and colors (hex, RGB and HSL, and
+  the WCAG contrast ratio between two) run on the device; weather (Open-Meteo), exchange rates (Frankfurter,
   ECB data) and definitions (Free Dictionary) need a connection. The time in a town the browser
   doesn't know by name is looked up on Open-Meteo too, and only while Weather is turned on. Factual questions ("who was…",
   "what is…") fetch a few Wikipedia passages that the model answers from, with numbered

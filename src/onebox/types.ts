@@ -7,6 +7,7 @@ export type ToolId =
   | 'text'
   | 'stats'
   | 'money'
+  | 'colors'
   | 'weather'
   | 'currency'
   | 'dictionary'
@@ -28,6 +29,10 @@ export interface Card {
   /** Small line below the headline. */
   sub?: string;
   rows?: { label: string; value: string }[];
+  /** A color sample (#rrggbb) shown beside the headline. */
+  swatch?: string;
+  /** With a swatch: a text color (#rrggbb) shown on it, for contrast checks. */
+  swatchText?: string;
 }
 
 /** A tool that answered by itself; the model isn't involved. */
