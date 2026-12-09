@@ -75,4 +75,14 @@ describe('notes in a chat', () => {
     expect(note).toContain('[2] From “Budget”: The launch budget is 3.5 million.');
     engineMock.engine.value = { kind: 'idle' };
   });
+
+  it('shows the whole passage the model is given, not just the lines that match the question', async () => {
+    engineMock.engine.value = { kind: 'ready', modelId: 'm', contextLimit: 2048 };
+    engineMock.generate.mockResolvedValue({ text: 'The budget is 3.5 million.', tokens: 5, seconds: 1, interrupted: false });
+    notesMock.hits = [hit('a', 'Launch plan', 'Launch uses Hall A. Launch starts at noon. Budget is 3.5 million.')];
+    await session.send('notes: launch budget');
+    const note = session.active.value?.messages.at(-1)?.meta?.note ?? '';
+    expect(note).toBe('From “Launch plan”: Launch uses Hall A. Launch starts at noon. Budget is 3.5 million.');
+    engineMock.engine.value = { kind: 'idle' };
+  });
 });

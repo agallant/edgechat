@@ -1,7 +1,7 @@
 import { computed, signal } from '@preact/signals';
 import { engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
-import { excerpt, excerptAnswer, withContext } from '../onebox/prompt';
+import { excerptAnswer, withContext } from '../onebox/prompt';
 import { route, runTool, TOOL_LABELS, type Route } from '../onebox/router';
 import type { RetrievedContext } from '../onebox/types';
 import { searchWikipedia } from '../onebox/wikipedia';
@@ -338,13 +338,11 @@ async function answerFromContext(
   }
   // Stopped while searching: don't start generating once the search returns.
   if (signal.aborted) throw new Stopped();
-  // Small models can garble what they read, so show the matching lines from a note as written.
-  // One quote per passage, numbered like the sources, so whichever [n] the answer cites has its
-  // lines underneath.
-  const quotes = ctx?.tool === 'notes' ? ctx.passages.map((_, i) => excerpt(ctx, true, i)) : [];
+  // Small models can garble what they read, so show the note passages as written: each one the
+  // model is given, whole and numbered like the sources, so whatever the answer cites is there.
+  const quotes = ctx?.tool === 'notes' ? ctx.passages : [];
   const note = quotes
-    .map((q, i) => (q ? `${quotes.length > 1 ? `[${i + 1}] ` : ''}From “${q.title}”: ${q.text}` : null))
-    .filter(Boolean)
+    .map((q, i) => `${quotes.length > 1 ? `[${i + 1}] ` : ''}From “${q.title}”: ${q.text.replace(/\s+/g, ' ').trim()}`)
     .join(' ');
   reply.meta = note ? { ...meta, note } : meta;
   show({ ...reply, meta: { ...reply.meta, status: 'Writing an answer from the sources…' } });
