@@ -10,6 +10,7 @@ import { ArticleView } from './ArticleView';
 import { ArtifactsView } from './ArtifactsView';
 import { ChatView } from './ChatView';
 import { KnowledgeView } from './KnowledgeView';
+import { HelpView } from './HelpView';
 import { ModelsView } from './ModelsView';
 import { view } from './nav';
 import { NotesView } from './NotesView';
@@ -57,6 +58,8 @@ export function App() {
           <SettingsView />
         ) : v === 'artifacts' ? (
           <ArtifactsView />
+        ) : v === 'help' ? (
+          <HelpView />
         ) : (
           <ChatView />
         )}

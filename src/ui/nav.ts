@@ -1,13 +1,13 @@
 import { signal } from '@preact/signals';
 import { parseArticleHash, type ArticleRef } from '../zim/search';
 
-export type View = 'chat' | 'models' | 'notes' | 'knowledge' | 'article' | 'settings' | 'artifacts';
+export type View = 'chat' | 'models' | 'notes' | 'knowledge' | 'article' | 'settings' | 'artifacts' | 'help';
 
 function fromHash(): View {
   const h = location.hash.replace('#', '');
   if (parseArticleHash(h)) return 'article';
   if (h === 'artifacts' || h.startsWith('artifacts/')) return 'artifacts';
-  return h === 'models' || h === 'notes' || h === 'knowledge' || h === 'settings' ? h : 'chat';
+  return h === 'models' || h === 'notes' || h === 'knowledge' || h === 'settings' || h === 'help' ? h : 'chat';
 }
 
 /** The artifact open in the editor (`#artifacts/<id>`), or null for the list. */
@@ -53,6 +53,15 @@ let navSeq = 0;
 
 /** The URL of an open document. */
 const docHash = (id: string) => `#artifacts/${encodeURIComponent(id)}`;
+
+/** Text for the message box from another screen (a help example), with what of it to select. */
+export const composeRequest = signal<{ text: string; n: number; start?: number; end?: number } | undefined>(undefined);
+
+/** Open the chat with `text` in the message box, ready to send or finish. */
+export function compose(text: string, start?: number, end?: number): void {
+  composeRequest.value = { text, n: Date.now(), start, end };
+  go('chat');
+}
 
 window.addEventListener('hashchange', () => {
   const n = ++navSeq;

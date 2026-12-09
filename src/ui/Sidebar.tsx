@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { activeId, conversations, newChat, openConversation, removeConversation } from '../chat/session';
-import { BookIcon, ChipIcon, CloseIcon, DocIcon, NotesIcon, PlusIcon, SettingsIcon, TrashIcon } from './icons';
+import { BookIcon, ChipIcon, CloseIcon, DocIcon, HelpIcon, NotesIcon, PlusIcon, SettingsIcon, TrashIcon } from './icons';
 import { go, sidebarOpen } from './nav';
 
 function dayLabel(ts: number): string {
@@ -143,6 +143,9 @@ export function Sidebar() {
           </button>
           <button type="button" class="nav-btn" onClick={() => go('knowledge')}>
             <BookIcon size={18} /> Knowledge
+          </button>
+          <button type="button" class="nav-btn" onClick={() => go('help')}>
+            <HelpIcon size={18} /> What can I ask?
           </button>
           <button type="button" class="nav-btn" onClick={() => go('settings')}>
             <SettingsIcon size={18} /> Settings
