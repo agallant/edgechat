@@ -8,7 +8,9 @@ export type DateIntent =
   | { kind: 'now'; what: 'time' | 'date' | 'day' }
   | { kind: 'time-in'; place: string }
   | { kind: 'until'; label: string; date: Date }
-  | { kind: 'weekday'; label: string; date: Date };
+  | { kind: 'weekday'; label: string; date: Date }
+  /** A wall-clock time in one place, in another. A null place is this device's own zone. */
+  | { kind: 'convert'; hour: number; minute: number; from: string | null; to: string | null };
 
 const MONTHS = [
   'january',
@@ -106,6 +108,8 @@ export function detectDate(message: string, today = new Date()): DateIntent | nu
   if (/^what day (?:is it|is today)( today)?$|^what(?:'s| is) today$/.test(s)) return { kind: 'now', what: 'day' };
   let m = /^(?:what(?:'s| is) the )?(?:current )?(?:local )?time (?:is it )?(?:right now |now )?in ([a-z .'-]{2,60})$|^what time is it (?:right now |now )?in ([a-z .'-]{2,60})$/.exec(s);
   if (m) return { kind: 'time-in', place: (m[1] ?? m[2] ?? '').trim() };
+  const convert = detectConvert(s);
+  if (convert) return convert;
   m = /^(?:how (?:many|long) )?(?:days? )?(?:is it )?(?:left )?(?:until|till|til|to|before) (.+)$/.exec(s);
   if (m && /^how |^days? /.test(s)) {
     const label = (m[1] ?? '').replace(/^the /, '');
@@ -186,4 +190,127 @@ export function formatTimeIn(zone: string, now = new Date()): { time: string; da
       .formatToParts(now)
       .find((p) => p.type === 'timeZoneName')?.value ?? '';
   return { time, date, offset };
+}
+
+// ---- Converting a time between places ----
+
+const CLOCK = String.raw`(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?|(noon|midday|midnight)`;
+const PLACE = String.raw`([a-z][a-z .'-]{1,40}?)`;
+// The last place takes the rest of the message; placeOf drops a trailing "time" ("tokyo time").
+const LAST_PLACE = String.raw`([a-z][a-z .'-]{1,45})`;
+const LOCAL = /^(?:my time|my time zone|local time|local|here|my zone)$/;
+
+function detectConvert(s: string): DateIntent | null {
+  // "3pm london in tokyo", "what time is 3pm london time in tokyo", "15:00 utc to local time",
+  // "convert 9am pst to cet", "when it's 9am in tokyo what time is it in london"
+  let m = new RegExp(
+    String.raw`^(?:what time is |what's |whats |convert |when is )?(?:${CLOCK})(?: in)? ${PLACE}(?: time)? (?:in|to|for|into) ${LAST_PLACE}$`,
+  ).exec(s);
+  m ??= new RegExp(String.raw`^(?:when|if) it(?:'s| is) (?:${CLOCK}) in ${PLACE},? what time is it in ${LAST_PLACE}$`).exec(s);
+  if (!m) return null;
+  const clock = clockOf(m[1], m[2], m[3], m[4]);
+  if (!clock) return null;
+  const from = placeOf(m[5] ?? '');
+  const to = placeOf(m[6] ?? '');
+  if (from === undefined || to === undefined || from === to) return null;
+  return { kind: 'convert', ...clock, from, to };
+}
+
+function clockOf(h?: string, min?: string, ampm?: string, word?: string): { hour: number; minute: number } | null {
+  if (word) return { hour: word === 'midnight' ? 0 : 12, minute: 0 };
+  let hour = Number(h);
+  const minute = Number(min ?? 0);
+  // A bare number ("3 london in tokyo") is too vague: ask for am/pm or hh:mm.
+  if (!ampm && min === undefined) return null;
+  if (minute > 59) return null;
+  if (ampm) {
+    if (hour < 1 || hour > 12) return null;
+    const pm = ampm.startsWith('p');
+    hour = (hour % 12) + (pm ? 12 : 0);
+  } else if (hour > 23) return null;
+  return { hour, minute };
+}
+
+/** A place or zone name, null for "my time", undefined for something that can't be a place. */
+function placeOf(text: string): string | null | undefined {
+  const t = text.trim().replace(/^the /, '');
+  if (LOCAL.test(t)) return null;
+  const place = t.replace(/ time$/, '').trim();
+  return place.length >= 2 ? place : undefined;
+}
+
+/** Zone abbreviations people type. Each maps to a place, so summer time is handled for them. */
+const ABBREVIATIONS: Record<string, string> = {
+  utc: 'UTC',
+  gmt: 'UTC',
+  z: 'UTC',
+  zulu: 'UTC',
+  et: 'America/New_York',
+  est: 'America/New_York',
+  edt: 'America/New_York',
+  eastern: 'America/New_York',
+  ct: 'America/Chicago',
+  cst: 'America/Chicago',
+  cdt: 'America/Chicago',
+  central: 'America/Chicago',
+  mt: 'America/Denver',
+  mst: 'America/Denver',
+  mdt: 'America/Denver',
+  mountain: 'America/Denver',
+  pt: 'America/Los_Angeles',
+  pst: 'America/Los_Angeles',
+  pdt: 'America/Los_Angeles',
+  pacific: 'America/Los_Angeles',
+  bst: 'Europe/London',
+  cet: 'Europe/Paris',
+  cest: 'Europe/Paris',
+  ist: 'Asia/Kolkata',
+  jst: 'Asia/Tokyo',
+  aest: 'Australia/Sydney',
+  aedt: 'Australia/Sydney',
+};
+
+/** A time zone for a place name or a zone abbreviation, from the browser's own data. */
+export function zoneFor(place: string): string | null {
+  const key = place.toLowerCase().replace(/[^a-z]/g, '');
+  return ABBREVIATIONS[key] ?? zoneForCity(place);
+}
+
+/** Minutes a zone is ahead of UTC at an instant. */
+export function zoneOffset(zone: string, at: Date): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+  }).formatToParts(at);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  const wall = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'));
+  return Math.round((wall - Math.floor(at.getTime() / 60_000) * 60_000) / 60_000);
+}
+
+/** The calendar day it is now in a zone. */
+function todayIn(zone: string, now: Date): { y: number; m: number; d: number } {
+  const local = new Date(now.getTime() + zoneOffset(zone, now) * 60_000);
+  return { y: local.getUTCFullYear(), m: local.getUTCMonth(), d: local.getUTCDate() };
+}
+
+/**
+ * The instant when the wall clock in `zone` shows hour:minute today (that zone's today). In the
+ * hour skipped when clocks go forward, the time is read as if the clocks hadn't changed yet.
+ */
+export function instantAt(zone: string, hour: number, minute: number, now = new Date()): Date {
+  const { y, m, d } = todayIn(zone, now);
+  const wall = Date.UTC(y, m, d, hour, minute);
+  const first = wall - zoneOffset(zone, new Date(wall)) * 60_000;
+  // A second pass settles a guess that landed on the other side of a change of offset.
+  const second = wall - zoneOffset(zone, new Date(first)) * 60_000;
+  const shows = (t: number) => t + zoneOffset(zone, new Date(t)) * 60_000 === wall;
+  if (shows(second)) return new Date(second);
+  if (shows(first)) return new Date(first);
+  // In the skipped hour neither guess shows that time: take the later, just after the change.
+  return new Date(Math.max(first, second));
 }
