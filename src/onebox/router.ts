@@ -11,8 +11,10 @@ import { detectCalc, formatNumber } from './calc';
 import { detectCurrency, getExchange, type CurrencyIntent } from './currency';
 import { daysBetween, detectDate, formatTimeIn, zoneForCity, type DateIntent } from './datetime';
 import { detectDefine, getDefinition } from './dictionary';
+import { answerMoney, detectMoney, type MoneyIntent } from './money';
 import { answerNumbers, detectNumbers, type NumberIntent } from './numbers';
 import { detectRandom, makePassword, randomInt, type RandomIntent } from './random';
+import { answerList, detectList, type ListIntent } from './stats';
 import { answerText, codeBlock, detectText, type TextIntent } from './texttools';
 import type { ToolAnswer, ToolId } from './types';
 import { detectConversion, type Conversion } from './units';
@@ -46,6 +48,8 @@ export type Route =
   | { tool: 'random'; intent: RandomIntent }
   | { tool: 'numbers'; intent: NumberIntent }
   | { tool: 'text'; intent: TextIntent }
+  | { tool: 'stats'; intent: ListIntent }
+  | { tool: 'money'; intent: MoneyIntent }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
@@ -55,13 +59,17 @@ export type Route =
 export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now = new Date()): Route | null {
   const text = message.trim();
   if (!text) return null;
-  // Text tools take a long paste after their command; every other detector wants a short question.
+  // Text and list tools take a long paste after their command; the rest want a short question.
   if (tools.offline) {
     const textTool = detectText(text);
     if (textTool) return { tool: 'text', intent: textTool };
+    const list = detectList(text);
+    if (list) return { tool: 'stats', intent: list };
   }
   if (text.length > 300) return null;
   if (tools.offline) {
+    const money = detectMoney(text);
+    if (money) return { tool: 'money', intent: money };
     const numbers = detectNumbers(text);
     if (numbers) return { tool: 'numbers', intent: numbers };
     const random = detectRandom(text);
@@ -106,6 +114,8 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   random: 'Random',
   numbers: 'Number tools',
   text: 'Text tools',
+  stats: 'Lists & statistics',
+  money: 'Money',
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
@@ -128,6 +138,10 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return answerNumbers(r.intent);
     case 'text':
       return answerText(r.intent);
+    case 'stats':
+      return answerList(r.intent);
+    case 'money':
+      return answerMoney(r.intent);
     case 'weather':
       return getWeather(r.intent);
     case 'currency':

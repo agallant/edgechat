@@ -83,8 +83,9 @@ Settings.
 
 **On the device**
 
-- Percentages, tips and splitting a bill; loan, mortgage and compound-interest payments.
-- Statistics over a list of numbers (mean, median, sum, range); sorting and deduplicating a list.
+- Done: splitting a bill with a tip; loan, mortgage and compound-interest sums; statistics over a
+  list of numbers (mean, median, mode, sum, range, standard deviation); sorting and
+  de-duplicating a list. (Percentages and tips were already in the calculator.)
 - Equations: linear and quadratic.
 - Done: prime factors and prime checks, greatest common divisor and least common multiple,
   number bases (binary, hex, octal), Roman numerals, number to words.

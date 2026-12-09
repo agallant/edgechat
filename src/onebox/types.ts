@@ -5,6 +5,8 @@ export type ToolId =
   | 'random'
   | 'numbers'
   | 'text'
+  | 'stats'
+  | 'money'
   | 'weather'
   | 'currency'
   | 'dictionary'
