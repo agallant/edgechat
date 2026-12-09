@@ -124,7 +124,7 @@ export async function exportAll(): Promise<ExportFile> {
 
 const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'weather', 'currency', 'dictionary', 'wikipedia', 'notes']);
+const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'weather', 'currency', 'dictionary', 'wikipedia', 'knowledge', 'notes']);
 
 /** A web link, or the in-app link to the Notes screen that note sources use. */
 function isWebUrl(v: unknown): v is string {

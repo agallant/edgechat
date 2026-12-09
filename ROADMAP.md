@@ -48,10 +48,9 @@ Steps, each its own PR:
    it needs (`src/zim/`), checked against a real file; Kiwix's catalog and download servers
    allow downloads from the browser, with resuming. Findings in
    [`docs/offline-knowledge.md`](docs/offline-knowledge.md).
-2. **Answer from a collection**: factual questions are answered from an offline collection the
-   same way they're answered from Wikipedia now, with sources that open the article inside
-   EdgeChat. The first collection comes from a file picked on the device, which needs no download
-   support.
+2. ~~Answer from a collection~~ (done): a Knowledge screen to add a ZIM file from the device
+   (copied into the Origin Private File System), factual questions looked up there first by
+   title, and sources that open the article inside EdgeChat.
 3. **The Knowledge list**: the curated catalog above with sizes, a fit-for-this-device check,
    download with progress, pause and resume, and delete; the same layout as the Models screen.
    The Content-Security-Policy gains Kiwix's catalog and download hosts, and only this screen

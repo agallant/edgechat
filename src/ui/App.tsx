@@ -5,7 +5,10 @@ import { findModel } from '../llm/catalog';
 import { engine, initCaps, loadModel, modelRequests, planForDevice } from '../llm/engine';
 import { downloaded, refreshLibrary } from '../llm/library';
 import { settings } from '../settings';
+import { tidyCollections } from '../zim/collections';
+import { ArticleView } from './ArticleView';
 import { ChatView } from './ChatView';
+import { KnowledgeView } from './KnowledgeView';
 import { ModelsView } from './ModelsView';
 import { view } from './nav';
 import { NotesView } from './NotesView';
@@ -18,6 +21,8 @@ async function start(): Promise<void> {
   const [, c] = await Promise.all([loadConversations(), initCaps(), refreshLibrary()]);
   // A failed read shows in `notesError`.
   loadNotes().catch(() => undefined);
+  // Drops collections the browser cleared, and leftovers of a copy cut off by closing the page.
+  tidyCollections().catch(() => undefined);
   // Bring back the last model automatically, but only if it's fully on the device and the person
   // hasn't already picked one while we were checking.
   const { lastModelId, preferCpu } = settings.value;
@@ -39,7 +44,19 @@ export function App() {
     <div class="app">
       <Sidebar />
       <main class="main">
-        {v === 'models' ? <ModelsView /> : v === 'notes' ? <NotesView /> : v === 'settings' ? <SettingsView /> : <ChatView />}
+        {v === 'models' ? (
+          <ModelsView />
+        ) : v === 'notes' ? (
+          <NotesView />
+        ) : v === 'knowledge' ? (
+          <KnowledgeView />
+        ) : v === 'article' ? (
+          <ArticleView />
+        ) : v === 'settings' ? (
+          <SettingsView />
+        ) : (
+          <ChatView />
+        )}
       </main>
       <UpdatePrompt />
     </div>

@@ -96,6 +96,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   currency: 'Currency',
   dictionary: 'Dictionary',
   wikipedia: 'Wikipedia',
+  knowledge: 'Offline knowledge',
   notes: 'Your notes',
 };
 

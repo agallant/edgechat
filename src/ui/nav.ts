@@ -1,21 +1,27 @@
 import { signal } from '@preact/signals';
+import { parseArticleHash, type ArticleRef } from '../zim/search';
 
-export type View = 'chat' | 'models' | 'notes' | 'settings';
+export type View = 'chat' | 'models' | 'notes' | 'knowledge' | 'article' | 'settings';
 
 function fromHash(): View {
   const h = location.hash.replace('#', '');
-  return h === 'models' || h === 'notes' || h === 'settings' ? h : 'chat';
+  if (parseArticleHash(h)) return 'article';
+  return h === 'models' || h === 'notes' || h === 'knowledge' || h === 'settings' ? h : 'chat';
 }
+
+/** The article being shown, when the view is `article`. */
+export const article = signal<ArticleRef | null>(parseArticleHash(location.hash));
 
 /** The current screen, mirrored in the URL hash so the back button/gesture works. */
 export const view = signal<View>(fromHash());
 export const sidebarOpen = signal(false);
 
 window.addEventListener('hashchange', () => {
+  article.value = parseArticleHash(location.hash);
   view.value = fromHash();
 });
 
-export function go(v: View): void {
+export function go(v: Exclude<View, 'article'>): void {
   sidebarOpen.value = false;
   if (v === view.value) return;
   if (v === 'chat') {

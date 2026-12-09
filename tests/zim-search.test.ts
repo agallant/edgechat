@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { memorySource, ZimArchive } from '../src/zim/archive';
+import { articleUrl, capitalisations, parseArticleHash, searchCollections, titleCandidates } from '../src/zim/search';
+import { buildZim, html, type Item } from './zim-fixture';
+
+const items: Item[] = [
+  { ns: 'C', path: 'Telephone', title: 'Telephone', mime: 'text/html', content: html('Telephone', '<p>A telephone carries speech. Bell patented it in 1876.</p>') },
+  { ns: 'C', path: 'Alexander_Graham_Bell', title: 'Alexander Graham Bell', mime: 'text/html', content: html('Bell', '<p>Alexander Graham Bell was an inventor.</p>') },
+  { ns: 'C', path: 'Bell', title: 'Bell', mime: 'text/html', content: html('Bell', '<p>A bell is a percussion instrument.</p>') },
+  { ns: 'C', path: 'Photosynthesis', title: 'Photosynthesis', mime: 'text/html', content: html('Photosynthesis', '<p>Plants make sugar from light.</p>') },
+  { ns: 'C', path: 'Ada_Lovelace', title: 'Ada Lovelace', mime: 'text/html', content: html('Ada Lovelace', '<p>Ada Lovelace wrote the first program.</p>') },
+  { ns: 'C', path: 'Lovelace', to: 'Ada_Lovelace' },
+  { ns: 'C', path: 'logo.png', title: 'logo.png', mime: 'image/png', content: 'PNG' },
+  { ns: 'M', path: 'Title', mime: 'text/plain', content: 'Tiny Wikipedia' },
+];
+
+async function target(id = 'w1', title = 'Tiny Wikipedia') {
+  return { id, title, archive: await ZimArchive.open(memorySource(buildZim(items))) };
+}
+
+describe('turning a question into titles', () => {
+  it('tries runs of words, longest first, without filler at the ends', () => {
+    expect(titleCandidates('invented the telephone')).toEqual(['telephone']);
+    expect(titleCandidates('alexander graham bell')).toEqual([
+      'alexander graham bell',
+      'alexander graham',
+      'graham bell',
+      'alexander',
+      'graham',
+      'bell',
+    ]);
+    expect(titleCandidates('the history of rome?')).toEqual(['history of rome', 'history', 'rome']);
+  });
+
+  it('writes a phrase the ways titles are capitalised', () => {
+    expect(capitalisations('ada lovelace')).toEqual(['Ada lovelace', 'Ada Lovelace', 'ada lovelace']);
+    expect(capitalisations('Photosynthesis')).toEqual(['Photosynthesis']);
+  });
+});
+
+describe('searching offline collections', () => {
+  it('finds the article a question names, with a link that opens it in EdgeChat', async () => {
+    const ctx = await searchCollections([await target()], 'invented the telephone');
+    expect(ctx.passages.map((p) => p.title)).toEqual(['Telephone']);
+    expect(ctx.passages[0]!.text).toBe('A telephone carries speech. Bell patented it in 1876.');
+    expect(ctx.passages[0]!.url).toBe(articleUrl('w1', 'Telephone'));
+    expect(ctx.from).toEqual(['Tiny Wikipedia']);
+  });
+
+  it('prefers the longest title, not the words inside it', async () => {
+    const ctx = await searchCollections([await target()], 'alexander graham bell');
+    expect(ctx.passages.map((p) => p.title)).toEqual(['Alexander Graham Bell']);
+  });
+
+  it('follows redirects, and falls back to titles that start with the phrase', async () => {
+    expect((await searchCollections([await target()], 'lovelace')).passages.map((p) => p.title)).toEqual(['Ada Lovelace']);
+    expect((await searchCollections([await target()], 'photosynth')).passages.map((p) => p.title)).toEqual(['Photosynthesis']);
+  });
+
+  it('skips files that are not articles, and finds nothing for an unknown subject', async () => {
+    expect((await searchCollections([await target()], 'logo.png')).passages).toEqual([]);
+    expect((await searchCollections([await target()], 'quantum chromodynamics')).passages).toEqual([]);
+  });
+
+  it('searches every collection and says which one each passage came from', async () => {
+    const ctx = await searchCollections([await target('a', 'First'), await target('b', 'Second')], 'telephone', { limit: 3 });
+    expect(ctx.from).toEqual(['First', 'Second']);
+    expect(ctx.passages.map((p) => p.url)).toEqual([articleUrl('a', 'Telephone'), articleUrl('b', 'Telephone')]);
+  });
+});
+
+describe('links to offline articles', () => {
+  it('round-trips any path, slashes and all', () => {
+    const url = articleUrl('w1', 'AC/DC (band)?');
+    expect(url).toBe('#knowledge/w1/AC%2FDC%20(band)%3F');
+    expect(parseArticleHash(url)).toEqual({ collection: 'w1', path: 'AC/DC (band)?' });
+    expect(parseArticleHash('#knowledge')).toBeNull();
+    expect(parseArticleHash('#knowledge/w1/%E0%A4%A')).toBeNull();
+  });
+});

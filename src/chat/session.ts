@@ -2,9 +2,10 @@ import { computed, signal } from '@preact/signals';
 import { engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
 import { excerptAnswer, withContext } from '../onebox/prompt';
-import { route, runTool, TOOL_LABELS, type Route } from '../onebox/router';
+import { route, runTool, TOOL_LABELS, type Route, type ToolSettings } from '../onebox/router';
 import type { RetrievedContext } from '../onebox/types';
 import { searchWikipedia } from '../onebox/wikipedia';
+import { collections, searchOffline } from '../zim/collections';
 import { detectNotesQuery } from '../notes/intent';
 import { notes, searchNotes } from '../notes/notes';
 import { settings } from '../settings';
@@ -286,7 +287,7 @@ export async function send(text: string): Promise<void> {
     draft.update(m);
   };
   const s = settings.value;
-  const routed = route(content, s.tools);
+  const routed = route(content, lookupTools(s.tools));
   const tool = routed && routed.tool !== 'wikipedia' ? routed : null;
   // Searched whenever notes are on: the search waits for saved notes that are still loading.
   const askNotes = !tool && s.tools.notes;
@@ -295,7 +296,9 @@ export async function send(text: string): Promise<void> {
     : askNotes && notes.value.length
       ? 'Searching your notes…'
       : routed
-        ? 'Wikipedia…'
+        ? collections.value.length
+          ? 'Searching your offline collections…'
+          : 'Wikipedia…'
         : undefined;
   show({ ...reply, meta: status ? { tool: tool?.tool ?? (askNotes && notes.value.length ? 'notes' : routed?.tool), status } : {} });
   const control = new AbortController();
@@ -329,7 +332,7 @@ export async function send(text: string): Promise<void> {
         reply.meta = { tool: 'notes', note: NO_NOTES_MATCH };
         // "What is photosynthesis, according to my notes?" with no match: look the question up
         // instead, saying first that the notes had nothing.
-        const asked = route(explicit, s.tools);
+        const asked = route(explicit, lookupTools(s.tools));
         if (asked?.tool === 'wikipedia') lookup = asked;
       }
     }
@@ -392,20 +395,42 @@ async function answerWithLookup(
   notice?: string,
 ): Promise<void> {
   let ctx: RetrievedContext | null = null;
-  let note: string | undefined;
+  let sources: { title: string; url: string }[] | undefined;
+  const notes: string[] = [];
   reply.meta = { tool: 'wikipedia' };
-  try {
-    ctx = await unlessStopped(searchWikipedia(query), signal);
-    if (!ctx.passages.length) note = `Nothing relevant on Wikipedia for “${query}”.`;
-  } catch (err) {
-    // Stop during the lookup ends the reply here: no generation starts afterwards.
-    if (err instanceof Stopped) throw err;
-    note = `Wikipedia lookup skipped: ${err instanceof Error ? err.message : String(err)}`;
+  // Offline collections first: when they have the answer, nothing leaves the device.
+  if (collections.value.length) {
+    try {
+      const found = await unlessStopped(searchOffline(query, signal), signal);
+      if (found.passages.length) {
+        ctx = found;
+        sources = found.passages.map((p, i) => ({ title: `${p.title} — ${found.from[i]}`, url: p.url }));
+      } else notes.push(`Nothing in your offline collections for “${query}”.`);
+    } catch (err) {
+      if (err instanceof Stopped) throw err;
+      notes.push(`Offline collections skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-  const sources = ctx?.passages.map((p) => ({ title: `${p.title} — Wikipedia`, url: p.url }));
+  if (!ctx && settings.value.tools.wikipedia) {
+    try {
+      ctx = await unlessStopped(searchWikipedia(query), signal);
+      if (!ctx.passages.length) notes.push(`Nothing relevant on Wikipedia for “${query}”.`);
+      sources = ctx.passages.map((p) => ({ title: `${p.title} — Wikipedia`, url: p.url }));
+    } catch (err) {
+      // Stop during the lookup ends the reply here: no generation starts afterwards.
+      if (err instanceof Stopped) throw err;
+      notes.push(`Wikipedia lookup skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const note = notes.join(' ') || undefined;
   const combined = [notice, note].filter(Boolean).join(' ') || undefined;
-  const meta = { tool: 'wikipedia' as const, sources: sources?.length ? sources : undefined, note: combined };
+  const meta = { tool: ctx?.tool === 'knowledge' ? ('knowledge' as const) : ('wikipedia' as const), sources: sources?.length ? sources : undefined, note: combined };
   await answerFromContext(reply, ctx, meta, history, show, signal);
+}
+
+/** Tool settings for routing: factual questions are looked up when there's anywhere to look. */
+function lookupTools(tools: ToolSettings): ToolSettings {
+  return collections.value.length ? { ...tools, wikipedia: true } : tools;
 }
 
 /** Answer from retrieved passages: with the model when one is loaded, else with an excerpt. */

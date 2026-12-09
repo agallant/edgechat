@@ -1400,6 +1400,16 @@ a {
   padding: 4px 0;
 }
 
+.note-list .collection {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 0;
+}
+
 .note-title {
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -1418,4 +1428,12 @@ a {
   font-size: 0.875rem;
   margin: 4px 0 8px;
   color: var(--text-soft, inherit);
+}
+
+/* ---------- Offline article ---------- */
+
+.article p {
+  line-height: 1.6;
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
 }
