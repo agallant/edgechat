@@ -12,14 +12,15 @@ import { detectCurrency, getExchange, type CurrencyIntent } from './currency';
 import { daysBetween, detectDate, formatTimeIn, zoneForCity, type DateIntent } from './datetime';
 import { detectDefine, getDefinition } from './dictionary';
 import { answerNumbers, detectNumbers, type NumberIntent } from './numbers';
-import { detectRandom, randomInt, type RandomIntent } from './random';
+import { detectRandom, makePassword, randomInt, type RandomIntent } from './random';
+import { answerText, codeBlock, detectText, type TextIntent } from './texttools';
 import type { ToolAnswer, ToolId } from './types';
 import { detectConversion, type Conversion } from './units';
 import { detectWeather, geocode, getWeather, type WeatherIntent } from './weather';
 import { detectLookup } from './wikipedia';
 
 export interface ToolSettings {
-  /** Calculator, conversions, dates, number tools and random: all on-device. */
+  /** Calculator, conversions, dates, number and text tools, and random: all on-device. */
   offline: boolean;
   weather: boolean;
   currency: boolean;
@@ -44,6 +45,7 @@ export type Route =
   | { tool: 'datetime'; intent: DateIntent; lookup: boolean }
   | { tool: 'random'; intent: RandomIntent }
   | { tool: 'numbers'; intent: NumberIntent }
+  | { tool: 'text'; intent: TextIntent }
   | { tool: 'weather'; intent: WeatherIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
@@ -52,7 +54,13 @@ export type Route =
 /** Which tool, if any, should handle this message. */
 export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now = new Date()): Route | null {
   const text = message.trim();
-  if (!text || text.length > 300) return null;
+  if (!text) return null;
+  // Text tools take a long paste after their command; every other detector wants a short question.
+  if (tools.offline) {
+    const textTool = detectText(text);
+    if (textTool) return { tool: 'text', intent: textTool };
+  }
+  if (text.length > 300) return null;
   if (tools.offline) {
     const numbers = detectNumbers(text);
     if (numbers) return { tool: 'numbers', intent: numbers };
@@ -97,6 +105,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   datetime: 'Date & time',
   random: 'Random',
   numbers: 'Number tools',
+  text: 'Text tools',
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
@@ -117,6 +126,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return random(r.intent);
     case 'numbers':
       return answerNumbers(r.intent);
+    case 'text':
+      return answerText(r.intent);
     case 'weather':
       return getWeather(r.intent);
     case 'currency':
@@ -229,6 +240,17 @@ function random(intent: RandomIntent): ToolAnswer {
         markdown: `Random number between ${intent.min} and ${intent.max}: **${n}**`,
         card: { label: 'Random number', headline: String(n), sub: `between ${intent.min} and ${intent.max}` },
       };
+    }
+    case 'password': {
+      const pw = makePassword(intent.length, intent.symbols);
+      return {
+        tool: 'random',
+        markdown: `A ${intent.length}-character password, made on this device:\n\n${codeBlock(pw)}`,
+      };
+    }
+    case 'uuid': {
+      const ids = Array.from({ length: intent.count }, () => crypto.randomUUID());
+      return { tool: 'random', markdown: `${intent.count === 1 ? 'A random UUID (v4)' : `${intent.count} random UUIDs (v4)`}:\n\n${codeBlock(ids.join('\n'))}` };
     }
     case 'pick': {
       const choice = intent.options[randomInt(0, intent.options.length - 1)] ?? '';

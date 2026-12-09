@@ -89,9 +89,9 @@ Settings.
 - Done: prime factors and prime checks, greatest common divisor and least common multiple,
   number bases (binary, hex, octal), Roman numerals, number to words.
 - Colors: hex, RGB and HSL conversions, with a swatch; contrast ratio between two colors.
-- Text tools: word and character counts, case conversion, Base64 and URL encoding and decoding,
-  SHA-256 and other hashes (Web Crypto), JSON validation and formatting.
-- Generators: passwords, UUIDs, random strings (cryptographic RNG).
+- Done: text tools (word and character counts, case conversion, Base64 and URL encoding and
+  decoding, SHA hashes with Web Crypto, JSON validation and formatting) and generators
+  (passwords and UUIDs from the cryptographic RNG).
 - Sun and moon: sunrise, sunset and moon phase for a place and date, calculated locally.
 - Time zones: "3pm London in Tokyo", meeting-time overlaps.
 - Reference tables bundled with the app: the periodic table (and molar mass of a formula), the

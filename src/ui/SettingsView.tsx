@@ -10,7 +10,7 @@ import { Page } from './Page';
 const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
   {
     key: 'offline',
-    name: 'Calculator, conversions, dates, number tools and dice',
+    name: 'Calculator, conversions, dates, number and text tools, and dice',
     detail:
       'Answered on this device, exactly, without the model. The time in a town this device doesn’t know is looked up on Open-Meteo, and only while Weather is on.',
   },
