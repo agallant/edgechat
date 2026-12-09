@@ -1,0 +1,53 @@
+/**
+ * Plain text from an article's HTML, for the model to read: its paragraphs in order, without
+ * markup, styles, scripts or reference marks, up to `maxChars`. Regular expressions rather than
+ * a DOM parser, so it also runs in a worker (which has no DOMParser) and never runs or fetches
+ * anything in the page.
+ */
+export function articleText(html: string, maxChars = 4000): string {
+  const body = html
+    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, ' ')
+    // Reference marks ([1], [a], [citation needed]) and their notes.
+    .replace(/<sup\b[\s\S]*?<\/sup\s*>/gi, '')
+    // Infoboxes, navigation boxes and other tables aren't prose.
+    .replace(/<table\b[\s\S]*?<\/table\s*>/gi, ' ');
+  const paragraphs: string[] = [];
+  let used = 0;
+  for (const m of body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p\s*>/gi)) {
+    const text = plain(m[1]!);
+    if (text.length < 2) continue;
+    paragraphs.push(text);
+    used += text.length + 2;
+    if (used >= maxChars) break;
+  }
+  // Pages that aren't made of paragraphs (some non-Wikipedia collections): all of the text.
+  const text = paragraphs.length ? paragraphs.join('\n\n') : plain(body.replace(/<head\b[\s\S]*?<\/head\s*>/i, ' '));
+  return clipText(text, maxChars);
+}
+
+function plain(fragment: string): string {
+  return decodeEntities(fragment.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, ''))
+    .replace(/\[\s*(?:\d+|[a-z]|citation needed|note \d+)\s*\]/gi, '')
+    .replace(/[ \t\r\n\u00a0]+/g, ' ')
+    .trim();
+}
+
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', ndash: '–', mdash: '—', minus: '−', times: '×' };
+
+export function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e: string) => {
+    if (e[0] === '#') {
+      const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    }
+    return NAMED[e.toLowerCase()] ?? all;
+  });
+}
+
+/** Cut at a sentence end within `max` characters where there's one past halfway. */
+function clipText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('.\n'));
+  return end > max * 0.5 ? head.slice(0, end + 1) : `${head.trimEnd()}…`;
+}

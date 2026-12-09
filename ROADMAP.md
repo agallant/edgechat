@@ -35,33 +35,19 @@ into EdgeChat itself, where it stays for offline use until you delete it. Live W
 the default and keeps working as it does now. Offline knowledge is for people who want lookups
 without the network, or without any lookup leaving the device.
 
-The curated list, at first (English; other languages to follow, from the same catalog):
-
-| Collection | Roughly | For |
-| --- | --- | --- |
-| Wikipedia, top 100 articles, no pictures | a few MB | trying it out on any device |
-| Wikipedia, top articles (`top_mini`), introductions only | hundreds of MB | phones |
-| Wikipedia, all articles, introductions only (`all_mini`) | ~10 GB | tablets and laptops |
-| Wikipedia, all articles, full text, no pictures (`all_nopic`) | ~50 GB | desktops with room to spare |
-| Simple English Wikipedia | about 1 GB | plain-language answers, smaller devices |
-| WikiMed (medical encyclopedia) | about 1 GB | health questions |
-| Wiktionary | a few GB | definitions offline, alongside the Dictionary tool |
-| Wikivoyage | about 1 GB | travel |
-| A few Stack Exchange sites (e.g. Super User, Ask Ubuntu) | about 1 GB each | how-to questions |
-
-Sizes are placeholders until checked against the Kiwix catalog; the list shows live sizes from it.
-Each entry links to its page in the Kiwix library, and the files come from Kiwix's own download
-servers, as in the Kiwix apps.
+The curated list, with sizes from the live catalog, is in
+[`docs/offline-knowledge.md`](docs/offline-knowledge.md): from Chemistry by Wikipedia (23 MB, for
+trying it out) through Best of Wikipedia (297 MB, phones) and Simple English Wikipedia (530 MB)
+to all of Wikipedia's introductions (14 GB) and full text (53 GB). The app reads sizes and dates
+from the catalog when it shows the list. Each entry links to its page in the Kiwix library, and
+the files come from Kiwix's own download servers, as in the Kiwix apps.
 
 Steps, each its own PR:
 
-1. **Investigate and prototype**: the ZIM format (compressed clusters, URL and title indexes,
-   optional full-text index), existing browser readers (Kiwix JS, libzim compiled to
-   WebAssembly), decompression (xz and zstd) cost, and reading a multi-gigabyte file without
-   loading it whole, from the Origin Private File System. Check that the browser can download
-   from Kiwix's servers and mirrors (CORS, redirects, range requests for resuming) and what iOS
-   Safari allows for storage this large. If downloads can't work from the browser, fall back to
-   a link to the file plus "Add a file you've downloaded". Write the findings up in the PR.
+1. ~~Investigate and prototype~~ (done): a ZIM reader in TypeScript that reads only the bytes
+   it needs (`src/zim/`), checked against a real file; Kiwix's catalog and download servers
+   allow downloads from the browser, with resuming. Findings in
+   [`docs/offline-knowledge.md`](docs/offline-knowledge.md).
 2. **Answer from a collection**: factual questions are answered from an offline collection the
    same way they're answered from Wikipedia now, with sources that open the article inside
    EdgeChat. The first collection comes from a file picked on the device, which needs no download
