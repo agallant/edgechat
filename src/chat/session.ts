@@ -339,8 +339,14 @@ async function answerFromContext(
   // Stopped while searching: don't start generating once the search returns.
   if (signal.aborted) throw new Stopped();
   // Small models can garble what they read, so show the matching lines from a note as written.
-  const quote = ctx?.tool === 'notes' ? excerpt(ctx, true) : null;
-  reply.meta = quote ? { ...meta, note: `From “${quote.title}”: ${quote.text}` } : meta;
+  // One quote per passage, numbered like the sources, so whichever [n] the answer cites has its
+  // lines underneath.
+  const quotes = ctx?.tool === 'notes' ? ctx.passages.map((_, i) => excerpt(ctx, true, i)) : [];
+  const note = quotes
+    .map((q, i) => (q ? `${quotes.length > 1 ? `[${i + 1}] ` : ''}From “${q.title}”: ${q.text}` : null))
+    .filter(Boolean)
+    .join(' ');
+  reply.meta = note ? { ...meta, note } : meta;
   show({ ...reply, meta: { ...reply.meta, status: 'Writing an answer from the sources…' } });
   const turns = toTurns(settings.value.systemPrompt, history);
   // Answering from sources wants precision more than variety, and must be free to copy from them.

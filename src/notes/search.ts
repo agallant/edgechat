@@ -128,7 +128,9 @@ export function searchPassages(
   const byMeaning = rank((s) => s.cosine ?? -1);
   const fused = relevant.map((s) => ({
     s,
-    score: 1 / (60 + (byWords.get(s) ?? 0)) + (s.cosine !== null ? 1 / (60 + (byMeaning.get(s) ?? 0)) : 0),
+    // A passage with no query word in it gets no keyword credit, rather than a rank from its order.
+    score:
+      (s.bm25 > 0 ? 1 / (60 + (byWords.get(s) ?? 0)) : 0) + (s.cosine !== null ? 1 / (60 + (byMeaning.get(s) ?? 0)) : 0),
   }));
   fused.sort((x, y) => y.score - x.score);
   return fused.slice(0, limit).map(({ s, score }) => ({ ...s.p, score }));

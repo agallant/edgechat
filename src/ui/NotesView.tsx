@@ -62,20 +62,32 @@ export function NotesView() {
     if (!files?.length) return;
     let added = 0;
     const tooLong: string[] = [];
-    for (const f of Array.from(files)) {
-      // Skip reading files that can't fit even at 4 bytes a character; check the rest once decoded.
-      const text = f.size > MAX_NOTE_CHARS * 4 ? null : await f.text();
-      if (text === null || text.trim().length > MAX_NOTE_CHARS) {
-        tooLong.push(f.name);
-        continue;
+    const unreadable: string[] = [];
+    try {
+      for (const f of Array.from(files)) {
+        let text: string | null;
+        try {
+          // Skip reading files that can't fit even at 4 bytes a character; check the rest once decoded.
+          text = f.size > MAX_NOTE_CHARS * 4 ? null : await f.text();
+        } catch {
+          // Moved, deleted or blocked since it was picked: report it and go on with the rest.
+          unreadable.push(f.name);
+          continue;
+        }
+        if (text === null || text.trim().length > MAX_NOTE_CHARS) {
+          tooLong.push(f.name);
+          continue;
+        }
+        const note = addNote(f.name.replace(/\.(txt|md|markdown)$/i, ''), text);
+        if (note) added++;
       }
-      const note = addNote(f.name.replace(/\.(txt|md|markdown)$/i, ''), text);
-      if (note) added++;
+    } finally {
+      const limit = `${MAX_NOTE_CHARS.toLocaleString()} characters`;
+      const skipped = tooLong.length ? ` Not added (longer than ${limit}): ${tooLong.join(', ')}. Split them into smaller files.` : '';
+      const failed = unreadable.length ? ` Couldn't read: ${unreadable.join(', ')}.` : '';
+      setMessage(`${added ? `Added ${added} note${added === 1 ? '' : 's'}.` : 'Nothing added.'}${skipped}${failed}`.trim());
+      if (fileInput.current) fileInput.current.value = '';
     }
-    const limit = `${MAX_NOTE_CHARS.toLocaleString()} characters`;
-    const skipped = tooLong.length ? ` Not added (longer than ${limit}): ${tooLong.join(', ')}. Split them into smaller files.` : '';
-    setMessage(`${added ? `Added ${added} note${added === 1 ? '' : 's'}.` : 'Nothing added.'}${skipped}`.trim());
-    if (fileInput.current) fileInput.current.value = '';
   };
 
   return (

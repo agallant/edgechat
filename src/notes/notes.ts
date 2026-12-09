@@ -12,6 +12,8 @@ import { clearNotes, deleteNote, listNotes, saveNote, toExport, type Note, type 
 
 export const EMBED_MODEL = 'Xenova/all-MiniLM-L6-v2';
 export const MAX_NOTE_CHARS = 200_000;
+/** How long a question waits for its embedding before notes are searched by keywords only. */
+export const QUERY_EMBED_WAIT_MS = 2000;
 
 export const notes = signal<Note[]>([]);
 /** Background indexing progress, or null when everything is indexed. */
@@ -29,6 +31,8 @@ let loaded: Promise<void> | null = null;
 let loading = false;
 let removedWhileLoading = new Set<string>();
 let clearedWhileLoading = false;
+/** Notes whose latest save failed: shown, but not stored, so an import may still replace them. */
+const unsaved = new Set<string>();
 
 /**
  * Read the stored notes once. Rejects when the browser refuses, so callers never take an
@@ -77,8 +81,10 @@ async function put(note: Note): Promise<void> {
   notes.value = [note, ...notes.value.filter((n) => n.id !== note.id)].sort((a, b) => b.updatedAt - a.updatedAt);
   try {
     await saveNote(note);
+    unsaved.delete(note.id);
     notesError.value = null;
   } catch (err) {
+    unsaved.add(note.id);
     notesError.value = "Couldn't save your notes on this device. Export them from Settings to keep them.";
     throw err;
   }
@@ -132,7 +138,9 @@ export async function removeAllNotes(): Promise<void> {
     await clearNotes();
     notesError.value = null;
   } catch {
-    notes.value = before;
+    // Still stored: bring them back, next to any note added while the clear ran.
+    const added = new Set(notes.value.map((n) => n.id));
+    notes.value = [...notes.value, ...before.filter((n) => !added.has(n.id))].sort((a, b) => b.updatedAt - a.updatedAt);
     clearedWhileLoading = false;
     notesError.value = "Couldn't delete your notes on this device. Try again.";
   }
@@ -155,7 +163,9 @@ export async function importNotes(items: NoteExport[]): Promise<number> {
   try {
     for (const n of items) {
       const existing = notes.value.find((x) => x.id === n.id);
-      if (existing && existing.updatedAt >= n.updatedAt) continue;
+      // A copy here that failed to save is replaced even at the same revision, so importing
+      // again can store it.
+      if (existing && existing.updatedAt >= n.updatedAt && !unsaved.has(existing.id)) continue;
       await put({ ...n, chunks: chunkText(n.text).map((t) => ({ text: t })) });
       added++;
     }
@@ -238,7 +248,17 @@ export async function searchNotes(query: string, { explicit = false } = {}): Pro
   if (!notes.value.length) return [];
   let vector: Float32Array | undefined;
   try {
-    [vector] = await embed(EMBED_MODEL, [query]);
+    // The query waits behind background indexing in the embedding worker (or the model's first
+    // download), so don't hold the chat for it: past a short wait, search by keywords alone.
+    const pending = embed(EMBED_MODEL, [query]);
+    // If it loses the race, a later failure is nobody's to report.
+    pending.catch(() => undefined);
+    const result = await Promise.race([
+      pending,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), QUERY_EMBED_WAIT_MS)),
+    ]);
+    if (!result) return searchPassages(query, passages(), undefined, explicit ? EXPLICIT_THRESHOLDS : {});
+    [vector] = result;
     // The model works again (e.g. back online): index what's missing. Its error, if any,
     // stays visible until that indexing succeeds.
     if (notes.value.some((n) => !indexed(n))) void indexPending();

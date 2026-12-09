@@ -89,6 +89,18 @@ describe('searchPassages', () => {
     expect(hits[0]?.noteId).toBe('b');
   });
 
+  it('ranks by meaning alone when no passage shares a word with the question', () => {
+    const unit = (c: number) => {
+      const x = new Float32Array(2);
+      x[0] = c;
+      x[1] = Math.sqrt(1 - c * c);
+      return x;
+    };
+    const ps = ['a', 'b', 'c', 'd'].map((id, i) => ({ noteId: id, title: id, text: `zzz${id}`, vector: unit([0.8, 0.51, 0.6, 0.99][i] ?? 0) }));
+    const hits = searchPassages('qqq', ps, unit(1));
+    expect(hits.map((h) => h.noteId)).toEqual(['d', 'a', 'c']);
+  });
+
   it('returns nothing for unrelated questions', () => {
     expect(searchPassages('write a poem about the sea', passages, v(0.2, 0.2, 0.2, 1))).toEqual([]);
     expect(searchPassages('', [])).toEqual([]);

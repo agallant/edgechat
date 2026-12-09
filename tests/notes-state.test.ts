@@ -93,6 +93,44 @@ describe('notes state', () => {
     expect(m.notesError.value).toContain("Couldn't delete");
   });
 
+  it('keeps a note added while a failed clear was running', async () => {
+    await m.loadNotes();
+    const old = m.addNote('', 'Old note.');
+    await tick();
+    const store2 = await import('../src/notes/store');
+    const spy = vi.spyOn(store2, 'clearNotes').mockImplementationOnce(async () => {
+      m.addNote('', 'Added meanwhile.');
+      throw new Error('storage refused');
+    });
+    await m.removeAllNotes();
+    spy.mockRestore();
+    const texts = m.notes.value.map((n) => n.text);
+    expect(texts).toContain('Added meanwhile.');
+    expect(m.notes.value.some((n) => n.id === old?.id)).toBe(true);
+  });
+
+  it('stores an imported note on a second try when the first save failed', async () => {
+    await m.loadNotes();
+    failNext.save = true;
+    await expect(m.importNotes([note('x', 'Imported.', 2)])).rejects.toThrow('Only 0 of 1');
+    expect(await m.importNotes([note('x', 'Imported.', 2)])).toBe(1);
+    expect((await store.listNotes()).some((n) => n.id === 'x')).toBe(true);
+  });
+
+  it('searches by keywords when the embedding worker is busy', async () => {
+    await m.loadNotes();
+    await m.importNotes([note('w', 'The guest wifi password is tulip42.', 2)]);
+    await tick();
+    vi.useFakeTimers();
+    try {
+      const found = m.searchNotes('guest wifi password');
+      await vi.advanceTimersByTimeAsync(m.QUERY_EMBED_WAIT_MS);
+      expect((await found).map((h) => h.noteId)).toEqual(['w']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('drops vectors for a revision that was replaced while it was embedded', async () => {
     await m.loadNotes();
     await m.importNotes([note('n', 'First version.', 2)]);

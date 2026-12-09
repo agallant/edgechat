@@ -22,7 +22,7 @@ export function detectWeather(message: string): WeatherIntent | null {
     .toLowerCase()
     .replace(/[?!.]+$/, '')
     .replace(/’/g, "'");
-  if (!WEATHER_WORDS.test(s) || s.length > 120) return null;
+  if (!WEATHER_WORDS.test(s) || s.length > 160) return null;
   // Questions that mention "hot"/"cold" etc. must still be about the weather somewhere.
   const weatherish =
     /\b(weather|forecast)\b/.test(s) ||
@@ -41,18 +41,24 @@ export function detectWeather(message: string): WeatherIntent | null {
     .replace(/\s+/g, ' ')
     .trim();
   let place: string | null;
-  const after = /\b(?:in|at|for|near) ([a-z][a-z .,'-]{1,60}(?: \(-?\d{1,2}(?:\.\d+)?, ?-?\d{1,3}(?:\.\d+)?\))?)$/.exec(stripped);
+  // A "(lat, lon)" suffix from an offered option is taken off first, so the name before it can be
+  // any label the geocoder gave (accents, long region names), then put back for geocode().
+  const pin = COORDS.exec(stripped);
+  const words = pin ? stripped.slice(0, pin.index) : stripped;
+  const suffix = pin ? ` (${pin[1]}, ${pin[2]})` : '';
+  const after = /\b(?:in|at|for|near) (\p{L}[\p{L}\p{M} .,'-]{1,100})$/u.exec(words);
   if (after) place = after[1] ?? null;
   else {
     // "paris weather", "weather paris", "london forecast tomorrow"
-    const before = /^([a-z][a-z .,'-]{1,40}?) (?:weather|forecast)$/.exec(stripped);
-    const lead = /^(?:weather|forecast) ([a-z][a-z .,'-]{1,40})$/.exec(stripped);
+    const before = /^(\p{L}[\p{L}\p{M} .,'-]{1,40}?) (?:weather|forecast)$/u.exec(words);
+    const lead = /^(?:weather|forecast) (\p{L}[\p{L}\p{M} .,'-]{1,40})$/u.exec(words);
     place = before?.[1] ?? lead?.[1] ?? null;
   }
   if (place) {
     place = place.replace(/\b(the weather|weather|forecast|like|be|going to|gonna)\b/g, '').replace(/\s+/g, ' ').trim();
     place = place.replace(/^(the|my|our)\b\s*/, '').replace(/[ ,.]+$/, '');
     if (!place || /^(here|my area|my location|me|outside)$/.test(place)) place = null;
+    else place += suffix;
   }
   // "what's the weather like?" with no place: use the device location.
   return { place, day };
@@ -111,8 +117,14 @@ function countyLabel(r: GeoHit): string {
   return [r.name, r.admin2, r.admin1, r.country].filter(Boolean).join(', ');
 }
 
+/** A coordinate at `digits` decimals, with no "-0.00": it parses back to 0 and must match it. */
+function fixed(v: number, digits: number): string {
+  const s = v.toFixed(digits);
+  return Number(s) === 0 ? (0).toFixed(digits) : s;
+}
+
 function coordinateLabel(r: GeoHit, digits = 2): string {
-  return `${placeLabel(r)} (${r.latitude.toFixed(digits)}, ${r.longitude.toFixed(digits)})`;
+  return `${placeLabel(r)} (${fixed(r.latitude, digits)}, ${fixed(r.longitude, digits)})`;
 }
 
 /** One hit per spot, keeping the first (Open-Meteo lists the best match first). */
@@ -178,11 +190,14 @@ export async function geocode(asked: string): Promise<Place | null> {
   let r = data.results?.[0];
   if (pinned) {
     // The option named its spot: take the hit whose coordinates round to exactly what it says.
-    const round = (v: number) => v.toFixed(digits);
+    const round = (v: number) => fixed(v, digits);
     const there = (data.results ?? []).filter(
       (hit) => round(hit.latitude) === round(lat) && round(hit.longitude) === round(lon) && qualifiers.every((q) => matchesQualifier(hit, q)),
     );
-    const spots = uniqueByCoords(there);
+    // The same preference for the exact name as below, so a nearby "Springfield Gardens" can't
+    // make a "Springfield" option ambiguous again.
+    const exact = there.filter((hit) => hit.name.toLowerCase() === query.toLowerCase());
+    const spots = uniqueByCoords(exact.length ? exact : there);
     if (spots.length > 1) throw new AmbiguousPlace(asked, distinctLabels(spots));
     r = spots[0];
   } else if (qualifiers.length) {

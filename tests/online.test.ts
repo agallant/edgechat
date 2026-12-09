@@ -179,6 +179,27 @@ describe('weather', () => {
     expect(detectWeather(`weather in ${options[1]}`)?.place).toBe('oakwood, tennessee, united states (36.1038, -86.8000)');
   });
 
+  it('takes back an offered option with accents and a long region name', () => {
+    expect(detectWeather('weather in San José, Costa Rica (9.93, -84.08)')?.place).toBe('san josé, costa rica (9.93, -84.08)');
+    const long = 'Fairview, Williamson County, Tennessee, United States of America (35.98, -87.12)';
+    expect(detectWeather(`what's the weather in ${long}?`)?.place).toBe(long.toLowerCase());
+  });
+
+  it('matches an offered option at latitude zero', async () => {
+    const hit = (latitude: number, longitude: number) => ({ name: 'Equator Town', latitude, longitude, country: 'Ecuador', country_code: 'EC', admin1: 'Pichincha' });
+    mockFetch({ 'geocoding-api': { results: [hit(-0.001, -78.45), hit(-0.2, -78.5)] } });
+    const err = await geocode('equator town, ecuador').catch((e: unknown) => e);
+    const options = (err as AmbiguousPlace).options;
+    expect(options[0]).toBe('Equator Town, Pichincha, Ecuador (0.00, -78.45)');
+    expect((await geocode(options[0] ?? ''))?.latitude).toBe(-0.001);
+  });
+
+  it('prefers the exact name when resolving an offered option', async () => {
+    const hit = (name: string, latitude: number) => ({ name, latitude, longitude: -86.8, country: 'United States', country_code: 'US', admin1: 'Tennessee' });
+    mockFetch({ 'geocoding-api': { results: [hit('Springfield', 36.1), hit('Springfield', 36.25), hit('Springfield Gardens', 36.1001)] } });
+    expect((await geocode('Springfield, Tennessee, United States (36.10, -86.80)'))?.latitude).toBe(36.1);
+  });
+
   it('says so when a place is unknown', async () => {
     mockFetch({ 'geocoding-api': { results: [] } });
     const a = await getWeather({ place: 'nowhereville', day: 'now' });
