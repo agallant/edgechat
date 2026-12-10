@@ -24,7 +24,10 @@ export function fakeHistory(start: { state: unknown; hash: string }[] = [{ state
       entries[h.at] = { state, hash: url.startsWith('#') ? url : '' };
     },
     go(n: number) {
-      h.at = Math.max(0, Math.min(entries.length - 1, h.at + n));
+      // Like a browser: a step outside the stack does nothing.
+      const to = h.at + n;
+      if (n === 0 || to < 0 || to >= entries.length) return;
+      h.at = to;
       listeners.forEach((l) => l());
     },
     back() {
