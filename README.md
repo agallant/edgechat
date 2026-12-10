@@ -42,6 +42,12 @@ on it runs on your own device, even offline. Your chats never leave it.
   Export one as Markdown, as a standalone web page, or as a PDF through the print dialog.
   Documents are in the backup file with your chats and notes. If two tabs edit the same document,
   neither version is lost: the later save becomes a "conflict copy".
+- **Slides**: write a deck in [Marp](https://marp.app) Markdown (`---` between slides, comments
+  as speaker notes) with a live preview beside it, or side by side on a wide screen. You can
+  also make one from a document: **Export → Make slides** builds a slide per heading, with
+  bullets from its lists and first sentences. **Present** shows it full screen: tap or swipe, use
+  the arrow keys, and turn on Notes. Export as Marp Markdown (opens in Marp's own tools), a
+  standalone web page, or PDF through the print dialog.
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
   continues your text from the cursor or drafts an outline from the title. With 1B or more, it
   also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in
@@ -101,7 +107,7 @@ and open http://localhost:4173/edgechat/.
 | Downloaded-model management (Cache Storage) | `src/llm/cache.ts`, `src/llm/library.ts` |
 | Smart answers: intent detection, tools, Wikipedia retrieval | `src/onebox/` |
 | Notes: chunking, hybrid search, storage | `src/notes/` |
-| Artifacts (documents): storage, exports; the lazy-loaded editor | `src/artifacts/`, `src/ui/artifacts/` |
+| Artifacts (documents, slides): storage, exports, writing help; the lazy-loaded editor and slide renderer | `src/artifacts/`, `src/ui/artifacts/` |
 | Build, PWA manifest, service worker, CSP | `vite.config.ts` |
 
 - Models run in a Web Worker with [transformers.js](https://huggingface.co/docs/transformers.js)
@@ -130,8 +136,11 @@ and open http://localhost:4173/edgechat/.
   formatted editor is [Milkdown](https://milkdown.dev) (ProseMirror), loaded only when a document
   opens (about 150 KB gzipped). Raw HTML in a document is shown as text, never run. The exported
   web page keeps only web, mail and in-page links and raster images, and carries its own
-  Content-Security-Policy that blocks scripts. The plan for slides, notebooks and spreadsheets is
-  in [`docs/artifacts.md`](docs/artifacts.md).
+  Content-Security-Policy that blocks scripts. Slides are rendered by
+  [Marpit](https://marpit.marp.app) (Marp's framework, without its math and code-highlighting
+  bundles: about 130 KB gzipped, loaded when a deck opens) into a shadow root, styled with
+  constructed stylesheets, since the page's policy allows no inline styles. The plan for
+  notebooks and spreadsheets is in [`docs/artifacts.md`](docs/artifacts.md).
 - Long chats are trimmed to fit the model's context, oldest question-and-answer pairs first. The
   system prompt and your latest message are always kept whole, so a single very long message can
   still exceed a small model's context.
