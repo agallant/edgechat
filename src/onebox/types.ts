@@ -24,6 +24,8 @@ export interface Card {
   /** Small line below the headline. */
   sub?: string;
   rows?: { label: string; value: string }[];
+  /** A closing line in small print, e.g. other places with the same name. */
+  note?: string;
 }
 
 /** A tool that answered by itself; the model isn't involved. */
