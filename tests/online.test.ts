@@ -227,6 +227,9 @@ describe('weather', () => {
     ],
     washington: [us('Washington D.C.', 'District of Columbia', 38.9, 689545), us('Washington', 'Pennsylvania', 40.2, 13497)],
     'new york': [us('New York', 'New York', 40.7, 8804190)],
+    // The place search matches the start of a name: "East" finds Easton.
+    east: [us('Easton', 'Washington', 47.2), us('Easton', 'Pennsylvania', 40.7, 27000)],
+    'east washington': [us('East Washington', 'Pennsylvania', 40.17)],
   };
   const geocoder = () =>
     mockFetch({
@@ -245,6 +248,31 @@ describe('weather', () => {
     expect((await geocode('london ontario'))?.latitude).toBe(42.98);
     expect((await geocode('new york'))?.latitude).toBe(40.7);
     expect(await geocode('vancouver texas')).toBeNull();
+    // A Canadian province by its abbreviation or name.
+    for (const asked of ['vancouver bc', 'Vancouver, BC', 'vancouver british columbia']) {
+      expect((await geocode(asked))?.latitude, asked).toBe(49.25);
+    }
+  });
+
+  it('prefers a place with the whole name to a fuzzy match on the split', async () => {
+    geocoder();
+    expect((await geocode('east washington'))?.latitude).toBe(40.17);
+  });
+
+  it('searches only the US for a ZIP+4', async () => {
+    const calls = mockFetch({
+      'geocoding-api': (url: string) =>
+        Response.json({
+          results: new URL(url).searchParams.get('countryCode') === 'US'
+            ? [us('Floral Park', 'New York', 40.72)]
+            : [{ name: 'Cádiz', latitude: 36.5, longitude: -6.3, country: 'Spain', country_code: 'ES', admin1: 'Andalusia' }],
+        }),
+    });
+    expect((await geocode('11001-1234'))?.latitude).toBe(40.72);
+    expect(calls.at(-1)).toContain('countryCode=US');
+    // Five digits alone may be a postcode anywhere.
+    expect((await geocode('11001'))?.latitude).toBe(36.5);
+    expect(calls.at(-1)).not.toContain('countryCode');
   });
 
   it('finds a place by postal code', async () => {

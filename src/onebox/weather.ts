@@ -95,6 +95,8 @@ export interface Place {
   timezone?: string;
   /** Other sizeable places with the same name, as the user could ask for them ("Portland, ME"). */
   also?: { label: string; ask: string }[];
+  /** The place's own name is what was searched for, not a longer name that starts with it. */
+  exact?: boolean;
 }
 
 const US_STATES: Record<string, string> = {
@@ -108,6 +110,13 @@ const US_STATES: Record<string, string> = {
   wy: 'wyoming', dc: 'district of columbia',
 };
 
+/** Canadian provinces and territories, so "Vancouver, BC" works like "Portland, ME". */
+const CA_PROVINCES: Record<string, string> = {
+  ab: 'alberta', bc: 'british columbia', mb: 'manitoba', nb: 'new brunswick', nl: 'newfoundland and labrador',
+  ns: 'nova scotia', nt: 'northwest territories', nu: 'nunavut', on: 'ontario', pe: 'prince edward island',
+  qc: 'quebec', sk: 'saskatchewan', yt: 'yukon',
+};
+
 type GeoHit = NonNullable<GeoResult['results']>[number];
 
 /** Whether a geocoding hit matches a qualifier such as "IL", "Illinois", "UK" or "France". */
@@ -116,6 +125,8 @@ function matchesQualifier(r: GeoHit, qualifier: string): boolean {
   const state = US_STATES[q];
   const fields = [r.admin1, r.admin2, r.country, r.country_code].filter(Boolean).map((f) => (f as string).toLowerCase());
   if (state && fields.includes(state)) return true;
+  const province = CA_PROVINCES[q];
+  if (province && r.country_code?.toLowerCase() === 'ca' && r.admin1?.toLowerCase() === province) return true;
   if (q === 'uk' && r.country_code?.toLowerCase() === 'gb') return true;
   if (q === 'usa' || q === 'us') return r.country_code?.toLowerCase() === 'us';
   return fields.some((f) => f === q || (q.length > 3 && f.startsWith(q)));
@@ -192,18 +203,25 @@ const COORDS = /\s*\((-?\d{1,2}(?:\.\d+)?), ?(-?\d{1,3}(?:\.\d+)?)\)$/;
 export async function geocode(asked: string): Promise<Place | null> {
   const code = postalQuery(asked);
   if (code) {
-    const place = await lookup(code, true);
-    // A ZIP+4 can only be American: no need to name the same digits elsewhere.
-    if (place && /-\d{4}$/.test(asked.trim())) delete place.also;
+    // A ZIP+4 can only be American: search the US alone (the same five digits are a Spanish
+    // postcode too), and don't name the same digits elsewhere.
+    const zip4 = /-\d{4}$/.test(asked.trim());
+    const place = await lookup(code, true, zip4 ? 'US' : undefined);
+    if (place && zip4) delete place.also;
     return place;
   }
   if (asked.includes(',') || COORDS.test(asked)) return lookup(asked);
   const split = trailingRegion(asked);
+  let near: Place | null = null;
   if (split) {
     const hit = await lookup(`${split.name}, ${split.region}`);
-    if (hit) return hit;
+    // "Vancouver WA" → Vancouver, Washington. But "East Washington" only fuzzily finds
+    // "Easton, Washington": a place with the whole name, if there is one, comes first.
+    if (hit && hit.exact) return hit;
+    near = hit;
   }
   const whole = await lookup(asked);
+  if (near && !whole?.exact) return near;
   if (whole || split) return whole;
   const words = asked.trim().split(/\s+/);
   if (words.length < 2 || /\d/.test(asked)) return null;
@@ -231,7 +249,7 @@ function postalQuery(asked: string): string | null {
   return t;
 }
 
-const STATE_NAMES = new Set(Object.values(US_STATES));
+const STATE_NAMES = new Set([...Object.values(US_STATES), ...Object.values(CA_PROVINCES)]);
 const COUNTRY_WORDS = new Set(['usa', 'us', 'uk']);
 
 /** "vancouver wa" → Vancouver + WA; "portland new hampshire" → Portland + New Hampshire. */
@@ -240,7 +258,7 @@ function trailingRegion(asked: string): { name: string; region: string } | null 
   for (const n of [2, 1]) {
     if (words.length <= n) continue;
     const tail = words.slice(-n).join(' ').toLowerCase().replace(/\./g, '');
-    if (STATE_NAMES.has(tail) || (n === 1 && (tail in US_STATES || COUNTRY_WORDS.has(tail)))) {
+    if (STATE_NAMES.has(tail) || (n === 1 && (tail in US_STATES || tail in CA_PROVINCES || COUNTRY_WORDS.has(tail)))) {
       return { name: words.slice(0, -n).join(' '), region: words.slice(-n).join(' ') };
     }
   }
@@ -289,7 +307,7 @@ function samePostcode(chosen: GeoHit, hits: GeoHit[]): { label: string; ask: str
  * ("Springfield, IL"), the qualifier picks among the candidates: none matching means no answer,
  * and several different places matching throws AmbiguousPlace so the user can say which.
  */
-async function lookup(asked: string, postal = false): Promise<Place | null> {
+async function lookup(asked: string, postal = false, countryCode?: string): Promise<Place | null> {
   const at = COORDS.exec(asked);
   const lat = at ? Number(at[1]) : NaN;
   const lon = at ? Number(at[2]) : NaN;
@@ -299,7 +317,7 @@ async function lookup(asked: string, postal = false): Promise<Place | null> {
   const name = at ? asked.slice(0, at.index) : asked;
   const [query = name, ...rest] = name.split(',').map((p) => p.trim());
   const qualifiers = rest.filter(Boolean);
-  const url = `https://geocoding-api.open-meteo.com/v1/search?count=${qualifiers.length || pinned ? 20 : 10}&language=en&format=json&name=${encodeURIComponent(query)}`;
+  const url = `https://geocoding-api.open-meteo.com/v1/search?count=${qualifiers.length || pinned ? 20 : 10}&language=en&format=json&name=${encodeURIComponent(query)}${countryCode ? `&countryCode=${countryCode}` : ''}`;
   const data = await getJSON<GeoResult>(url, 'Open-Meteo');
   let r = data.results?.[0];
   if (pinned) {
@@ -328,6 +346,7 @@ async function lookup(asked: string, postal = false): Promise<Place | null> {
   }
   if (!r) return null;
   const place: Place = { name: placeLabel(r), latitude: r.latitude, longitude: r.longitude, timezone: r.timezone };
+  if (r.name.toLowerCase() === query.toLowerCase()) place.exact = true;
   // Asked by name alone: say which other places it might have meant ("Portland" → also Maine).
   if (!pinned && !qualifiers.length) {
     const also = postal ? samePostcode(r, data.results ?? []) : sameName(r, data.results ?? []);
