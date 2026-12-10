@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { docToSlides, firstSentence } from '../src/artifacts/slides-from-doc';
+import { countSlides, FRONT_MATTER, newSlidesContent, splitFrontMatter } from '../src/artifacts/slides';
+
+describe('slide decks', () => {
+  it('starts a new deck with Marp front matter and two slides', () => {
+    const deck = newSlidesContent('  Q3   plan ');
+    expect(deck.startsWith(FRONT_MATTER)).toBe(true);
+    expect(deck).toContain('# Q3 plan');
+    expect(countSlides(deck)).toBe(2);
+  });
+
+  it('counts slides, ignoring rules inside code and the front matter', () => {
+    expect(countSlides(`${FRONT_MATTER}\n# A\n\n---\n\n## B\n\n\`\`\`\n---\n\`\`\`\n\n---\n\nC`)).toBe(3);
+    expect(countSlides('just one')).toBe(1);
+    // Underlined heading, not a break; other rule styles are breaks.
+    expect(countSlides('Title\n---\n\ntext')).toBe(1);
+    expect(countSlides('a\n\n***\n\nb\n\n___\n\nc')).toBe(3);
+    expect(countSlides('~~~\n---\n~~~')).toBe(1);
+  });
+
+  it('splits front matter off', () => {
+    expect(splitFrontMatter('---\nmarp: true\n---\n# Hi')).toEqual({ front: '---\nmarp: true\n---\n', body: '# Hi' });
+    expect(splitFrontMatter('# Hi')).toEqual({ front: '', body: '# Hi' });
+  });
+
+  it('takes a first sentence, kept short', () => {
+    expect(firstSentence('One thing. Another.')).toBe('One thing.');
+    expect(firstSentence('No full stop')).toBe('No full stop');
+    expect(firstSentence('word '.repeat(60)).length).toBeLessThanOrEqual(140);
+  });
+});
+
+describe('slides from a document', () => {
+  const doc = `Intro sentence here. More intro.
+
+# Getting there
+
+Fly into Lisbon. Trains are slow.
+
+- flights from London
+  - nested detail
+- trains from Madrid
+
+### Tips
+
+Book early.
+
+---
+
+## Where to stay
+
+<!-- secret: directive -->
+
+| Area | Price |
+| --- | --- |
+| Alfama | $$ |
+
+\`\`\`sh
+echo one
+\`\`\`
+
+## Empty
+`;
+  const deck = docToSlides('Lisbon trip', doc);
+  const slides = splitFrontMatter(deck).body.split('\n---\n');
+
+  it('makes a title slide with the intro as subtitle', () => {
+    expect(slides[0]).toContain('<!-- _class: lead -->');
+    expect(slides[0]).toContain('# Lisbon trip');
+    expect(slides[0]).toContain('Intro sentence here.');
+    expect(slides[0]).not.toContain('More intro');
+  });
+
+  it('makes a slide per section with bullets from paragraphs and top-level list items', () => {
+    expect(slides[1]).toContain('## Getting there');
+    expect(slides[1]).toContain('- Fly into Lisbon.');
+    expect(slides[1]).toContain('- flights from London');
+    expect(slides[1]).not.toContain('nested detail');
+    expect(slides[1]).toContain('- **Tips**');
+    expect(slides[1]).toContain('- Book early.');
+  });
+
+  it('keeps one block per slide and moves the rest to continuation slides', () => {
+    expect(slides[2]).toContain('## Where to stay');
+    expect(slides[2]).toContain('| Alfama | $$ |');
+    expect(slides[3]).toContain('## Where to stay (cont.)');
+    expect(slides[3]).toContain('echo one');
+  });
+
+  it('drops rules and comments that would change the deck, and keeps empty sections', () => {
+    expect(deck).not.toContain('secret');
+    expect(countSlides(deck)).toBe(5);
+    expect(slides[4]).toContain('## Empty');
+  });
+
+  it('caps bullets per slide', () => {
+    const many = docToSlides('T', `# S\n\n${Array.from({ length: 10 }, (_, i) => `- item ${i}`).join('\n')}`);
+    expect(many.match(/^- item/gm)).toHaveLength(6);
+  });
+
+  it('gives an empty document a slide to start on', () => {
+    expect(countSlides(docToSlides('T', ''))).toBe(2);
+  });
+});

@@ -33,7 +33,11 @@ window.addEventListener('hashchange', () => {
 export function openArtifact(id: string): void {
   sidebarOpen.value = false;
   const state = { edgechatFromChat: history.state?.edgechatFromChat, edgechatArtifact: true };
-  history.pushState(state, '', `#artifacts/${encodeURIComponent(id)}`);
+  const url = `#artifacts/${encodeURIComponent(id)}`;
+  // From one artifact to another (a copy, slides made from a document): replace it, so Back
+  // still leads to the list.
+  if (openArtifactId.value !== null && history.state?.edgechatArtifact) history.replaceState(state, '', url);
+  else history.pushState(state, '', url);
   view.value = 'artifacts';
   openArtifactId.value = id;
 }

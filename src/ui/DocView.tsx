@@ -1,19 +1,12 @@
-import { signal } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { duplicate, getArtifact, remove, save } from '../artifacts/artifacts';
+import { createDoc } from '../artifacts/artifacts';
 import { downloadText, fileName, htmlPage, safeHref } from '../artifacts/export';
-import { cleanTitle, type Artifact } from '../artifacts/store';
+import { ArtifactBar } from './artifacts/ArtifactBar';
+import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
 import { closeArtifact, openArtifact } from './nav';
 import type { Anchor, DocEditor, Format } from './artifacts/milkdown';
 import { WriteHelp, type WriteTarget } from './WriteHelp';
-
-/** Shown on the next document opened, e.g. after a conflict copy was made. */
-const notice = signal<string | null>(null);
-
-const SAVE_DELAY = 600;
-
-type Status = 'saved' | 'unsaved' | 'saving' | 'error';
 
 const TOOLS: { f: Format; label: string; text: string }[] = [
   { f: 'bold', label: 'Bold', text: 'B' },
@@ -35,107 +28,12 @@ const TOOLS: { f: Format; label: string; text: string }[] = [
 
 /** One document: formatted or raw Markdown editing, saved as you type, with exports. */
 export function DocView({ id }: { id: string }) {
-  const [doc, setDoc] = useState<Artifact | null | undefined>(undefined);
+  const { doc, status, message, setMessage, version, latest, change, flush, forget } = useArtifact(id);
   const [mode, setMode] = useState<'rich' | 'raw'>('rich');
-  const [status, setStatus] = useState<Status>('saved');
-  const [message, setMessage] = useState<string | null>(notice.value);
   const [editorReady, setEditorReady] = useState(false);
-  /** Counts changes to the text, so a pending suggestion is dropped when the person types on. */
-  const [version, setVersion] = useState(0);
   const raw = useRef<HTMLTextAreaElement>(null);
-  const latest = useRef<Artifact | null>(null);
-  /** Changed since the last save started. A ref, so a delayed save never reads a stale status. */
-  const dirty = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const saving = useRef<Promise<void> | null>(null);
   const editorRoot = useRef<HTMLDivElement>(null);
   const editor = useRef<DocEditor | null>(null);
-  const menu = useRef<HTMLDetailsElement>(null);
-  const closeMenu = () => menu.current?.removeAttribute('open');
-
-  // Close the export menu on a tap anywhere outside it.
-  useEffect(() => {
-    const away = (e: PointerEvent) => {
-      if (menu.current && !menu.current.contains(e.target as Node)) closeMenu();
-    };
-    document.addEventListener('pointerdown', away);
-    return () => document.removeEventListener('pointerdown', away);
-  }, []);
-
-  useEffect(() => {
-    notice.value = null;
-    let live = true;
-    getArtifact(id).then(
-      (a) => {
-        if (!live) return;
-        latest.current = a ?? null;
-        setDoc(a ?? null);
-      },
-      () => live && setDoc(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [id]);
-
-  const flushRef = useRef<() => Promise<void>>(() => Promise.resolve());
-  const flush = async (): Promise<void> => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-    await saving.current;
-    const a = latest.current;
-    if (!a || !dirty.current) return;
-    dirty.current = false;
-    setStatus('saving');
-    const run = save(a).then(
-      (r) => {
-        if (r.kind === 'conflict') {
-          notice.value = `Another tab changed “${a.title}” while you were editing. Your version was saved as “${r.copy.title}”, open here.`;
-          latest.current = null;
-          openArtifact(r.copy.id);
-          return;
-        }
-        // Edits made while saving stay unsaved, on top of the new revision.
-        const now = latest.current;
-        latest.current = now ? { ...now, rev: r.artifact.rev } : r.artifact;
-        if (dirty.current) {
-          setStatus('unsaved');
-          if (!timer.current) timer.current = setTimeout(() => void flushRef.current(), SAVE_DELAY);
-        } else setStatus('saved');
-      },
-      (err: unknown) => {
-        dirty.current = true;
-        setStatus('error');
-        setMessage(err instanceof Error ? err.message : "Couldn't save on this device. Export the document to keep it.");
-      },
-    );
-    saving.current = run;
-    await run;
-  };
-  flushRef.current = flush;
-
-  // Save soon after each change, and at once when the page is hidden or closed.
-  const change = (patch: Partial<Pick<Artifact, 'title' | 'content'>>) => {
-    if (!latest.current) return;
-    latest.current = { ...latest.current, ...patch };
-    if (patch.content !== undefined) setVersion((v) => v + 1);
-    dirty.current = true;
-    setStatus('unsaved');
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void flushRef.current(), SAVE_DELAY);
-  };
-  useEffect(() => {
-    const now = () => void flushRef.current();
-    const hidden = () => document.visibilityState === 'hidden' && now();
-    window.addEventListener('pagehide', now);
-    document.addEventListener('visibilitychange', hidden);
-    return () => {
-      window.removeEventListener('pagehide', now);
-      document.removeEventListener('visibilitychange', hidden);
-      now();
-    };
-  }, []);
-
   // The formatted editor, loaded on first use.
   useEffect(() => {
     if (mode !== 'rich' || !doc || !editorRoot.current) return;
@@ -238,6 +136,15 @@ export function DocView({ id }: { id: string }) {
     changed: (anchor) => raw.current?.value !== anchor.value,
   };
 
+  /** A new deck from this document's headings, built by code; the document stays as it is. */
+  const makeSlides = async () => {
+    await flush();
+    const a = current();
+    const { docToSlides } = await import('../artifacts/slides-from-doc');
+    const deck = await createDoc(a.title, docToSlides(a.title, a.content), 'slides');
+    openArtifact(deck.id);
+  };
+
   const link = () => {
     const href = window.prompt('Link address (leave empty to remove the link)', 'https://');
     if (href === null) return;
@@ -248,63 +155,20 @@ export function DocView({ id }: { id: string }) {
 
   return (
     <div class="page doc-page">
-      <header class="topbar doc-bar">
-        <button type="button" class="icon-btn" onClick={() => void flush().then(closeArtifact)} aria-label="Back to artifacts">
-          <BackIcon />
+      <ArtifactBar doc={doc} title={() => current().title} status={status} flush={flush} forget={forget} onTitle={(title) => change({ title })}>
+        <button type="button" onClick={() => void exportAs('md')}>
+          Markdown (.md)
         </button>
-        <label class="sr-only" for="doc-title">
-          Title
-        </label>
-        <input
-          id="doc-title"
-          class="doc-title"
-          defaultValue={doc.title}
-          maxLength={120}
-          onInput={(e) => change({ title: e.currentTarget.value })}
-          onBlur={(e) => (e.currentTarget.value = cleanTitle(e.currentTarget.value))}
-        />
-        <span class={`doc-status ${status}`} role="status">
-          {status === 'saved' ? 'Saved' : status === 'error' ? 'Not saved' : 'Saving…'}
-        </span>
-        <details class="doc-menu" ref={menu}>
-          <summary class="btn small">Export</summary>
-          <div class="doc-menu-items" onClick={closeMenu}>
-            <button type="button" onClick={() => void exportAs('md')}>
-              Markdown (.md)
-            </button>
-            <button type="button" onClick={() => void exportAs('html')}>
-              Web page (.html)
-            </button>
-            <button type="button" onClick={() => void exportAs('pdf')}>
-              PDF (print)…
-            </button>
-            <hr />
-            <button
-              type="button"
-              onClick={() =>
-                void flush()
-                  .then(() => duplicate(doc.id))
-                  .then((c) => c && openArtifact(c.id))
-              }
-            >
-              Duplicate
-            </button>
-            <button
-              type="button"
-              class="danger"
-              onClick={() => {
-                if (!confirm(`Delete “${current().title}” from this device?`)) return;
-                latest.current = null;
-                dirty.current = false;
-                if (timer.current) clearTimeout(timer.current);
-                void remove(doc.id).then(closeArtifact);
-              }}
-            >
-              Delete
-            </button>
-          </div>
-        </details>
-      </header>
+        <button type="button" onClick={() => void exportAs('html')}>
+          Web page (.html)
+        </button>
+        <button type="button" onClick={() => void exportAs('pdf')}>
+          PDF (print)…
+        </button>
+        <button type="button" onClick={() => void makeSlides()}>
+          Make slides…
+        </button>
+      </ArtifactBar>
       <div class="doc-modes" role="group" aria-label="View">
         <button type="button" aria-pressed={mode === 'rich'} onClick={() => setMode('rich')}>
           Formatted

@@ -1,0 +1,239 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { downloadText, escapeHtml, fileName } from '../artifacts/export';
+import { countSlides } from '../artifacts/slides';
+import { ArtifactBar } from './artifacts/ArtifactBar';
+import type { RenderedDeck } from './artifacts/marp';
+import { useArtifact } from './artifacts/useArtifact';
+import { BackIcon } from './icons';
+import { closeArtifact } from './nav';
+
+type Marp = typeof import('./artifacts/marp');
+
+const RENDER_DELAY = 250;
+
+/** A slide deck: Marp Markdown on one side, the slides on the other (or one at a time on a phone). */
+export function SlidesView({ id }: { id: string }) {
+  const { doc, status, message, setMessage, version, latest, change, flush, forget } = useArtifact(id);
+  const [pane, setPane] = useState<'edit' | 'preview'>('edit');
+  const [marp, setMarp] = useState<Marp | null>(null);
+  const [deck, setDeck] = useState<RenderedDeck | null>(null);
+  const [presenting, setPresenting] = useState<number | null>(null);
+  const preview = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    import('./artifacts/marp').then(setMarp, () => setMessage("The slide renderer couldn't load. Your Markdown is safe; try reloading."));
+  }, []);
+
+  // Render after a short pause in typing.
+  useEffect(() => {
+    if (!marp || !doc) return;
+    const t = setTimeout(() => {
+      try {
+        setDeck(marp.renderDeck(latest.current?.content ?? ''));
+      } catch {
+        // Keep the last good render while the Markdown is mid-edit.
+      }
+    }, version ? RENDER_DELAY : 0);
+    return () => clearTimeout(t);
+  }, [marp, doc?.id, version]);
+
+  useEffect(() => {
+    const host = preview.current;
+    if (!marp || !deck || !host) return;
+    marp.mountDeck(host, deck);
+    return marp.guardLinks(host);
+  }, [marp, deck, pane]);
+
+  if (doc === undefined) return <div class="page" />;
+  if (doc === null) {
+    return (
+      <div class="page">
+        <header class="topbar">
+          <button type="button" class="icon-btn" onClick={closeArtifact} aria-label="Back to artifacts">
+            <BackIcon />
+          </button>
+          <h1>Not found</h1>
+        </header>
+        <div class="page-body">
+          <p class="hint">These slides aren’t on this device. They may have been deleted, or made on another device.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const current = () => latest.current ?? doc;
+  const count = countSlides(current().content);
+
+  const exportAs = (kind: 'md' | 'html' | 'pdf') => {
+    const a = current();
+    if (kind === 'md') return downloadText(fileName(a.title, 'md'), a.content, 'text/markdown;charset=utf-8');
+    if (!marp) return setMessage('The slide renderer is still loading. Try again in a moment.');
+    const rendered = marp.renderDeck(a.content);
+    if (kind === 'html') return downloadText(fileName(a.title, 'html'), marp.deckPage(a.title, rendered, escapeHtml), 'text/html;charset=utf-8');
+    marp.printDeck(a.title, rendered);
+  };
+
+  const present = () => {
+    // From the slide the cursor is on, when editing.
+    const t = text.current;
+    let from = 0;
+    if (t && pane === 'edit') {
+      const before = t.value.slice(0, t.selectionStart);
+      from = Math.max(0, countSlides(before) - 1);
+    }
+    setPresenting(Math.min(from, count - 1));
+  };
+
+  return (
+    <div class="page doc-page slides-page">
+      <ArtifactBar
+        doc={doc}
+        title={() => current().title}
+        status={status}
+        flush={flush}
+        forget={forget}
+        onTitle={(title) => change({ title })}
+        actions={
+          <button type="button" class="btn small primary" onClick={present} disabled={!deck}>
+            Present
+          </button>
+        }
+      >
+        <button type="button" onClick={() => exportAs('md')}>
+          Marp Markdown (.md)
+        </button>
+        <button type="button" onClick={() => exportAs('html')}>
+          Web page (.html)
+        </button>
+        <button type="button" onClick={() => exportAs('pdf')}>
+          PDF (print)…
+        </button>
+      </ArtifactBar>
+      <div class="doc-modes slides-modes" role="group" aria-label="View">
+        <button type="button" aria-pressed={pane === 'edit'} onClick={() => setPane('edit')}>
+          Markdown
+        </button>
+        <button type="button" aria-pressed={pane === 'preview'} onClick={() => setPane('preview')}>
+          Slides ({count})
+        </button>
+      </div>
+      {message && (
+        <p class="doc-message" role="alert">
+          {message}{' '}
+          <button type="button" class="link-btn inline" onClick={() => setMessage(null)}>
+            Dismiss
+          </button>
+        </p>
+      )}
+      <div class={`page-body slides-body show-${pane}`}>
+        <div class="slides-edit">
+          <label class="sr-only" for="slides-md">
+            Slides in Marp Markdown
+          </label>
+          <textarea
+            ref={text}
+            id="slides-md"
+            class="doc-raw"
+            spellcheck
+            defaultValue={current().content}
+            onInput={(e) => change({ content: e.currentTarget.value })}
+          />
+          <p class="hint slides-help">
+            A line with <code>---</code> starts a new slide. <code>&lt;!-- _class: lead --&gt;</code> centers one, and other
+            comments become speaker notes.
+          </p>
+        </div>
+        <div class="slides-preview" ref={preview} aria-label="Slides preview" role="region" />
+      </div>
+      {presenting !== null && marp && deck && (
+        <Presenter marp={marp} deck={deck} start={presenting} onClose={() => setPresenting(null)} />
+      )}
+    </div>
+  );
+}
+
+/** Full screen, one slide at a time: tap or swipe, arrow keys, Escape to leave. */
+function Presenter({ marp, deck, start, onClose }: { marp: Marp; deck: RenderedDeck; start: number; onClose: () => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const slides = useRef<SVGSVGElement[]>([]);
+  const [i, setI] = useState(start);
+  const [notes, setNotes] = useState(false);
+  const total = Math.max(1, deck.notes.length);
+
+  useEffect(() => {
+    if (!host.current) return;
+    slides.current = marp.mountDeck(host.current, deck);
+    const off = marp.guardLinks(host.current);
+    box.current?.focus();
+    box.current?.requestFullscreen?.().catch(() => undefined);
+    return () => {
+      off();
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    };
+  }, []);
+
+  useEffect(() => {
+    slides.current.forEach((s, n) => (s.style.display = n === i ? 'block' : 'none'));
+  }, [i, deck]);
+
+  const go = (d: number) => setI((n) => Math.min(total - 1, Math.max(0, n + d)));
+
+  // Leaving full screen with the browser's own control also leaves the presentation.
+  useEffect(() => {
+    const change = () => !document.fullscreenElement && onClose();
+    document.addEventListener('fullscreenchange', change);
+    return () => document.removeEventListener('fullscreenchange', change);
+  }, []);
+
+  const startX = useRef<number | null>(null);
+  return (
+    <div
+      class="presenter"
+      ref={box}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Slide ${i + 1} of ${total}`}
+      onKeyDown={(e) => {
+        if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) go(1);
+        else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) go(-1);
+        else if (e.key === 'Home') setI(0);
+        else if (e.key === 'End') setI(total - 1);
+        else if (e.key === 'Escape') onClose();
+        else return;
+        e.preventDefault();
+      }}
+      onPointerDown={(e) => (startX.current = e.clientX)}
+      onPointerUp={(e) => {
+        const from = startX.current;
+        startX.current = null;
+        if (from === null || (e.target as Element).closest('button')) return;
+        const dx = e.clientX - from;
+        if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1);
+        else go(e.clientX > window.innerWidth / 3 ? 1 : -1);
+      }}
+    >
+      <div class="presenter-slide" ref={host} />
+      {notes && deck.notes[i] && <p class="presenter-notes">{deck.notes[i]}</p>}
+      <div class="presenter-bar">
+        <button type="button" class="btn small" onClick={() => go(-1)} disabled={i === 0} aria-label="Previous slide">
+          ‹
+        </button>
+        <span>
+          {i + 1} / {total}
+        </span>
+        <button type="button" class="btn small" onClick={() => go(1)} disabled={i >= total - 1} aria-label="Next slide">
+          ›
+        </button>
+        <button type="button" class="btn small" aria-pressed={notes} onClick={() => setNotes((v) => !v)}>
+          Notes
+        </button>
+        <button type="button" class="btn small" onClick={onClose}>
+          Exit
+        </button>
+      </div>
+    </div>
+  );
+}
