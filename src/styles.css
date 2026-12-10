@@ -1340,10 +1340,13 @@ a {
 }
 
 .tools-hint {
-  margin-bottom: 8px;
+  margin: 16px 0 8px;
+  color: var(--text-soft);
+  text-align: center;
 }
 
 .suggestions.compact {
+  width: 100%;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   max-width: 520px;
   margin-bottom: 16px;
