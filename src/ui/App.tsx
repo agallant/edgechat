@@ -5,6 +5,7 @@ import { findModel } from '../llm/catalog';
 import { engine, initCaps, loadModel, modelRequests, planForDevice } from '../llm/engine';
 import { downloaded, refreshLibrary } from '../llm/library';
 import { settings } from '../settings';
+import { ArtifactsView } from './ArtifactsView';
 import { ChatView } from './ChatView';
 import { ModelsView } from './ModelsView';
 import { view } from './nav';
@@ -39,7 +40,17 @@ export function App() {
     <div class="app">
       <Sidebar />
       <main class="main">
-        {v === 'models' ? <ModelsView /> : v === 'notes' ? <NotesView /> : v === 'settings' ? <SettingsView /> : <ChatView />}
+        {v === 'models' ? (
+          <ModelsView />
+        ) : v === 'notes' ? (
+          <NotesView />
+        ) : v === 'settings' ? (
+          <SettingsView />
+        ) : v === 'artifacts' ? (
+          <ArtifactsView />
+        ) : (
+          <ChatView />
+        )}
       </main>
       <UpdatePrompt />
     </div>

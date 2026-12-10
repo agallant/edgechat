@@ -90,6 +90,13 @@ const draft = (conversationId: string, messageId: string, content: string) =>
     message: { id: messageId, role: 'assistant', content, createdAt: 2, meta: { model: 'Test model', tool: 'wikipedia' } },
   });
 
+/**
+ * How long to wait for a streaming reply's draft. It's written at most once a second, so the
+ * first word can take up to a second to land (an earlier update, such as the empty reply, may
+ * have used that second's write): more than `vi.waitFor`'s own 1 s.
+ */
+const DRAFT_WAIT = { timeout: 3000 };
+
 describe('reply recovery', () => {
   it('keeps the streaming reply on the device while it is written', async () => {
     let push: ((s: string) => void) | null = null;
@@ -107,8 +114,7 @@ describe('reply recovery', () => {
     await vi.waitFor(() => expect(push).not.toBeNull());
     push!('Alexander');
     const { draftIds, readDraft } = await import('../src/chat/draft');
-    // Written straight away the first time, then at most once a second.
-    await vi.waitFor(() => expect(readDraft(draftIds()[0]!)?.message.content).toBe('Alexander'));
+    await vi.waitFor(() => expect(readDraft(draftIds()[0]!)?.message.content).toBe('Alexander'), DRAFT_WAIT);
     done!();
     await sent;
     // Gone once the finished reply is stored with its chat.
@@ -207,7 +213,7 @@ describe('reply recovery', () => {
     await vi.waitFor(() => expect(push).not.toBeNull());
     push!('Once');
     const { draftIds, readDraft } = await import('../src/chat/draft');
-    await vi.waitFor(() => expect(readDraft(draftIds()[0]!)?.message.content).toBe('Once'));
+    await vi.waitFor(() => expect(readDraft(draftIds()[0]!)?.message.content).toBe('Once'), DRAFT_WAIT);
     page.dispatchEvent(new Event('pagehide'));
     expect(readDraft(draftIds()[0]!)?.notACrash).toBe(true);
   });
