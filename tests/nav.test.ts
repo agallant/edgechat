@@ -91,6 +91,8 @@ describe('navigation', () => {
   });
 
   it('opens the conflict copy over the list when leaving with Back makes one', async () => {
+    nav.go('artifacts');
+    await settle();
     nav.openArtifact('h');
     let conflict = true;
     const stop = nav.setLeaveGuard(() => {
