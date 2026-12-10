@@ -26,12 +26,14 @@ describe('artifact store', () => {
     const r1 = await saveArtifact(a, 1000);
     expect(r1.kind).toBe('saved');
     if (r1.kind !== 'saved') return;
-    expect(r1.artifact.rev).toBe(1);
+    expect(r1.artifact.rev).toBeGreaterThan(0);
     const b = newDoc('Second', 'two', 2000);
-    await saveArtifact(b, 2000);
+    const rb = await saveArtifact(b, 2000);
     expect((await listArtifacts()).map((x) => x.title)).toEqual(['Second', 'First']);
     const r2 = await saveArtifact({ ...r1.artifact, content: 'one more' }, 3000);
-    expect(r2.kind === 'saved' && r2.artifact.rev).toBe(2);
+    // Revisions come from one counter for all documents, so this is after Second's.
+    expect(rb.kind === 'saved' && rb.artifact.rev).toBe(r1.artifact.rev + 1);
+    expect(r2.kind === 'saved' && r2.artifact.rev).toBe(r1.artifact.rev + 2);
     expect((await listArtifacts())[0]?.title).toBe('First');
     expect((await getArtifact(a.id))?.content).toBe('one more');
   });
@@ -49,6 +51,26 @@ describe('artifact store', () => {
     expect(stale.copy.id).not.toBe(a.id);
     expect((await getArtifact(a.id))?.content).toBe('tab A');
     expect((await getArtifact(stale.copy.id))?.content).toBe('tab B');
+  });
+
+  it('does not bring back a document another tab deleted', async () => {
+    const first = await saveArtifact(newDoc('Gone soon', 'v1'));
+    if (first.kind !== 'saved') throw new Error('not saved');
+    await deleteArtifact(first.artifact.id);
+    const r = await saveArtifact({ ...first.artifact, content: 'late edit' });
+    expect(r).toMatchObject({ kind: 'conflict', deleted: true });
+    expect(await getArtifact(first.artifact.id)).toBeUndefined();
+    if (r.kind === 'conflict') expect(r.copy.content).toBe('late edit');
+  });
+
+  it('keeps the whole conflict-copy suffix on a long title', async () => {
+    const first = await saveArtifact(newDoc('x'.repeat(200)));
+    if (first.kind !== 'saved') throw new Error('not saved');
+    await saveArtifact(first.artifact);
+    const r = await saveArtifact(first.artifact);
+    if (r.kind !== 'conflict') throw new Error('expected a conflict');
+    expect(r.copy.title.endsWith(' (conflict copy)')).toBe(true);
+    expect(r.copy.title.length).toBeLessThanOrEqual(120);
   });
 
   it('cleans titles and refuses oversized documents', async () => {
@@ -99,6 +121,20 @@ describe('artifact backup', () => {
     // The stale tab's save keeps the backup and saves its own text as a copy.
     const r = await saveArtifact({ ...stale, content: 'stale edit' }, 3000);
     expect(r.kind).toBe('conflict');
+    expect((await getArtifact(stale.id))?.content).toBe('from backup');
+  });
+
+  it('never hands out a revision a stale tab could hold, whatever the revision', async () => {
+    const first = await saveArtifact(newDoc('Plan', 'v1', 1000), 1000);
+    if (first.kind !== 'saved') throw new Error('not saved');
+    const second = await saveArtifact({ ...first.artifact, content: 'v2' }, 1500);
+    if (second.kind !== 'saved') throw new Error('not saved');
+    // A tab holds the document at its second revision; it's deleted and the backup brought back.
+    const stale = second.artifact;
+    await deleteArtifact(stale.id);
+    await importArtifacts(parseArtifacts([toExport({ ...stale, content: 'from backup', updatedAt: 2000 })]));
+    expect((await getArtifact(stale.id))?.rev).toBeGreaterThan(stale.rev);
+    expect((await saveArtifact({ ...stale, content: 'stale edit' }, 3000)).kind).toBe('conflict');
     expect((await getArtifact(stale.id))?.content).toBe('from backup');
   });
 

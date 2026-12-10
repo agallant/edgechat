@@ -32,6 +32,7 @@ const history = {
 const listeners: (() => void)[] = [];
 
 let nav: typeof import('../src/ui/nav');
+const settle = () => new Promise((r) => setTimeout(r, 0));
 beforeAll(async () => {
   vi.stubGlobal('location', location);
   vi.stubGlobal('history', history);
@@ -40,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('navigation', () => {
-  it('returns to the chat in one step back, whatever was opened between', () => {
+  it('returns to the chat in one step back, whatever was opened between', async () => {
     nav.go('artifacts');
     nav.openArtifact('a');
     // A copy replaces the open document, so Back still leads to the list.
@@ -50,9 +51,55 @@ describe('navigation', () => {
     expect(location.hash).toBe('#artifacts');
     nav.openArtifact('c');
     nav.go('settings');
+    await settle();
     nav.go('chat');
     expect(at).toBe(0);
     expect(location.hash).toBe('');
     expect(nav.view.value).toBe('chat');
+  });
+
+  it('saves an open document before leaving it, and stays when that fails', async () => {
+    nav.go('artifacts');
+    await settle();
+    nav.openArtifact('d');
+    let ok = false;
+    const asked: string[] = [];
+    const stop = nav.setLeaveGuard(() => {
+      asked.push(location.hash);
+      return Promise.resolve(ok);
+    });
+    // The sidebar's Notes button: the save fails, so the document stays open.
+    nav.go('notes');
+    await settle();
+    expect(nav.openArtifactId.value).toBe('d');
+    // The browser's back button: also refused, and the document's entry is put back.
+    history.back();
+    await settle();
+    expect(nav.openArtifactId.value).toBe('d');
+    expect(location.hash).toBe('#artifacts/d');
+    // Saved now: the Artifacts button goes back to the list.
+    ok = true;
+    nav.go('artifacts');
+    await settle();
+    expect(nav.openArtifactId.value).toBeNull();
+    expect(location.hash).toBe('#artifacts');
+    expect(asked.length).toBeGreaterThanOrEqual(3);
+    stop();
+  });
+
+  it('goes to the list from a copy of a document opened by a link', async () => {
+    // A link straight to a document: no list behind it.
+    history.pushState(null, '', '#artifacts/e');
+    listeners.forEach((l) => l());
+    await settle();
+    expect(nav.openArtifactId.value).toBe('e');
+    const before = { at, length: entries.length };
+    // Duplicating it replaces the entry rather than stacking the copy on the original.
+    nav.openArtifact('f');
+    expect({ at, length: entries.length }).toEqual(before);
+    nav.closeArtifact();
+    expect(location.hash).toBe('#artifacts');
+    expect(at).toBe(before.at);
+    expect(nav.openArtifactId.value).toBeNull();
   });
 });

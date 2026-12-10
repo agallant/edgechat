@@ -4,7 +4,7 @@ import { duplicate, getArtifact, remove, save } from '../artifacts/artifacts';
 import { downloadText, fileName, htmlPage, safeHref } from '../artifacts/export';
 import { cleanTitle, type Artifact } from '../artifacts/store';
 import { BackIcon } from './icons';
-import { closeArtifact, openArtifact } from './nav';
+import { closeArtifact, openArtifact, setLeaveGuard } from './nav';
 import type { DocEditor, Format } from './artifacts/milkdown';
 
 /** Shown on the next document opened, e.g. after a conflict copy was made. */
@@ -91,11 +91,18 @@ export function DocView({ id }: { id: string }) {
   }, [id]);
 
   const flushRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
+  /** Flushes run one after another, so each one's answer covers every save before it. */
+  const queue = useRef<Promise<boolean>>(Promise.resolve(true));
   /**
    * Save now if anything changed. True when everything is saved and this document is still the
    * one open; false after a failed save (the draft is kept), a conflict copy or a delete.
    */
-  const flush = async (): Promise<boolean> => {
+  const flush = (): Promise<boolean> => {
+    const next = queue.current.then(flushNow, flushNow);
+    queue.current = next;
+    return next;
+  };
+  const flushNow = async (): Promise<boolean> => {
     try {
       editor.current?.flush();
     } catch {
@@ -104,14 +111,22 @@ export function DocView({ id }: { id: string }) {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     await saving.current;
-    const a = latest.current;
-    if (!a || deleting.current) return false;
-    if (!dirty.current) return true;
+    // Edits typed while a save runs are saved too before this answers.
+    for (;;) {
+      const a = latest.current;
+      if (!a || deleting.current) return false;
+      if (!dirty.current) return true;
+      if (!(await saveOnce(a))) return false;
+    }
+  };
+  /** One save of `a`; true when it was saved here (not a conflict copy or a failure). */
+  const saveOnce = (a: Artifact): Promise<boolean> => {
     dirty.current = false;
     setStatus('saving');
     const run = save(a).then(
       (r) => {
         if (r.kind === 'conflict') {
+          const what = r.deleted ? 'deleted' : 'changed';
           // Edits made while this save ran go to the copy too.
           const now = latest.current;
           if (dirty.current && now) {
@@ -120,18 +135,15 @@ export function DocView({ id }: { id: string }) {
             carried = { id: r.copy.id, patch };
           }
           dirty.current = false;
-          notice.value = `Another tab changed “${a.title}” while you were editing. Your version was saved as “${r.copy.title}”, open here.`;
+          notice.value = `Another tab ${what} “${a.title}” while you were editing. Your version was saved as “${r.copy.title}”, open here.`;
           latest.current = null;
           openArtifact(r.copy.id);
           return false;
         }
-        // Edits made while saving stay unsaved, on top of the new revision.
+        // Edits made while saving stay unsaved, on top of the new revision, for the next round.
         const now = latest.current;
         latest.current = now ? { ...now, rev: r.artifact.rev } : r.artifact;
-        if (dirty.current) {
-          setStatus('unsaved');
-          if (!timer.current) timer.current = setTimeout(() => void flushRef.current(), SAVE_DELAY);
-        } else setStatus('saved');
+        setStatus(dirty.current ? 'unsaved' : 'saved');
         return true;
       },
       (err: unknown) => {
@@ -155,6 +167,9 @@ export function DocView({ id }: { id: string }) {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flushRef.current(), SAVE_DELAY);
   };
+  // Leaving by the sidebar or the browser's back button saves first, like the Back button. A
+  // document deleted or replaced by its conflict copy has nothing left to save here.
+  useEffect(() => setLeaveGuard(() => (latest.current ? flushRef.current() : Promise.resolve(true))), []);
   useEffect(() => {
     const now = () => void flushRef.current();
     const hidden = () => document.visibilityState === 'hidden' && now();
@@ -320,7 +335,7 @@ export function DocView({ id }: { id: string }) {
         <button type="button" aria-pressed={mode === 'rich'} onClick={() => setMode('rich')}>
           Formatted
         </button>
-        <button type="button" aria-pressed={mode === 'raw'} onClick={() => void flush().then(() => latest.current && setMode('raw'))}>
+        <button type="button" aria-pressed={mode === 'raw'} onClick={() => void flush().then((ok) => ok && setMode('raw'))}>
           Markdown
         </button>
       </div>

@@ -24,9 +24,43 @@ export const view = signal<View>(fromHash());
 export const openArtifactId = signal<string | null>(artifactFromHash());
 export const sidebarOpen = signal(false);
 
+/**
+ * Asked before an open document is left, so its last edits are saved first: false keeps it open
+ * (its save failed, and the editor says so). Set by the document view while it's open.
+ */
+let leaveGuard: (() => Promise<boolean>) | null = null;
+
+export function setLeaveGuard(guard: () => Promise<boolean>): () => void {
+  leaveGuard = guard;
+  return () => {
+    if (leaveGuard === guard) leaveGuard = null;
+  };
+}
+
+function mayLeave(): Promise<boolean> {
+  return openArtifactId.value === null || !leaveGuard ? Promise.resolve(true) : leaveGuard();
+}
+
+/** The history entry of the open document, to put back if leaving it with Back is refused. */
+let docEntry: { id: string; state: unknown } | null = null;
+
 window.addEventListener('hashchange', () => {
-  view.value = fromHash();
-  openArtifactId.value = artifactFromHash();
+  const v = fromHash();
+  const id = artifactFromHash();
+  const apply = () => {
+    view.value = v;
+    openArtifactId.value = id;
+    if (id !== null) docEntry = { id, state: history.state };
+  };
+  const open = openArtifactId.value;
+  if (open === null || id === open) return apply();
+  // The browser's back or forward left an open document: save it first, and if that fails,
+  // return to it rather than lose the edits.
+  const entry = docEntry;
+  void mayLeave().then((ok) => {
+    if (ok) apply();
+    else if (entry) history.pushState(entry.state, '', `#artifacts/${encodeURIComponent(entry.id)}`);
+  });
 });
 
 /**
@@ -54,15 +88,16 @@ export function openArtifact(id: string): void {
   sidebarOpen.value = false;
   const { edgechatBack: back, edgechatArtifact } = navState();
   const url = `#artifacts/${encodeURIComponent(id)}`;
-  // From one artifact to another (a copy, a conflict copy): replace it, so Back still leads to
-  // the list.
-  if (openArtifactId.value !== null && edgechatArtifact) {
-    history.replaceState({ edgechatBack: back, edgechatArtifact: true } satisfies NavState, '', url);
+  // From one artifact to another (a copy, a conflict copy): replace it, keeping what's behind it,
+  // so Back to artifacts still leads to the list, whether the first was opened from it or a link.
+  if (openArtifactId.value !== null) {
+    history.replaceState({ edgechatBack: back, edgechatArtifact } satisfies NavState, '', url);
   } else {
     history.pushState({ edgechatBack: back && back + 1, edgechatArtifact: true } satisfies NavState, '', url);
   }
   view.value = 'artifacts';
   openArtifactId.value = id;
+  docEntry = { id, state: history.state };
 }
 
 /** Back to the artifacts list from an open artifact. */
@@ -80,6 +115,16 @@ export function closeArtifact(): void {
 
 export function go(v: View): void {
   sidebarOpen.value = false;
+  if (openArtifactId.value === null) return move(v);
+  // Leaving an open document: only once it's saved. Artifacts goes back to the list.
+  void mayLeave().then((ok) => {
+    if (!ok) return;
+    if (v === 'artifacts') closeArtifact();
+    else move(v);
+  });
+}
+
+function move(v: View): void {
   if (v === view.value) return;
   const { edgechatBack } = navState();
   if (v === 'chat') {

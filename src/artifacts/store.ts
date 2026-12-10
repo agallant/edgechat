@@ -1,4 +1,4 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
 
 /**
  * Artifacts: things the person makes (documents now; slides, notebooks and sheets later), kept
@@ -15,20 +15,32 @@ export interface Artifact {
   content: string;
   createdAt: number;
   updatedAt: number;
-  /** Bumped by every save, so a save from a stale copy (another tab) can be caught. */
+  /**
+   * Set by every save from a counter shared by all documents that only goes up, so a save from
+   * a stale copy (another tab) is caught, even after the document was deleted and imported again.
+   */
   rev: number;
 }
 
 interface ArtifactDB extends DBSchema {
   artifacts: { key: string; value: Artifact; indexes: { updatedAt: number } };
+  /** `rev`: the last revision handed out. */
+  meta: { key: string; value: number };
 }
 
 let dbPromise: Promise<IDBPDatabase<ArtifactDB>> | null = null;
 
 function db(): Promise<IDBPDatabase<ArtifactDB>> {
-  dbPromise ??= openDB<ArtifactDB>('edgechat-artifacts', 1, {
-    upgrade(d) {
-      d.createObjectStore('artifacts', { keyPath: 'id' }).createIndex('updatedAt', 'updatedAt');
+  dbPromise ??= openDB<ArtifactDB>('edgechat-artifacts', 2, {
+    async upgrade(d, old, _new, tx) {
+      if (old < 1) d.createObjectStore('artifacts', { keyPath: 'id' }).createIndex('updatedAt', 'updatedAt');
+      if (old < 2) {
+        // Start the shared counter above every revision already handed out.
+        d.createObjectStore('meta');
+        let max = 0;
+        for (const a of await tx.objectStore('artifacts').getAll()) max = Math.max(max, a.rev);
+        await tx.objectStore('meta').put(max, 'rev');
+      }
     },
   });
   return dbPromise;
@@ -50,7 +62,17 @@ export function newDoc(title = 'Untitled document', content = '', now = Date.now
   return { id: crypto.randomUUID(), kind: 'doc', title, content, createdAt: now, updatedAt: now, rev: 0 };
 }
 
-export type SaveResult = { kind: 'saved'; artifact: Artifact } | { kind: 'conflict'; copy: Artifact };
+type Tx = IDBPTransaction<ArtifactDB, ('artifacts' | 'meta')[], 'readwrite'>;
+
+/** The next revision: above every one handed out before, and above `stored` (from before the counter). */
+async function nextRev(tx: Tx, stored = 0): Promise<number> {
+  const meta = tx.objectStore('meta');
+  const rev = Math.max((await meta.get('rev')) ?? 0, stored) + 1;
+  await meta.put(rev, 'rev');
+  return rev;
+}
+
+export type SaveResult = { kind: 'saved'; artifact: Artifact } | { kind: 'conflict'; copy: Artifact; deleted: boolean };
 
 /**
  * Save `a`, which was last read or saved at revision `a.rev`. If the stored copy has moved on
@@ -58,16 +80,19 @@ export type SaveResult = { kind: 'saved'; artifact: Artifact } | { kind: 'confli
  */
 export async function saveArtifact(a: Artifact, now = Date.now()): Promise<SaveResult> {
   if (a.content.length > MAX_CONTENT) throw new Error('This document is too large to save on this device.');
-  const tx = (await db()).transaction('artifacts', 'readwrite');
-  const stored = await tx.store.get(a.id);
+  const tx = (await db()).transaction(['artifacts', 'meta'], 'readwrite');
+  const store = tx.objectStore('artifacts');
+  const stored = await store.get(a.id);
   let result: SaveResult;
-  if (stored && stored.rev !== a.rev) {
-    const copy: Artifact = { ...a, id: crypto.randomUUID(), title: conflictTitle(a.title), createdAt: now, updatedAt: now, rev: 1 };
-    await tx.store.put(copy);
-    result = { kind: 'conflict', copy };
+  // Saved before (rev > 0) but gone now: another tab deleted it, so it isn't brought back.
+  const deleted = !stored && a.rev > 0;
+  if ((stored && stored.rev !== a.rev) || deleted) {
+    const copy: Artifact = { ...a, id: crypto.randomUUID(), title: conflictTitle(a.title), createdAt: now, updatedAt: now, rev: await nextRev(tx) };
+    await store.put(copy);
+    result = { kind: 'conflict', copy, deleted };
   } else {
-    const saved: Artifact = { ...a, title: cleanTitle(a.title), updatedAt: now, rev: a.rev + 1 };
-    await tx.store.put(saved);
+    const saved: Artifact = { ...a, title: cleanTitle(a.title), updatedAt: now, rev: await nextRev(tx, stored?.rev) };
+    await store.put(saved);
     result = { kind: 'saved', artifact: saved };
   }
   await tx.done;
@@ -109,8 +134,11 @@ export function excerpt(markdown: string): string {
   return code.slice(0, 120) || 'Empty';
 }
 
+const CONFLICT = ' (conflict copy)';
+
+/** The title with " (conflict copy)" after it, shortened first so the suffix always fits. */
 function conflictTitle(title: string): string {
-  return cleanTitle(`${cleanTitle(title)} (conflict copy)`);
+  return `${cleanTitle(title).slice(0, MAX_TITLE - CONFLICT.length).trimEnd()}${CONFLICT}`;
 }
 
 // ---- Backup ----
@@ -153,27 +181,17 @@ export function parseArtifacts(value: unknown): ArtifactExport[] {
 
 /** Add artifacts from a backup, keeping the newer copy when an id is already here. */
 export async function importArtifacts(items: ArtifactExport[]): Promise<number> {
-  const tx = (await db()).transaction('artifacts', 'readwrite');
+  const tx = (await db()).transaction(['artifacts', 'meta'], 'readwrite');
+  const store = tx.objectStore('artifacts');
   let added = 0;
   for (const a of items) {
-    const existing = await tx.store.get(a.id);
+    const existing = await store.get(a.id);
     if (existing && existing.updatedAt >= a.updatedAt) continue;
-    await tx.store.put({ ...a, rev: freshRev(existing?.rev) });
+    await store.put({ ...a, rev: await nextRev(tx, existing?.rev) });
     added++;
   }
   await tx.done;
   return added;
-}
-
-/**
- * A revision for an imported copy that no open editor can hold, even one opened before the
- * document was deleted and imported again, so a stale tab's save becomes a conflict copy.
- */
-function freshRev(old: number | undefined): number {
-  let rev: number;
-  do rev = Math.floor(Math.random() * 2 ** 48) + 1;
-  while (rev === old || rev === (old ?? 0) + 1);
-  return rev;
 }
 
 export async function clearArtifacts(): Promise<void> {
