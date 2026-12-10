@@ -171,8 +171,10 @@ export async function createEditor(root: HTMLElement, markdown: string, onChange
         let before = md(doc.cut(0, from));
         if (inline && $from.parentOffset === 0 && before) before += '\n\n';
         // Only a document that is one empty paragraph is replaced whole: a divider or an image
-        // has no text, but it stays.
-        const whole = doc.childCount === 1 && !!doc.firstChild?.isTextblock && !doc.textContent.trim();
+        // has no text, but it stays (an inline image is a child of its paragraph, so "empty"
+        // means no children at all).
+        const only = doc.childCount === 1 ? doc.firstChild : null;
+        const whole = !!only?.isTextblock && only.childCount === 0;
         return {
           ctx: { before, selected: from === to ? '' : md(doc.cut(from, to)), after: md(doc.cut(to)), inline },
           anchor: { doc, from, to, whole },
@@ -203,7 +205,8 @@ export async function createEditor(root: HTMLElement, markdown: string, onChange
           // A new paragraph after the current block, or in place of an empty one.
           const $pos = state.doc.resolve(anchor.from);
           const block = $pos.depth >= 1 ? $pos.node(1) : null;
-          if (block && !block.textContent.trim()) {
+          // Only a block with nothing in it is replaced: one holding just an image has no text.
+          if (block?.isTextblock && block.childCount === 0) {
             tr.replaceWith($pos.before(1), $pos.after(1), parsed.content);
           } else {
             tr.insert($pos.depth >= 1 ? $pos.after(1) : anchor.from, parsed.content);
