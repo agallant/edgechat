@@ -107,8 +107,11 @@ describe('reply recovery', () => {
     await vi.waitFor(() => expect(push).not.toBeNull());
     push!('Alexander');
     const { draftIds, readDraft } = await import('../src/chat/draft');
-    // Written straight away the first time, then at most once a second.
-    await vi.waitFor(() => expect(readDraft(draftIds()[0]!)?.message.content).toBe('Alexander'));
+    // Written at most once a second, so the first word can take up to a second to land (an
+    // earlier update, such as the empty reply, may have used that second's write).
+    await vi.waitFor(() => expect(readDraft(draftIds()[0]!)?.message.content).toBe('Alexander'), {
+      timeout: 3000,
+    });
     done!();
     await sent;
     // Gone once the finished reply is stored with its chat.
