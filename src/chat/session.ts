@@ -1,5 +1,6 @@
 import { computed, signal } from '@preact/signals';
-import { engine, generate, interrupt, loadedModel } from '../llm/engine';
+import { allowances, budgetScale, contextCap, lowerBudget, sourceChars } from '../llm/budget';
+import { caps, engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
 import { excerptAnswer, withContext } from '../onebox/prompt';
 import { route, runTool, TOOL_LABELS, type Route } from '../onebox/router';
@@ -8,12 +9,13 @@ import { searchWikipedia } from '../onebox/wikipedia';
 import { detectNotesQuery } from '../notes/intent';
 import { notes, searchNotes } from '../notes/notes';
 import { settings } from '../settings';
-import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft } from './draft';
+import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft, writeDraft } from './draft';
 import {
   appendMessage,
   clearConversations,
   deleteConversation,
   exportFile,
+  getConversation,
   listConversations,
   saveConversation,
   titleFrom,
@@ -96,6 +98,8 @@ export async function loadConversations(): Promise<void> {
   }
 }
 
+export const SHORTER = 'EdgeChat will give this model less of the chat at a time on this device from now on.';
+
 export const CUT_OFF =
   'EdgeChat closed before this reply finished. If that keeps happening, the device may be running ' +
   'low on memory: try a smaller model or a new chat.';
@@ -117,8 +121,21 @@ async function recoverReply(id: string): Promise<void> {
   const cid = draft.conversationId;
   const meta = { ...draft.message.meta };
   delete meta.status;
-  const note = [meta.note, CUT_OFF].filter(Boolean).join(' ');
-  const reply: ChatMessage = { ...draft.message, meta: { ...meta, interrupted: true, note } };
+  // Cut off while the model was writing, and not by the page closing: most likely the tab ran
+  // out of memory, so this model gets shorter prompts on this device from now on. Counted once,
+  // even if the draft has to wait for another try.
+  const model = meta.model;
+  let lowered = false;
+  if (typeof model === 'string' && model !== '' && !draft.notACrash && (await stillMissing(cid, id))) {
+    const before = budgetScale(model);
+    lowered = lowerBudget(model) < before;
+    writeDraft(cid, draft.message, { savedAt: draft.savedAt, notACrash: true });
+  }
+  // A finished reply whose chat just failed to save comes back as it was.
+  const note = [meta.note, CUT_OFF, lowered ? SHORTER : ''].filter(Boolean).join(' ');
+  const reply: ChatMessage = draft.complete
+    ? { ...draft.message, meta }
+    : { ...draft.message, meta: { ...meta, interrupted: true, note } };
   // This tab has changed the chat since it started (a message sent, a save that failed, a
   // delete): its copy in memory is the newest, so the reply goes there.
   if (latestOp.has(cid) || failed.value.has(cid)) return recoverInMemory(id, cid, reply, draft.savedAt);
@@ -142,6 +159,16 @@ async function recoverReply(id: string): Promise<void> {
   const others = conversations.value.filter((c) => c.id !== cid);
   conversations.value = [stored, ...others].sort((x, y) => y.updatedAt - x.updatedAt);
   clearDraft(id);
+}
+
+/**
+ * Whether reply `id` is still missing from chat `cid`. A draft left over from a reply that was
+ * stored after all, or from a chat that was deleted, says nothing about memory: it's just dropped.
+ */
+async function stillMissing(cid: string, id: string): Promise<boolean> {
+  const local = latestOp.has(cid) || failed.value.has(cid);
+  const c = local ? conversations.value.find((x) => x.id === cid) : await getConversation(cid).catch(() => undefined);
+  return !!c && !c.messages.some((m) => m.id === id);
 }
 
 function recoverInMemory(id: string, cid: string, reply: ChatMessage, at: number): void {
@@ -281,9 +308,11 @@ export async function send(text: string): Promise<void> {
   const reply = message('assistant', '');
   const lock = holdReplyLock(reply.id);
   const draft = new DraftWriter(id, 1000, lock.ready);
-  const show = (m: ChatMessage) => {
+  const show = (m: ChatMessage, now = false): Promise<void> => {
     streaming.value = { conversationId: id, message: m };
+    if (now) return draft.updateNow(m);
     draft.update(m);
+    return Promise.resolve();
   };
   const s = settings.value;
   const routed = route(content, s.tools);
@@ -337,7 +366,7 @@ export async function send(text: string): Promise<void> {
       const notice = reply.meta?.note;
       await answerWithLookup(reply, lookup.query, convo.messages, show, control.signal, notice);
     } else if (engine.value.kind === 'ready') {
-      await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show);
+      await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show, control.signal);
     } else {
       reply.content = engine.value.kind === 'loading' ? `Your model is still loading. ${NO_MODEL}` : NO_MODEL;
     }
@@ -351,7 +380,9 @@ export async function send(text: string): Promise<void> {
   function finish(): void {
     if (replyControl === control) replyControl = null;
     streaming.value = null;
-    draft.close();
+    // Kept, marked as finished, until the reply is stored: a reload before then restores it
+    // without counting it as a crash.
+    draft.finish(reply);
     const latest = conversations.value.find((c) => c.id === id);
     // The chat may have been deleted while the reply was being written.
     if (!latest) {
@@ -365,6 +396,8 @@ export async function send(text: string): Promise<void> {
       .finally(lock.release);
   }
 }
+
+export const MODEL_CHANGED = 'The model changed before this reply started. Send your message again to use the new one.';
 
 const NO_NOTES_MATCH = 'Nothing in your notes matched this question.';
 
@@ -386,7 +419,7 @@ async function answerWithLookup(
   reply: ChatMessage,
   query: string,
   history: ChatMessage[],
-  show: (m: ChatMessage) => void,
+  show: (m: ChatMessage, now?: boolean) => Promise<void>,
   signal: AbortSignal,
   /** Said before anything from Wikipedia, e.g. that nothing in your notes matched. */
   notice?: string,
@@ -414,7 +447,7 @@ async function answerFromContext(
   ctx: RetrievedContext | null,
   meta: MessageMeta,
   history: ChatMessage[],
-  show: (m: ChatMessage) => void,
+  show: (m: ChatMessage, now?: boolean) => Promise<void>,
   signal: AbortSignal,
 ): Promise<void> {
   if (engine.value.kind !== 'ready') {
@@ -436,32 +469,60 @@ async function answerFromContext(
   const turns = toTurns(settings.value.systemPrompt, history);
   // Answering from sources wants precision more than variety, and must be free to copy from them.
   const sampling = { temperature: Math.min(settings.value.temperature, 0.3), repetitionPenalty: 1 };
-  await answerWithModel(reply, ctx ? withContext(turns, [ctx]) : turns, show, sampling);
+  await answerWithModel(reply, ctx ? withContext(turns, [ctx], sourceChars(budget().prompt)) : turns, show, signal, sampling);
+}
+
+/** Tokens the loaded model's prompt and reply may use on this device (0 when no model is loaded). */
+function budget(): { prompt: number; reply: number } {
+  const state = engine.value;
+  if (state.kind !== 'ready') return { prompt: 0, reply: 0 };
+  return allowances({
+    contextLimit: state.contextLimit,
+    cap: contextCap(caps.value, state.backend),
+    maxNewTokens: settings.value.maxNewTokens,
+    scale: budgetScale(modelName()),
+  });
+}
+
+/** The loaded model as replies name it, which is also what its prompt size is kept under. */
+function modelName(): string {
+  const state = engine.value;
+  return loadedModel.value?.name ?? (state.kind === 'ready' ? state.modelId : '');
 }
 
 async function answerWithModel(
   reply: ChatMessage,
   turns: ChatTurn[],
-  show: (m: ChatMessage) => void,
+  show: (m: ChatMessage, now?: boolean) => Promise<void>,
+  signal: AbortSignal,
   sampling: { temperature?: number; repetitionPenalty?: number } = {},
 ): Promise<void> {
   const state = engine.value;
   if (state.kind !== 'ready') return;
   const s = settings.value;
-  const model = loadedModel.value?.name ?? state.modelId;
+  const model = modelName();
   const base = { ...reply.meta, model };
   reply.meta = base;
-  const contextTokens = Math.max(512, Math.min(state.contextLimit, 4096) - s.maxNewTokens);
+  const { prompt: contextTokens, reply: maxNewTokens } = budget();
+  // Written to the draft right away, before the prompt is read, the step most likely to run out
+  // of memory, so a crash there counts against this model.
+  // Waits for the write (the reply's lock may still be on its way), since reading the prompt
+  // can crash the page.
+  await show({ ...reply, meta: { ...base, status: streaming.peek()?.message.meta?.status } }, true);
+  // Things may have moved on during that wait: Stop pressed (the request isn't queued yet, so
+  // interrupting can't reach it), or another model picked, which this budget isn't for.
+  if (signal.aborted) throw new Stopped();
+  if (engine.value !== state) throw new Error(MODEL_CHANGED);
   try {
     const result = await generate(
       turns,
       {
-        maxNewTokens: s.maxNewTokens,
+        maxNewTokens,
         temperature: sampling.temperature ?? s.temperature,
         repetitionPenalty: sampling.repetitionPenalty,
         contextTokens,
       },
-      (partial) => show({ ...reply, content: partial, meta: base }),
+      (partial) => void show({ ...reply, content: partial, meta: base }),
     );
     reply.content = result.text.trim();
     reply.meta = { ...base, tokens: result.tokens, seconds: result.seconds, interrupted: result.interrupted };

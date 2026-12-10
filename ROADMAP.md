@@ -10,10 +10,9 @@ The iPad crash showed how close a browser tab can run to its memory limit. Safar
 published, varies by device and can't be measured from the page, so these cap what EdgeChat asks
 for rather than trying to detect the limit.
 
-- **A prompt budget per device and model**: before generating, trim the oldest turns and shorten
-  source passages so the prompt stays within a size chosen for the device (lower on phones and
-  tablets, lower on the CPU path) and the model. A reply that's cut off by a crash lowers the
-  budget for that model on that device.
+- ~~A prompt budget per device and model~~ (done): the prompt is capped by device and backend,
+  source passages are shortened to fit, and a reply cut off by a crash lowers the cap for that
+  model on that device.
 - **Free the notes model when it isn't in use**: notes search runs its embedding model in a
   second worker, separate from the chat model (a question waits at most two seconds for it before
   searching by keywords). Stop that worker after a minute or so without use, so its runtime and

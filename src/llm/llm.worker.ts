@@ -206,6 +206,13 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   try {
     // The chat template can throw (some templates reject unusual turn orders), so it runs in here too.
     const { messages, dropped } = fitToBudget(req.messages, req.options.contextTokens, countTokens);
+    // The system prompt and the latest message are always kept: if they alone are too long, say
+    // so rather than read a prompt this device may not have the memory for.
+    const size = countTokens(messages);
+    if (size > req.options.contextTokens) {
+      post({ type: 'generate-error', id: req.id, message: tooLong(size, req.options.contextTokens) });
+      return;
+    }
     const inputs = tok.apply_chat_template(messages, {
       add_generation_prompt: true,
       return_dict: true,
@@ -316,3 +323,10 @@ self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
       else if (req.type === 'embed') post({ type: 'embed-error', id: req.id, message: errorMessage(err) });
     });
 });
+
+function tooLong(size: number, limit: number): string {
+  return (
+    `That message is too long for this model on this device: about ${size.toLocaleString('en-US')} tokens, ` +
+    `and it can read ${limit.toLocaleString('en-US')} at a time here. Try a shorter message, or send it in parts.`
+  );
+}
