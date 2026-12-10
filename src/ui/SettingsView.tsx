@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { exportArtifacts, importBackup } from '../artifacts/artifacts';
 import { reduced, resetBudget } from '../llm/budget';
+import { systemPromptFor } from '../chat/active-prompt';
 import { announceImport, exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
 import { exportNotes, importNotes } from '../notes/notes';
@@ -110,16 +111,43 @@ export function SettingsView() {
     <Page title="Settings">
       <section class="panel" aria-labelledby="set-model">
         <h2 id="set-model">Assistant</h2>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={s.systemPromptOn}
+            onChange={(e) => updateSettings({ systemPromptOn: e.currentTarget.checked })}
+          />
+          <span>
+            Use a system prompt
+            <small>
+              Instructions the model reads before every message. Off, it gets only your chat (writing help still gets
+              the formatting rules its suggestions need).
+            </small>
+          </span>
+        </label>
         <label class="field">
           <span>System prompt</span>
           <textarea
-            rows={4}
+            rows={9}
             value={s.systemPrompt}
+            disabled={!s.systemPromptOn}
+            aria-describedby="prompt-help"
             onChange={(e) => updateSettings({ systemPrompt: e.currentTarget.value })}
           />
         </label>
+        <p class="hint" id="prompt-help">
+          <code>{'{date}'}</code>, <code>{'{task}'}</code> and <code>{'{resources}'}</code> are filled in for each request:
+          today’s date, whether you’re chatting or writing a document, and the sources and smart answers turned on
+          below. Keep it short: small models follow a few plain sentences best, and it’s read with every message.
+        </p>
+        {s.systemPromptOn && (
+          <details class="prompt-preview">
+            <summary>What the model reads in a chat</summary>
+            <pre>{systemPromptFor('chat') || '(nothing)'}</pre>
+          </details>
+        )}
         {s.systemPrompt !== DEFAULT_SYSTEM_PROMPT && (
-          <button type="button" class="link-btn" onClick={() => updateSettings({ systemPrompt: DEFAULT_SYSTEM_PROMPT })}>
+          <button type="button" class="link-btn" onClick={() => updateSettings({ systemPrompt: DEFAULT_SYSTEM_PROMPT, systemPromptOn: true })}>
             Reset to default
           </button>
         )}

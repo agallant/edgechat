@@ -1,7 +1,8 @@
 import { allowances, budgetScale, contextCap } from '../llm/budget';
 import { caps, engine, generate, generating, loadedModel, type GenerationResult } from '../llm/engine';
 import type { ChatTurn, GenerationOptions } from '../llm/protocol';
-import { buildRequest, checkOutput, cleanOutput, joinContinuation, textRoom, type WriteAction, type WriteContext } from './suggest';
+import { systemPromptFor } from '../chat/active-prompt';
+import { buildRequest, checkOutput, systemChars, cleanOutput, joinContinuation, textRoom, type WriteAction, type WriteContext } from './suggest';
 
 export type SuggestResult =
   | { kind: 'ok'; text: string; inline: boolean }
@@ -35,10 +36,11 @@ export async function suggest(action: WriteAction, ctx: WriteContext, run: Gener
   const own = new AbortController();
   current?.abort();
   current = own;
+  const system = systemPromptFor('writing');
   try {
     for (const narrow of [false, true]) {
       // The reply a request wants depends on the whole selection, so size it before any cut.
-      const probe = buildRequest(action, ctx, Infinity, narrow);
+      const probe = buildRequest(action, ctx, Infinity, narrow, system);
       const { prompt, reply } = allowances({
         contextLimit: state.contextLimit,
         cap: contextCap(caps.value, state.backend),
@@ -48,8 +50,8 @@ export async function suggest(action: WriteAction, ctx: WriteContext, run: Gener
       // About three characters a token, as for retrieved passages. A rewrite replaces the whole
       // selection, so the model must read all of it: a selection that doesn't fit isn't sent.
       const chars = prompt * 3;
-      if ((action === 'rewrite' || action === 'shorten') && ctx.selected.trim().length > textRoom(chars)) return { kind: 'too-long' };
-      const req = buildRequest(action, ctx, chars, narrow);
+      if ((action === 'rewrite' || action === 'shorten') && ctx.selected.trim().length > textRoom(chars - systemChars(system))) return { kind: 'too-long' };
+      const req = buildRequest(action, ctx, chars, narrow, system);
       const maxNewTokens = Math.min(req.maxNewTokens, reply);
       const result = await run(req.turns, { maxNewTokens, temperature: req.temperature, contextTokens: prompt }, () => {}, own.signal);
       if (result.interrupted || own.signal.aborted) return { kind: 'cancelled' };

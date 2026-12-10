@@ -9,6 +9,7 @@ import { searchWikipedia } from '../onebox/wikipedia';
 import { detectNotesQuery } from '../notes/intent';
 import { notes, searchNotes } from '../notes/notes';
 import { settings } from '../settings';
+import { systemPromptFor } from './active-prompt';
 import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft, writeDraft } from './draft';
 import {
   appendMessage,
@@ -494,7 +495,7 @@ export async function send(text: string): Promise<void> {
       const notice = reply.meta?.note;
       await answerWithLookup(reply, lookup.query, convo.messages, show, control.signal, notice);
     } else if (engine.value.kind === 'ready') {
-      await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show, control.signal);
+      await answerWithModel(reply, toTurns(systemPromptFor('chat'), convo.messages), show, control.signal);
     } else {
       reply.content = engine.value.kind === 'loading' ? `Your model is still loading. ${NO_MODEL}` : NO_MODEL;
     }
@@ -594,7 +595,7 @@ async function answerFromContext(
     .join(' ');
   reply.meta = note ? { ...meta, note } : meta;
   show({ ...reply, meta: { ...reply.meta, status: 'Writing an answer from the sources…' } });
-  const turns = toTurns(settings.value.systemPrompt, history);
+  const turns = toTurns(systemPromptFor('chat'), history);
   // Answering from sources wants precision more than variety, and must be free to copy from them.
   const sampling = { temperature: Math.min(settings.value.temperature, 0.3), repetitionPenalty: 1 };
   await answerWithModel(reply, ctx ? withContext(turns, [ctx], sourceChars(budget().prompt)) : turns, show, signal, sampling);
