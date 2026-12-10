@@ -5,13 +5,15 @@ import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from '
  * on the device in their own IndexedDB database, apart from the chats.
  */
 
-export type ArtifactKind = 'doc';
+export type ArtifactKind = 'doc' | 'slides';
+
+const KINDS: readonly ArtifactKind[] = ['doc', 'slides'];
 
 export interface Artifact {
   id: string;
   kind: ArtifactKind;
   title: string;
-  /** The document as Markdown. */
+  /** Markdown: a document, or a Marp deck for slides. */
   content: string;
   createdAt: number;
   updatedAt: number;
@@ -58,8 +60,8 @@ export async function getArtifact(id: string): Promise<Artifact | undefined> {
   return (await db()).get('artifacts', id);
 }
 
-export function newDoc(title = 'Untitled document', content = '', now = Date.now()): Artifact {
-  return { id: crypto.randomUUID(), kind: 'doc', title, content, createdAt: now, updatedAt: now, rev: 0 };
+export function newDoc(title = 'Untitled document', content = '', now = Date.now(), kind: ArtifactKind = 'doc'): Artifact {
+  return { id: crypto.randomUUID(), kind, title, content, createdAt: now, updatedAt: now, rev: 0 };
 }
 
 type Tx = IDBPTransaction<ArtifactDB, ('artifacts' | 'meta')[], 'readwrite'>;
@@ -169,7 +171,7 @@ export function parseArtifacts(value: unknown): ArtifactExport[] {
         typeof a.id === 'string' &&
         a.id.length > 0 &&
         a.id.length <= 100 &&
-        a.kind === 'doc' &&
+        KINDS.includes(a.kind) &&
         typeof a.title === 'string' &&
         typeof a.content === 'string' &&
         a.content.length <= MAX_CONTENT &&

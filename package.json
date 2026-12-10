@@ -13,14 +13,17 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
+    "@marp-team/marpit": "^3.2.3",
     "@milkdown/kit": "^7.25.0",
     "@preact/signals": "^2.11.4",
     "idb": "^8.0.4",
+    "markdown-it": "^14.3.3",
     "preact": "^11.3.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@preact/preset-vite": "^2.10.6",
+    "@types/markdown-it": "^14.2.0",
     "eslint": "^10.16.0",
     "fake-indexeddb": "^6.2.9",
     "globals": "^17.15.0",

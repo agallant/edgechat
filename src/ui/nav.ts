@@ -122,7 +122,7 @@ export function openArtifact(id: string): void {
   const { edgechatBack: back, edgechatArtifact } = navState();
   const open = openArtifactId.value;
   const url = docHash(id);
-  // From one artifact to another (a copy, a conflict copy): replace it, keeping what's behind it,
+  // From one artifact to another (a copy, a conflict copy, slides made from a document): replace it, keeping what's behind it,
   // so Back to artifacts still leads to the list, whether the first was opened from it or a link.
   if (open !== null && location.hash === docHash(open)) {
     history.replaceState({ edgechatBack: back, edgechatArtifact } satisfies NavState, '', url);
