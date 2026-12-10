@@ -114,7 +114,21 @@ export const CUT_OFF =
  * reply, is dropped.
  */
 async function recoverReplies(): Promise<void> {
+  restored = null;
   for (const id of draftIds()) await ifLeftBehind(id, () => recoverReply(id)).catch(() => undefined);
+  // Open the chat whose reply was cut off, so the person lands where they were rather than on
+  // an empty screen, unless they've opened a chat or started a new one meanwhile.
+  const cid = (restored as { cid: string } | null)?.cid;
+  restored = null;
+  if (cid && navigations === 0 && activeId.value === null && conversations.value.some((c) => c.id === cid)) activeId.value = cid;
+}
+
+/** The chat of the latest cut-off reply put back by this round of recovery. */
+let restored: { cid: string; at: number } | null = null;
+
+function noteRestored(cid: string, reply: ChatMessage, at: number): void {
+  if (!reply.meta?.interrupted) return;
+  if (!restored || at > restored.at) restored = { cid, at };
 }
 
 async function recoverReply(id: string): Promise<void> {
@@ -160,6 +174,9 @@ async function recoverReply(id: string): Promise<void> {
   if ((latestOp.get(cid) ?? 0) > opsBefore) return recoverInMemory(id, cid, reply, draft.savedAt);
   const others = conversations.value.filter((c) => c.id !== cid);
   conversations.value = [stored, ...others].sort((x, y) => y.updatedAt - x.updatedAt);
+  // Only when it was this draft that went in, not a copy of the reply stored before the page closed.
+  const put = stored.messages.find((m) => m.id === id);
+  if (put) noteRestored(cid, put, draft.savedAt);
   clearDraft(id);
   announce({ type: 'changed', id: cid });
 }
@@ -181,6 +198,7 @@ function recoverInMemory(id: string, cid: string, reply: ChatMessage, at: number
   // The finished reply is here (its save may have failed): the draft stays until it's stored.
   if (current.messages.some((m) => m.id === id)) return;
   // Kept until the chat with the reply is stored, so a failed save can try again next time.
+  noteRestored(cid, reply, at);
   save(withMessage(current, reply, at)).then(() => clearDraft(id), () => undefined);
 }
 
@@ -310,9 +328,18 @@ export async function onTabMessage(m: TabMessage): Promise<void> {
   }
 }
 
+/** The person's own moves between chats since the app opened; recovery never overrides one. */
+let navigations = 0;
+
 export function newChat(): void {
+  navigations++;
   if (streaming.value) cancelReply();
   activeId.value = null;
+}
+
+export function openConversation(id: string): void {
+  navigations++;
+  activeId.value = id;
 }
 
 export async function removeConversation(id: string): Promise<void> {
