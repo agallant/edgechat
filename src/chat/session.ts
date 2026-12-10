@@ -366,7 +366,7 @@ export async function send(text: string): Promise<void> {
       const notice = reply.meta?.note;
       await answerWithLookup(reply, lookup.query, convo.messages, show, control.signal, notice);
     } else if (engine.value.kind === 'ready') {
-      await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show);
+      await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show, control.signal);
     } else {
       reply.content = engine.value.kind === 'loading' ? `Your model is still loading. ${NO_MODEL}` : NO_MODEL;
     }
@@ -396,6 +396,8 @@ export async function send(text: string): Promise<void> {
       .finally(lock.release);
   }
 }
+
+export const MODEL_CHANGED = 'The model changed before this reply started. Send your message again to use the new one.';
 
 const NO_NOTES_MATCH = 'Nothing in your notes matched this question.';
 
@@ -467,7 +469,7 @@ async function answerFromContext(
   const turns = toTurns(settings.value.systemPrompt, history);
   // Answering from sources wants precision more than variety, and must be free to copy from them.
   const sampling = { temperature: Math.min(settings.value.temperature, 0.3), repetitionPenalty: 1 };
-  await answerWithModel(reply, ctx ? withContext(turns, [ctx], sourceChars(budget().prompt)) : turns, show, sampling);
+  await answerWithModel(reply, ctx ? withContext(turns, [ctx], sourceChars(budget().prompt)) : turns, show, signal, sampling);
 }
 
 /** Tokens the loaded model's prompt and reply may use on this device (0 when no model is loaded). */
@@ -492,6 +494,7 @@ async function answerWithModel(
   reply: ChatMessage,
   turns: ChatTurn[],
   show: (m: ChatMessage, now?: boolean) => Promise<void>,
+  signal: AbortSignal,
   sampling: { temperature?: number; repetitionPenalty?: number } = {},
 ): Promise<void> {
   const state = engine.value;
@@ -506,6 +509,10 @@ async function answerWithModel(
   // Waits for the write (the reply's lock may still be on its way), since reading the prompt
   // can crash the page.
   await show({ ...reply, meta: { ...base, status: streaming.peek()?.message.meta?.status } }, true);
+  // Things may have moved on during that wait: Stop pressed (the request isn't queued yet, so
+  // interrupting can't reach it), or another model picked, which this budget isn't for.
+  if (signal.aborted) throw new Stopped();
+  if (engine.value !== state) throw new Error(MODEL_CHANGED);
   try {
     const result = await generate(
       turns,
