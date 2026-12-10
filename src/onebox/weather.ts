@@ -132,6 +132,15 @@ function matchesQualifier(r: GeoHit, qualifier: string): boolean {
   return fields.some((f) => f === q || (q.length > 3 && f.startsWith(q)));
 }
 
+/** The country a region qualifier lies in: "BC" → CA, "Maine" → US, "UK" → GB. */
+function regionCountry(qualifier: string): string | undefined {
+  const q = qualifier.toLowerCase().replace(/\./g, '').trim();
+  if (q in CA_PROVINCES || Object.values(CA_PROVINCES).includes(q)) return 'CA';
+  if (q in US_STATES || STATE_NAMES.has(q) || q === 'us' || q === 'usa') return 'US';
+  if (q === 'uk') return 'GB';
+  return undefined;
+}
+
 function placeLabel(r: GeoHit): string {
   return [r.name, r.admin1 && r.admin1 !== r.name ? r.admin1 : null, r.country].filter(Boolean).join(', ');
 }
@@ -335,6 +344,11 @@ async function lookup(asked: string, postal = false, countryCode?: string): Prom
   } else if (qualifiers.length) {
     // "Portland, OR, USA": every qualifier must match the same candidate.
     const matches = (data.results ?? []).filter((hit) => qualifiers.every((q) => matchesQualifier(hit, q)));
+    // A small place can rank past the first 20 worldwide ("Georgetown, Prince Edward Island"):
+    // search again within the country the region names. Only on a miss, so "Tbilisi, Georgia"
+    // and "Delhi, IN" still find theirs first.
+    const country = countryCode ? undefined : qualifiers.map(regionCountry).find(Boolean);
+    if (!matches.length && country) return lookup(asked, postal, country);
     // Prefer places with exactly the name asked for over fuzzy matches ("Springfield Gardens").
     const exact = matches.filter((hit) => hit.name.toLowerCase() === query.toLowerCase());
     const pool = exact.length ? exact : matches;

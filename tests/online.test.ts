@@ -257,6 +257,21 @@ describe('weather', () => {
     expect((await geocode('Charlottetown Prince Edward Island'))?.latitude).toBe(46.24);
   });
 
+  it('searches within the country when a small place ranks past the first results', async () => {
+    const pei = { name: 'Georgetown', latitude: 46.18, longitude: -62.53, country: 'Canada', country_code: 'CA', admin1: 'Prince Edward Island' };
+    const guyana = { name: 'Georgetown', latitude: 6.8, longitude: -58.16, country: 'Guyana', country_code: 'GY', admin1: 'Demerara-Mahaica' };
+    const calls = mockFetch({
+      'geocoding-api': (url: string) =>
+        Response.json({ results: new URL(url).searchParams.get('countryCode') === 'CA' ? [pei] : [guyana] }),
+    });
+    expect((await geocode('Georgetown Prince Edward Island'))?.latitude).toBe(46.18);
+    expect(calls.at(-1)).toContain('countryCode=CA');
+    // No retry when the region names no country.
+    const before = calls.length;
+    expect(await geocode('Georgetown, Narnia')).toBeNull();
+    expect(calls.length - before).toBe(1);
+  });
+
   it('prefers a place with the whole name to a fuzzy match on the split', async () => {
     geocoder();
     expect((await geocode('east washington'))?.latitude).toBe(40.17);
