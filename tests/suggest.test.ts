@@ -198,6 +198,17 @@ describe('review fixes', () => {
     expect(markdownProblem('> ```\n> code\n> ```')).toBeNull();
   });
 
+  it("doesn't let a list marker or another container close an outer fence", () => {
+    expect(markdownProblem('```\n- ```\nHello.')).toBe('unclosed code block');
+    expect(markdownProblem('```\n> ```\nHello.')).toBe('unclosed code block');
+    expect(markdownProblem('```\n    ```\nHello.')).toBe('unclosed code block');
+    expect(markdownProblem('```\n- item\n```')).toBeNull();
+    expect(markdownProblem('Intro\n\n    ```\n```\ncode')).toBe('unclosed code block');
+    expect(markdownProblem('Intro\n\n    ```\n    indented code')).toBe('unclosed code block');
+    expect(markdownProblem('- Item\n\n    ```js\n    const x = 1;\n    ```')).toBeNull();
+    expect(markdownProblem('- Item\n\n  ```\n  code\n  ```')).toBeNull();
+  });
+
   it('keeps an inline rewrite to one block', () => {
     const within = ctx({ selected: '## A sufficiently long section heading', inline: true });
     expect(checkOutput('## A clearer section heading\nAdditional explanation here.', 'rewrite', within).ok).toBe(false);

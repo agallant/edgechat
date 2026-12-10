@@ -232,20 +232,45 @@ export function loops(text: string): boolean {
   return false;
 }
 
+/**
+ * Whether a code fence is left open. A fence can sit inside a list item or a quote, so indent and
+ * container markers before it count. A closing fence starts no list item, sits in as many quotes
+ * as its opener, and closes a top-level fence only at the top level (0 to 3 spaces): inside a code
+ * block, "- ```" is just text. A fence indented four or more spaces with no marker on its line is
+ * read both ways (inside a list item it's a fence, elsewhere it's indented code), and a reply is
+ * rejected if either reading leaves a block open: stricter than Markdown, which can only reject a
+ * reply, never let a broken one through.
+ */
+function unclosedFence(text: string, deepIsFence: boolean): boolean {
+  let open: { char: string; len: number; quotes: number; nested: boolean } | null = null;
+  for (const line of text.split('\n')) {
+    const m = /^([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[ \t>]*)(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!m) continue;
+    const prefix = m[1] ?? '';
+    const run = m[2] ?? '';
+    const list = /[-*+]|\d+[.)]/.test(prefix);
+    const quotes = prefix.split('>').length - 1;
+    const deep = !list && !quotes && prefix.length > 3;
+    if (deep && !deepIsFence) continue;
+    if (!open) {
+      open = { char: run[0] ?? '`', len: run.length, quotes, nested: list || quotes > 0 || deep };
+    } else if (
+      run[0] === open.char &&
+      run.length >= open.len &&
+      !(m[3] ?? '').trim() &&
+      !list &&
+      quotes === open.quotes &&
+      (open.nested || prefix.length <= 3)
+    ) {
+      open = null;
+    }
+  }
+  return open !== null;
+}
+
 /** Markdown structure every suggestion must keep: closed code fences and closed links. */
 export function markdownProblem(text: string): string | null {
-  // A fence closes only with the same character, at least as many of them, and nothing after.
-  // It can sit inside a list item or a quote, so any indent and container markers before it
-  // count (stricter than Markdown for indented code, which only ever rejects a reply).
-  let open: { char: string; len: number } | null = null;
-  for (const line of text.split('\n')) {
-    const m = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[ \t>]*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (!m) continue;
-    const run = m[1] ?? '';
-    if (!open) open = { char: run[0] ?? '`', len: run.length };
-    else if (run[0] === open.char && run.length >= open.len && !(m[2] ?? '').trim()) open = null;
-  }
-  if (open) return 'unclosed code block';
+  if (unclosedFence(text, true) || unclosedFence(text, false)) return 'unclosed code block';
   if (/\[[^\]\n]*\]\([^)\n]*$/m.test(text) || /\[[^\]\n]*$/m.test(text.replace(/\[[ xX]\]/g, '')))
     return 'unclosed link';
   if (/<\/?(?:script|iframe|style|object|embed|form)\b/i.test(text)) return 'raw HTML';
