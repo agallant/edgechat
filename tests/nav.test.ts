@@ -1,42 +1,10 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { fakeHistory, settle } from './fake-history';
 
-/** A minimal browser history: a stack of entries with state and hash. */
-const entries: { state: unknown; hash: string }[] = [{ state: null, hash: '' }];
-let at = 0;
-const location = {
-  get hash() {
-    return entries[at]?.hash ?? '';
-  },
-  pathname: '/',
-  search: '',
-};
-const history = {
-  get state() {
-    return entries[at]?.state ?? null;
-  },
-  pushState(state: unknown, _t: string, url: string) {
-    entries.splice(at + 1, entries.length, { state, hash: url.startsWith('#') ? url : '' });
-    at++;
-  },
-  replaceState(state: unknown, _t: string, url: string) {
-    entries[at] = { state, hash: url.startsWith('#') ? url : '' };
-  },
-  go(n: number) {
-    at = Math.max(0, Math.min(entries.length - 1, at + n));
-    listeners.forEach((l) => l());
-  },
-  back() {
-    this.go(-1);
-  },
-};
-const listeners: (() => void)[] = [];
-
+const h = fakeHistory();
+const { entries, listeners } = h;
 let nav: typeof import('../src/ui/nav');
-const settle = () => new Promise((r) => setTimeout(r, 0));
 beforeAll(async () => {
-  vi.stubGlobal('location', location);
-  vi.stubGlobal('history', history);
-  vi.stubGlobal('window', { addEventListener: (_: string, l: () => void) => listeners.push(l) });
   nav = await import('../src/ui/nav');
 });
 
@@ -53,7 +21,7 @@ describe('navigation', () => {
     nav.go('settings');
     await settle();
     nav.go('chat');
-    expect(at).toBe(0);
+    expect(h.at).toBe(0);
     expect(location.hash).toBe('');
     expect(nav.view.value).toBe('chat');
   });
@@ -93,13 +61,55 @@ describe('navigation', () => {
     listeners.forEach((l) => l());
     await settle();
     expect(nav.openArtifactId.value).toBe('e');
-    const before = { at, length: entries.length };
+    const before = { at: h.at, length: entries.length };
     // Duplicating it replaces the entry rather than stacking the copy on the original.
     nav.openArtifact('f');
-    expect({ at, length: entries.length }).toEqual(before);
+    expect({ at: h.at, length: entries.length }).toEqual(before);
     nav.closeArtifact();
     expect(location.hash).toBe('#artifacts');
-    expect(at).toBe(before.at);
+    expect(h.at).toBe(before.at);
     expect(nav.openArtifactId.value).toBeNull();
+  });
+
+  it('applies only the latest of several navigations waiting on a save', async () => {
+    nav.go('artifacts');
+    await settle();
+    nav.openArtifact('g');
+    const waiting: (() => void)[] = [];
+    const stop = nav.setLeaveGuard(() => new Promise<boolean>((r) => waiting.push(() => r(true))));
+    // Notes is picked while the save runs, then the browser's back button.
+    nav.go('notes');
+    history.back();
+    await settle();
+    waiting.forEach((done) => done());
+    await settle();
+    // Back came last, so it wins: the list, with the URL to match.
+    expect(nav.view.value).toBe('artifacts');
+    expect(nav.openArtifactId.value).toBeNull();
+    expect(location.hash).toBe('#artifacts');
+    stop();
+  });
+
+  it('opens the conflict copy over the list when leaving with Back makes one', async () => {
+    nav.openArtifact('h');
+    let conflict = true;
+    const stop = nav.setLeaveGuard(() => {
+      if (!conflict) return Promise.resolve(true);
+      // As the document view does: the save hit a conflict, so the copy opens in its place.
+      conflict = false;
+      nav.openArtifact('h-copy');
+      return Promise.resolve(false);
+    });
+    history.back();
+    await settle();
+    expect(nav.openArtifactId.value).toBe('h-copy');
+    expect(location.hash).toBe('#artifacts/h-copy');
+    expect(entries[h.at - 1]?.hash).toBe('#artifacts');
+    // Back to artifacts reaches the list.
+    nav.closeArtifact();
+    await settle();
+    expect(location.hash).toBe('#artifacts');
+    expect(nav.openArtifactId.value).toBeNull();
+    stop();
   });
 });
