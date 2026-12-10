@@ -191,6 +191,21 @@ describe('review fixes', () => {
     expect(markdownProblem('~~~\ncode\n~~~')).toBeNull();
   });
 
+  it('finds fences inside list items and quotes', () => {
+    expect(markdownProblem('- Item\n\n    ```js\n    const x = 1;')).toBe('unclosed code block');
+    expect(markdownProblem('- Item\n\n    ```js\n    const x = 1;\n    ```')).toBeNull();
+    expect(markdownProblem('1. ```\n   code')).toBe('unclosed code block');
+    expect(markdownProblem('> ```\n> code\n> ```')).toBeNull();
+  });
+
+  it('keeps an inline rewrite to one block', () => {
+    const within = ctx({ selected: '## A sufficiently long section heading', inline: true });
+    expect(checkOutput('## A clearer section heading\nAdditional explanation here.', 'rewrite', within).ok).toBe(false);
+    const para = ctx({ selected: 'The budget meeting ran long and nobody knew why it did.', inline: true });
+    expect(checkOutput('The budget meeting ran long,\n- and nobody knew why.', 'rewrite', para).ok).toBe(false);
+    expect(checkOutput('The budget meeting ran long, and\nnobody could say why.', 'rewrite', para).ok).toBe(true);
+  });
+
   it('keeps headings in a block rewrite, and allows one inside a heading', () => {
     const block = ctx({ selected: '## A sufficiently long section heading', inline: false });
     expect(checkOutput('A plain rewrite of the section heading', 'rewrite', block)).toEqual({ ok: false, reason: 'drops a heading' });

@@ -235,9 +235,11 @@ export function loops(text: string): boolean {
 /** Markdown structure every suggestion must keep: closed code fences and closed links. */
 export function markdownProblem(text: string): string | null {
   // A fence closes only with the same character, at least as many of them, and nothing after.
+  // It can sit inside a list item or a quote, so any indent and container markers before it
+  // count (stricter than Markdown for indented code, which only ever rejects a reply).
   let open: { char: string; len: number } | null = null;
   for (const line of text.split('\n')) {
-    const m = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const m = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[ \t>]*(`{3,}|~{3,})(.*)$/.exec(line);
     if (!m) continue;
     const run = m[1] ?? '';
     if (!open) open = { char: run[0] ?? '`', len: run.length };
@@ -278,7 +280,8 @@ export function checkOutput(text: string, action: WriteAction, ctx: WriteContext
       if (action === 'rewrite' && (ratio < 0.4 || ratio > 2)) return fail('length changed too much');
       const srcHeadings = [...src.matchAll(/^(#{1,6})\s+\S/gm)].length;
       // Inside one block (text in a heading included), the reply goes into that block.
-      if (ctx.inline && (/\n\s*\n/.test(text) || headings.length > srcHeadings)) return fail('not a single paragraph');
+      if (ctx.inline && (/\n\s*\n/.test(text) || headings.length > srcHeadings || startsBlock(text)))
+        return fail('not a single paragraph');
       if (headings.length > srcHeadings) return fail('adds a heading');
       // Whole blocks are replaced as they are: a heading left out would become plain text.
       if (!ctx.inline && headings.length < srcHeadings) return fail('drops a heading');
@@ -293,6 +296,15 @@ export function checkOutput(text: string, action: WriteAction, ctx: WriteContext
       return { ok: true, text };
     }
   }
+}
+
+/** Whether a line after the first starts a new Markdown block, or a heading has text under it. */
+function startsBlock(text: string): boolean {
+  const lines = text.trim().split('\n');
+  if (lines.length < 2) return false;
+  if (/^\s{0,3}#{1,6}\s/.test(lines[0] ?? '')) return true;
+  const block = /^\s{0,3}(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|`{3}|~{3}|(?:[-*_=]\s*){3,}$|[=-]+\s*$)/;
+  return lines.slice(1).some((l) => block.test(l));
 }
 
 function normalize(s: string): string {

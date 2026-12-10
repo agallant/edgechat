@@ -165,8 +165,14 @@ export async function createEditor(root: HTMLElement, markdown: string, onChange
         } else {
           // Spaces at the edges of a selection stay where they are, so a rewrite can't join two
           // sentences.
-          while (from < to && /\s/.test(doc.textBetween(from, from + 1))) from++;
-          while (to > from && /\s/.test(doc.textBetween(to - 1, to))) to--;
+          // Read once: inside one text block each position is one character (an inline image
+          // or break counts as one), so offsets in the string are offsets in the document.
+          const text = doc.textBetween(from, to, '\n', '\ufffc');
+          if (text.length === to - from) {
+            from += text.length - text.trimStart().length;
+            to -= text.length - text.trimEnd().length;
+            if (to < from) to = from;
+          }
         }
         let before = md(doc.cut(0, from));
         if (inline && $from.parentOffset === 0 && before) before += '\n\n';
