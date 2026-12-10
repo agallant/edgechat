@@ -21,7 +21,16 @@ const SUGGESTIONS = [
 ];
 
 // Things the built-in tools answer without a model.
-const TOOL_SUGGESTIONS = ['Weather in Lisbon', '5 km in miles', 'Days until New Year', '100 USD to EUR'];
+const TOOL_SUGGESTIONS = [
+  'Weather in Lisbon',
+  '15% of 240',
+  '5 km in miles',
+  'sqrt(144) + 2^10',
+  'Days until New Year',
+  '100 USD to EUR',
+  'Define serendipity',
+  'Time in Tokyo',
+];
 
 function ModelChip() {
   const s = engine.value;
