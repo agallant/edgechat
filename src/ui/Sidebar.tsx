@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { activeId, conversations, newChat, removeConversation } from '../chat/session';
+import { activeId, conversations, newChat, openConversation, removeConversation } from '../chat/session';
 import { ChipIcon, CloseIcon, NotesIcon, PlusIcon, SettingsIcon, TrashIcon } from './icons';
 import { go, sidebarOpen } from './nav';
 
@@ -109,7 +109,7 @@ export function Sidebar() {
                       class="chat-link"
                       aria-current={c.id === activeId.value ? 'page' : undefined}
                       onClick={() => {
-                        activeId.value = c.id;
+                        openConversation(c.id);
                         go('chat');
                       }}
                     >

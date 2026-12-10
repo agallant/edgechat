@@ -117,10 +117,10 @@ async function recoverReplies(): Promise<void> {
   restored = null;
   for (const id of draftIds()) await ifLeftBehind(id, () => recoverReply(id)).catch(() => undefined);
   // Open the chat whose reply was cut off, so the person lands where they were rather than on
-  // an empty screen, unless they've opened a chat meanwhile.
+  // an empty screen, unless they've opened a chat or started a new one meanwhile.
   const cid = (restored as { cid: string } | null)?.cid;
   restored = null;
-  if (cid && activeId.value === null && conversations.value.some((c) => c.id === cid)) activeId.value = cid;
+  if (cid && navigations === 0 && activeId.value === null && conversations.value.some((c) => c.id === cid)) activeId.value = cid;
 }
 
 /** The chat of the latest cut-off reply put back by this round of recovery. */
@@ -328,9 +328,18 @@ export async function onTabMessage(m: TabMessage): Promise<void> {
   }
 }
 
+/** The person's own moves between chats since the app opened; recovery never overrides one. */
+let navigations = 0;
+
 export function newChat(): void {
+  navigations++;
   if (streaming.value) cancelReply();
   activeId.value = null;
+}
+
+export function openConversation(id: string): void {
+  navigations++;
+  activeId.value = id;
 }
 
 export async function removeConversation(id: string): Promise<void> {

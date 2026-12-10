@@ -162,6 +162,18 @@ describe('reply recovery', () => {
     expect(session.activeId.value).toBe('c1');
   });
 
+  it('keeps the new chat the person started while recovery ran', async () => {
+    const { saveConversation } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    storage().setItem(KEY('a1'), draft('c1', 'a1', 'The telephone was'));
+    const session = await import('../src/chat/session');
+    const loading = session.loadConversations();
+    session.newChat();
+    await loading;
+    expect(session.activeId.value).toBeNull();
+    expect(session.conversations.value[0]?.messages.at(-1)?.meta?.interrupted).toBe(true);
+  });
+
   it('gives the model shorter prompts after a crash, once per cut-off reply', async () => {
     const { saveConversation } = await import('../src/chat/store');
     await saveConversation(convo('c1'));
