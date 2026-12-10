@@ -227,10 +227,25 @@ describe('reply recovery', () => {
     const msg = { id: 'a1', role: 'assistant' as const, content: 'Part', createdAt: 2, meta: { model: 'Test model' } };
     w.update(msg);
     w.finish({ ...msg, content: 'Partly done.' });
-    expect(readDraft(draftIds()[0]!)).toMatchObject({ notACrash: true, message: { content: 'Partly done.' } });
+    expect(readDraft(draftIds()[0]!)).toMatchObject({ notACrash: true, complete: true, message: { content: 'Partly done.' } });
     // A writer that never wrote leaves nothing behind.
     new DraftWriter('c2', 1000).finish({ ...msg, id: 'a2' });
     expect(draftIds()).toEqual(['a1']);
+  });
+
+  it('puts back a finished reply whose chat failed to save as it was, not as cut off', async () => {
+    const { saveConversation } = await import('../src/chat/store');
+    const { writeDraft } = await import('../src/chat/draft');
+    await saveConversation(convo('c1'));
+    writeDraft('c1', { id: 'a1', role: 'assistant', content: 'All done.', createdAt: 2, meta: { model: 'Test model' } }, { complete: true });
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    const reply = session.conversations.value[0]?.messages.at(-1);
+    expect(reply?.content).toBe('All done.');
+    expect(reply?.meta?.interrupted).toBeUndefined();
+    expect(reply?.meta?.note).toBeUndefined();
+    const { budgetScale } = await import('../src/llm/budget');
+    expect(budgetScale('Test model')).toBe(1);
   });
 
   it('ignores a malformed draft', async () => {
@@ -389,5 +404,20 @@ describe('DraftWriter', () => {
     expect(readDraft('a1')).toBeNull();
     grant();
     await vi.waitFor(() => expect(readDraft('a1')?.message.content).toBe('Hello'));
+  });
+
+  it('lets the caller wait for an urgent write until the lock is held', async () => {
+    const { DraftWriter, readDraft } = await import('../src/chat/draft');
+    let grant = () => undefined as void;
+    const w = new DraftWriter('c1', 1000, new Promise<void>((r) => (grant = r)));
+    let written = false;
+    const done = w.updateNow({ id: 'a1', role: 'assistant', content: '', createdAt: 1, meta: { model: 'M' } }).then(() => {
+      written = readDraft('a1')?.message.meta?.model === 'M';
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(readDraft('a1')).toBeNull();
+    grant();
+    await done;
+    expect(written).toBe(true);
   });
 });

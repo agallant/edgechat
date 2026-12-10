@@ -34,9 +34,11 @@ export function allowances(opts: { contextLimit: number; cap: number; maxNewToke
   prompt: number;
   reply: number;
 } {
-  const total = Math.min(opts.contextLimit, opts.cap);
+  const total = Math.max(2, Math.min(opts.contextLimit, opts.cap));
   const reply = Math.max(1, Math.min(opts.maxNewTokens, total - MIN_PROMPT_TOKENS));
-  const prompt = Math.max(MIN_PROMPT_TOKENS, Math.floor((total - reply) * (opts.scale ?? 1)));
+  // A model whose whole context is smaller than the usual minimum gets what's left of it.
+  const floor = Math.min(MIN_PROMPT_TOKENS, total - reply);
+  const prompt = Math.max(floor, Math.floor((total - reply) * (opts.scale ?? 1)));
   return { prompt, reply };
 }
 
@@ -102,12 +104,15 @@ export function budgetScale(model: string): number {
   return reducedModels()[model] ?? 1;
 }
 
-/** A reply from `model` was cut off: give it less from now on. Returns the new scale. */
+/**
+ * A reply from `model` was cut off: give it less from now on. Returns the scale now in effect,
+ * which stays the old one if it couldn't be stored.
+ */
 export function lowerBudget(model: string): number {
   const scales = reducedModels();
   const next = Math.max(MIN_SCALE, Math.round((scales[model] ?? 1) * CUT_FACTOR * 100) / 100);
   write({ ...scales, [model]: next });
-  return next;
+  return budgetScale(model);
 }
 
 /** Back to full size, for one model or all of them. */

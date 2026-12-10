@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   allowances,
   budgetScale,
@@ -109,7 +109,24 @@ describe('fitting sources to the prompt', () => {
     expect(allowances({ contextLimit: 32768, cap: 1536, maxNewTokens: 2048 })).toEqual({ prompt: 384, reply: 1152 });
     expect(allowances({ contextLimit: 32768, cap: 4096, maxNewTokens: 512 })).toEqual({ prompt: 3584, reply: 512 });
     expect(allowances({ contextLimit: 32768, cap: 4096, maxNewTokens: 512, scale: 0.5 })).toEqual({ prompt: 1792, reply: 512 });
-    expect(allowances({ contextLimit: 256, cap: 4096, maxNewTokens: 512 })).toEqual({ prompt: 384, reply: 1 });
+    // A model smaller than the minimum prompt: the two still fit in its limit together.
+    const tiny = allowances({ contextLimit: 256, cap: 4096, maxNewTokens: 512 });
+    expect(tiny).toEqual({ prompt: 255, reply: 1 });
+    expect(tiny.prompt + tiny.reply).toBeLessThanOrEqual(256);
+  });
+
+  it('reports the scale in effect when it cannot be stored', () => {
+    resetBudget();
+    const set = vi.spyOn(MemoryStorage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    try {
+      expect(lowerBudget('Full')).toBe(1);
+    } finally {
+      set.mockRestore();
+    }
+    expect(lowerBudget('Full')).toBe(0.75);
+    resetBudget();
   });
 
   it('keeps the list of reduced models current for the screens that show it', () => {

@@ -17,6 +17,8 @@ export interface Draft {
    * counted it.
    */
   notACrash?: boolean;
+  /** The reply was finished; only storing its chat failed. Recovered as it is, not as cut off. */
+  complete?: boolean;
 }
 
 const PREFIX = 'edgechat:reply-draft:';
@@ -50,6 +52,7 @@ function parse(raw: string | null, messageId: string): Draft | null {
       message: m,
       savedAt: typeof d.savedAt === 'number' ? d.savedAt : 0,
       ...(d.notACrash === true ? { notACrash: true } : {}),
+      ...(d.complete === true ? { complete: true } : {}),
     };
   } catch {
     return null;
@@ -84,7 +87,7 @@ export function draftIds(): string[] {
 export function writeDraft(
   conversationId: string,
   message: ChatMessage,
-  opts: { savedAt?: number; notACrash?: boolean } = {},
+  opts: { savedAt?: number; notACrash?: boolean; complete?: boolean } = {},
 ): void {
   // Progress text is only for the live view.
   const meta = { ...message.meta };
@@ -93,7 +96,8 @@ export function writeDraft(
     conversationId,
     message: { ...message, meta },
     savedAt: opts.savedAt ?? Date.now(),
-    ...(opts.notACrash ? { notACrash: true } : {}),
+    ...(opts.notACrash || opts.complete ? { notACrash: true } : {}),
+    ...(opts.complete ? { complete: true } : {}),
   };
   try {
     storage()?.setItem(PREFIX + message.id, JSON.stringify(draft));
@@ -186,6 +190,7 @@ export class DraftWriter {
   private readonly ms: number;
   private started = false;
   private closed = false;
+  private readonly ready: Promise<void>;
 
   /** Writes start once `ready` settles (the reply's lock is held); updates before then wait. */
   constructor(conversationId: string, ms = 1000, ready?: Promise<void>) {
@@ -193,6 +198,7 @@ export class DraftWriter {
     this.ms = ms;
     open.add(this);
     listenForPageHide();
+    this.ready = ready ?? Promise.resolve();
     if (!ready) {
       this.started = true;
       return;
@@ -231,10 +237,15 @@ export class DraftWriter {
     this.last = Date.now();
   }
 
-  /** Save `message` now, without the once-a-`ms` wait (still only once the lock is held). */
-  updateNow(message: ChatMessage): void {
+  /**
+   * Save `message` now, without the once-a-`ms` wait (still only once the lock is held). The
+   * promise settles once it's written, so a step that might crash the page can wait for it.
+   */
+  async updateNow(message: ChatMessage): Promise<void> {
     this.update(message);
     if (this.started && !this.closed) this.flush();
+    await this.ready.catch(() => undefined);
+    if (!this.closed && this.pending) this.flush();
   }
 
   /**
@@ -242,7 +253,7 @@ export class DraftWriter {
    * marked as not a crash, and stays until the chat with the reply is stored.
    */
   finish(message: ChatMessage): void {
-    if (this.started && !this.closed && this.last) writeDraft(this.conversationId, message, { notACrash: true });
+    if (this.started && !this.closed && this.last) writeDraft(this.conversationId, message, { complete: true });
     this.close();
   }
 

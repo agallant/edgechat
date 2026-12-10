@@ -131,8 +131,11 @@ async function recoverReply(id: string): Promise<void> {
     lowered = lowerBudget(model) < before;
     writeDraft(cid, draft.message, { savedAt: draft.savedAt, notACrash: true });
   }
+  // A finished reply whose chat just failed to save comes back as it was.
   const note = [meta.note, CUT_OFF, lowered ? SHORTER : ''].filter(Boolean).join(' ');
-  const reply: ChatMessage = { ...draft.message, meta: { ...meta, interrupted: true, note } };
+  const reply: ChatMessage = draft.complete
+    ? { ...draft.message, meta }
+    : { ...draft.message, meta: { ...meta, interrupted: true, note } };
   // This tab has changed the chat since it started (a message sent, a save that failed, a
   // delete): its copy in memory is the newest, so the reply goes there.
   if (latestOp.has(cid) || failed.value.has(cid)) return recoverInMemory(id, cid, reply, draft.savedAt);
@@ -305,10 +308,11 @@ export async function send(text: string): Promise<void> {
   const reply = message('assistant', '');
   const lock = holdReplyLock(reply.id);
   const draft = new DraftWriter(id, 1000, lock.ready);
-  const show = (m: ChatMessage, now = false) => {
+  const show = (m: ChatMessage, now = false): Promise<void> => {
     streaming.value = { conversationId: id, message: m };
-    if (now) draft.updateNow(m);
-    else draft.update(m);
+    if (now) return draft.updateNow(m);
+    draft.update(m);
+    return Promise.resolve();
   };
   const s = settings.value;
   const routed = route(content, s.tools);
@@ -413,7 +417,7 @@ async function answerWithLookup(
   reply: ChatMessage,
   query: string,
   history: ChatMessage[],
-  show: (m: ChatMessage) => void,
+  show: (m: ChatMessage, now?: boolean) => Promise<void>,
   signal: AbortSignal,
   /** Said before anything from Wikipedia, e.g. that nothing in your notes matched. */
   notice?: string,
@@ -441,7 +445,7 @@ async function answerFromContext(
   ctx: RetrievedContext | null,
   meta: MessageMeta,
   history: ChatMessage[],
-  show: (m: ChatMessage) => void,
+  show: (m: ChatMessage, now?: boolean) => Promise<void>,
   signal: AbortSignal,
 ): Promise<void> {
   if (engine.value.kind !== 'ready') {
@@ -487,7 +491,7 @@ function modelName(): string {
 async function answerWithModel(
   reply: ChatMessage,
   turns: ChatTurn[],
-  show: (m: ChatMessage, now?: boolean) => void,
+  show: (m: ChatMessage, now?: boolean) => Promise<void>,
   sampling: { temperature?: number; repetitionPenalty?: number } = {},
 ): Promise<void> {
   const state = engine.value;
@@ -499,7 +503,9 @@ async function answerWithModel(
   const { prompt: contextTokens, reply: maxNewTokens } = budget();
   // Written to the draft right away, before the prompt is read, the step most likely to run out
   // of memory, so a crash there counts against this model.
-  show({ ...reply, meta: { ...base, status: streaming.peek()?.message.meta?.status } }, true);
+  // Waits for the write (the reply's lock may still be on its way), since reading the prompt
+  // can crash the page.
+  await show({ ...reply, meta: { ...base, status: streaming.peek()?.message.meta?.status } }, true);
   try {
     const result = await generate(
       turns,
@@ -509,7 +515,7 @@ async function answerWithModel(
         repetitionPenalty: sampling.repetitionPenalty,
         contextTokens,
       },
-      (partial) => show({ ...reply, content: partial, meta: base }),
+      (partial) => void show({ ...reply, content: partial, meta: base }),
     );
     reply.content = result.text.trim();
     reply.meta = { ...base, tokens: result.tokens, seconds: result.seconds, interrupted: result.interrupted };
