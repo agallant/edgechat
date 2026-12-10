@@ -85,16 +85,16 @@ function Welcome({ onPick }: { onPick: (t: string) => void }) {
             See all {CATALOG.length} models
             {downloaded.value.size ? ` (${downloaded.value.size} downloaded)` : ''}
           </button>
-          <p class="tools-hint">Even before you pick a model, I can answer things like:</p>
-          <div class="suggestions compact">
-            {TOOL_SUGGESTIONS.map((t) => (
-              <button key={t} type="button" class="suggestion" onClick={() => onPick(t)}>
-                {t}
-              </button>
-            ))}
-          </div>
         </div>
       )}
+      <p class="tools-hint">Even without a model, I can answer things like:</p>
+      <div class="suggestions compact">
+        {TOOL_SUGGESTIONS.map((t) => (
+          <button key={t} type="button" class="suggestion" onClick={() => onPick(t)}>
+            {t}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
