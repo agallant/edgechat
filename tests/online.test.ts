@@ -230,6 +230,7 @@ describe('weather', () => {
     // The place search matches the start of a name: "East" finds Easton.
     east: [us('Easton', 'Washington', 47.2), us('Easton', 'Pennsylvania', 40.7, 27000)],
     'east washington': [us('East Washington', 'Pennsylvania', 40.17)],
+    charlottetown: [{ name: 'Charlottetown', latitude: 46.24, longitude: -63.13, country: 'Canada', country_code: 'CA', admin1: 'Prince Edward Island' }],
   };
   const geocoder = () =>
     mockFetch({
@@ -252,6 +253,8 @@ describe('weather', () => {
     for (const asked of ['vancouver bc', 'Vancouver, BC', 'vancouver british columbia']) {
       expect((await geocode(asked))?.latitude, asked).toBe(49.25);
     }
+    // Three-word region names are taken whole.
+    expect((await geocode('Charlottetown Prince Edward Island'))?.latitude).toBe(46.24);
   });
 
   it('prefers a place with the whole name to a fuzzy match on the split', async () => {

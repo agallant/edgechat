@@ -252,10 +252,10 @@ function postalQuery(asked: string): string | null {
 const STATE_NAMES = new Set([...Object.values(US_STATES), ...Object.values(CA_PROVINCES)]);
 const COUNTRY_WORDS = new Set(['usa', 'us', 'uk']);
 
-/** "vancouver wa" → Vancouver + WA; "portland new hampshire" → Portland + New Hampshire. */
+/** "vancouver wa" → Vancouver + WA; "portland new hampshire" → Portland + New Hampshire; the longest region name wins ("Charlottetown Prince Edward Island"). */
 function trailingRegion(asked: string): { name: string; region: string } | null {
   const words = asked.trim().split(/\s+/);
-  for (const n of [2, 1]) {
+  for (const n of [3, 2, 1]) {
     if (words.length <= n) continue;
     const tail = words.slice(-n).join(' ').toLowerCase().replace(/\./g, '');
     if (STATE_NAMES.has(tail) || (n === 1 && (tail in US_STATES || tail in CA_PROVINCES || COUNTRY_WORDS.has(tail)))) {
