@@ -20,6 +20,7 @@ import {
 import { fitToBudget } from '../chat/context';
 import type { Backend } from './device';
 import type { Dtype } from './catalog';
+import { Interrupts } from './interrupts';
 import type { ChatTurn, WorkerEvent, WorkerRequest } from './protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -172,8 +173,8 @@ async function prefill(m: PreTrainedModel, inputs: { input_ids: Tensor; attentio
     if (!done) await cache?.dispose().catch(() => undefined);
   }
 }
-/** Generations stopped before they started (they were queued behind another request). */
-const cancelled = new Set<string>();
+/** Routes an interrupt to the generation it names, running or still queued. */
+const interrupts = new Interrupts(() => stopping.interrupt());
 
 async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Promise<void> {
   if (!tokenizer || !model) {
@@ -182,7 +183,7 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   }
   const tok = tokenizer;
   // Stopped while it waited behind another request: don't start it at all.
-  if (cancelled.delete(req.id)) {
+  if (!interrupts.start(req.id)) {
     post({ type: 'done', id: req.id, tokens: 0, seconds: 0, dropped: 0, interrupted: true });
     return;
   }
@@ -242,7 +243,7 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   } finally {
     // A cache passed in to `generate` is left alive for reuse; this one isn't reused.
     await cache?.dispose().catch(() => undefined);
-    cancelled.delete(req.id);
+    interrupts.finish(req.id);
   }
 }
 
@@ -305,8 +306,7 @@ self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
   if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'interrupt') {
-    for (const id of req.ids) cancelled.add(id);
-    stopping.interrupt();
+    interrupts.request(req.ids);
     return;
   }
   queue = queue
