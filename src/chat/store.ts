@@ -196,6 +196,7 @@ function cleanCard(v: unknown): Card | undefined {
     ...(str(c.lead) && { lead: c.lead }),
     ...(str(c.sub) && { sub: c.sub }),
     ...(rows?.length && { rows }),
+    ...(str(c.note) && { note: c.note }),
   };
 }
 

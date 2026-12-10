@@ -211,6 +211,16 @@ describe('weather', () => {
     ],
     portland: [us('Portland', 'Oregon', 45.5, 652503), us('Portland', 'Maine', 43.66, 66881), us('Portland', 'Indiana', 40.4, 6186)],
     '98682': [us('Vancouver', 'Washington', 45.64, 196442)],
+    '20500': [
+      us('Washington D.C.', 'District of Columbia', 38.9, 689545),
+      { name: 'Arrasate', latitude: 43.06, longitude: -2.49, country: 'Spain', country_code: 'ES', admin1: 'Basque Country' },
+    ],
+    sw1a: [{ name: 'Westminster Abbey', latitude: 51.5, longitude: -0.13, country: 'United Kingdom', country_code: 'GB', admin1: 'England' }],
+    '8001': [
+      { name: 'Cape Town', latitude: -33.9, longitude: 18.4, country: 'South Africa', country_code: 'ZA', admin1: 'Western Cape' },
+      { name: 'Zurich', latitude: 47.37, longitude: 8.54, country: 'Switzerland', country_code: 'CH', admin1: 'Zurich' },
+      { name: 'Somewhere', latitude: -33.8, longitude: 18.5, country: 'South Africa', country_code: 'ZA', admin1: 'Western Cape' },
+    ],
     london: [
       { name: 'London', latitude: 51.5, longitude: -0.1, country: 'United Kingdom', country_code: 'GB', admin1: 'England', population: 8961989 },
       { name: 'London', latitude: 42.98, longitude: -81.2, country: 'Canada', country_code: 'CA', admin1: 'Ontario', population: 422324 },
@@ -247,6 +257,19 @@ describe('weather', () => {
     // Not a postal code: no place, so the device's location is asked for.
     expect(detectWeather('weather in 3 days')?.place ?? null).toBeNull();
     expect((await geocode('98682'))?.name).toBe('Vancouver, Washington, United States');
+    // The search knows a ZIP+4 by its five digits, and a full UK code by its first half.
+    const zip4 = await geocode('20500-0001');
+    expect(zip4?.latitude).toBe(38.9);
+    // A ZIP+4 is American; the same five digits alone may be meant elsewhere.
+    expect(zip4?.also).toBeUndefined();
+    expect((await geocode('20500'))?.also).toHaveLength(1);
+    expect((await geocode('sw1a 1aa'))?.latitude).toBe(51.5);
+    expect((await geocode('SW1A1AA'))?.latitude).toBe(51.5);
+    // A number used as a postal code in several countries: the others are named.
+    expect((await geocode('8001'))?.also).toEqual([{ label: 'Zurich, Switzerland', ask: 'Zurich, Switzerland' }]);
+    // Canadian codes aren't in the search: say so rather than "no such place".
+    expect(await geocode('v6b 1a1')).toBeNull();
+    expect((await getWeather({ place: 'v6b 1a1', day: 'now' })).markdown).toContain('Canadian postal codes');
   });
 
   it('names other sizeable places with the same name', async () => {

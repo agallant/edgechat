@@ -190,6 +190,13 @@ const COORDS = /\s*\((-?\d{1,2}(?:\.\d+)?), ?(-?\d{1,3}(?:\.\d+)?)\)$/;
  * tried once more with its last word as the region or country ("London Ontario").
  */
 export async function geocode(asked: string): Promise<Place | null> {
+  const code = postalQuery(asked);
+  if (code) {
+    const place = await lookup(code, true);
+    // A ZIP+4 can only be American: no need to name the same digits elsewhere.
+    if (place && /-\d{4}$/.test(asked.trim())) delete place.also;
+    return place;
+  }
   if (asked.includes(',') || COORDS.test(asked)) return lookup(asked);
   const split = trailingRegion(asked);
   if (split) {
@@ -201,6 +208,27 @@ export async function geocode(asked: string): Promise<Place | null> {
   const words = asked.trim().split(/\s+/);
   if (words.length < 2 || /\d/.test(asked)) return null;
   return lookup(`${words.slice(0, -1).join(' ')}, ${words.at(-1)}`);
+}
+
+const CANADIAN = /^[a-z]\d[a-z] ?\d[a-z]\d$/i;
+
+/** A Canadian postal code, which the place search doesn't know. */
+export function isCanadianPostcode(asked: string): boolean {
+  return CANADIAN.test(asked.trim());
+}
+
+/**
+ * The form of a postal code the place search finds: a ZIP+4 as its five digits, a full UK code
+ * as its first half ("SW1A 1AA" → "SW1A"). Null when `asked` isn't a postal code.
+ */
+function postalQuery(asked: string): string | null {
+  const t = asked.trim().toLowerCase();
+  if (!new RegExp(`^(?:${POSTCODE.source})$`).test(t) || CANADIAN.test(t)) return null;
+  const zip = /^(\d{5})-\d{4}$/.exec(t);
+  if (zip) return zip[1] ?? null;
+  const uk = /^([a-z]{1,2}\d[a-z\d]?) ?\d[a-z]{2}$/.exec(t);
+  if (uk) return uk[1] ?? null;
+  return t;
 }
 
 const STATE_NAMES = new Set(Object.values(US_STATES));
@@ -228,7 +256,7 @@ function askFor(r: GeoHit): string {
     const abbr = Object.entries(US_STATES).find(([, name]) => name === r.admin1?.toLowerCase())?.[0];
     if (abbr) return `${r.name}, ${abbr.toUpperCase()}`;
   }
-  return [r.name, r.admin1 ?? r.country].filter(Boolean).join(', ');
+  return [r.name, r.admin1 && r.admin1 !== r.name ? r.admin1 : r.country].filter(Boolean).join(', ');
 }
 
 /** Other notable places sharing the chosen one's name, in a different state or country. */
@@ -244,12 +272,24 @@ function sameName(chosen: GeoHit, hits: GeoHit[]): { label: string; ask: string 
   return out.slice(0, 2);
 }
 
+/** The same postal code in other countries (8001 is in Zurich and Cape Town). */
+function samePostcode(chosen: GeoHit, hits: GeoHit[]): { label: string; ask: string }[] {
+  const seen = new Set([chosen.country_code]);
+  const out: { label: string; ask: string }[] = [];
+  for (const h of hits) {
+    if (seen.has(h.country_code)) continue;
+    seen.add(h.country_code);
+    out.push({ label: placeLabel(h), ask: askFor(h) });
+  }
+  return out.slice(0, 2);
+}
+
 /**
- * Find a place by name. Without a qualifier, Open-Meteo's best match wins ("Paris"). With one
+ * Find a place by name, or by postal code when `postal` is set. Without a qualifier, Open-Meteo's best match wins ("Paris"). With one
  * ("Springfield, IL"), the qualifier picks among the candidates: none matching means no answer,
  * and several different places matching throws AmbiguousPlace so the user can say which.
  */
-async function lookup(asked: string): Promise<Place | null> {
+async function lookup(asked: string, postal = false): Promise<Place | null> {
   const at = COORDS.exec(asked);
   const lat = at ? Number(at[1]) : NaN;
   const lon = at ? Number(at[2]) : NaN;
@@ -290,7 +330,7 @@ async function lookup(asked: string): Promise<Place | null> {
   const place: Place = { name: placeLabel(r), latitude: r.latitude, longitude: r.longitude, timezone: r.timezone };
   // Asked by name alone: say which other places it might have meant ("Portland" → also Maine).
   if (!pinned && !qualifiers.length) {
-    const also = sameName(r, data.results ?? []);
+    const also = postal ? samePostcode(r, data.results ?? []) : sameName(r, data.results ?? []);
     if (also.length) place.also = also;
   }
   return place;
@@ -361,9 +401,11 @@ export async function getWeather(intent: WeatherIntent): Promise<ToolAnswer> {
   if (!place) {
     return {
       tool: 'weather',
-      markdown: intent.place
-        ? `I couldn't find a place called "${intent.place}". Try a city with its state or country, like "weather in Vancouver, WA", or a postal code.`
-        : 'Which place? Try "weather in Lisbon", or allow location access to use where you are.',
+      markdown: !intent.place
+        ? 'Which place? Try "weather in Lisbon", or allow location access to use where you are.'
+        : isCanadianPostcode(intent.place)
+          ? `The place search EdgeChat uses doesn't know Canadian postal codes. Try the city instead, like "weather in Vancouver, BC".`
+          : `I couldn't find a place called "${intent.place}". Try a city with its state or country, like "weather in Vancouver, WA", or a postal code.`,
     };
   }
   const f = usesFahrenheit();
