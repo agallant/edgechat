@@ -42,6 +42,12 @@ on it runs on your own device, even offline. Your chats never leave it.
   Export one as Markdown, as a standalone web page, or as a PDF through the print dialog.
   Documents are in the backup file with your chats and notes. If two tabs edit the same document,
   neither version is lost: the later save becomes a "conflict copy".
+- **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
+  continues your text from the cursor or drafts an outline from the title. With 1B or more, it
+  also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in
+  as one undo step, and Dismiss, Escape or typing on drops it. Replies are checked before you
+  see them (no added headings, broken links or code blocks, loops or chat-template text), and a
+  reply that fails is retried once with a narrower request, then dropped.
 - **Works offline**: the app installs to the home screen, and downloaded models load from the
   device's storage with no network.
 - **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face and

@@ -5,7 +5,8 @@ import { downloadText, fileName, htmlPage, safeHref } from '../artifacts/export'
 import { cleanTitle, type Artifact } from '../artifacts/store';
 import { BackIcon } from './icons';
 import { closeArtifact, openArtifact, setLeaveGuard } from './nav';
-import type { DocEditor, Format } from './artifacts/milkdown';
+import type { Anchor, DocEditor, Format } from './artifacts/milkdown';
+import { WriteHelp, type WriteTarget } from './WriteHelp';
 
 /** Shown on the next document opened, e.g. after a conflict copy was made. */
 const notice = signal<string | null>(null);
@@ -39,12 +40,30 @@ const TOOLS: { f: Format; label: string; text: string }[] = [
 ];
 
 /** One document: formatted or raw Markdown editing, saved as you type, with exports. */
+/**
+ * A writing-help target that also counts the title: an outline is written for a title, so a new
+ * title makes it stale like any change to the text.
+ */
+function titled<A>(target: WriteTarget<A>, title: () => string): WriteTarget<{ inner: A; title: string }> {
+  return {
+    context: () => {
+      const got = target.context();
+      return got && { ctx: got.ctx, anchor: { inner: got.anchor, title: title() } };
+    },
+    apply: (anchor, text, inline) => title() === anchor.title && target.apply(anchor.inner, text, inline),
+    changed: (anchor) => title() !== anchor.title || target.changed(anchor.inner),
+  };
+}
+
 export function DocView({ id }: { id: string }) {
   const [doc, setDoc] = useState<Artifact | null | undefined>(undefined);
   const [mode, setMode] = useState<'rich' | 'raw'>('rich');
   const [status, setStatus] = useState<Status>('saved');
   const [message, setMessage] = useState<string | null>(notice.value);
   const [editorReady, setEditorReady] = useState(false);
+  /** Counts changes to the text, so a pending suggestion is dropped when the person types on. */
+  const [version, setVersion] = useState(0);
+  const raw = useRef<HTMLTextAreaElement>(null);
   const latest = useRef<Artifact | null>(null);
   /** Changed since the last save started. A ref, so a delayed save never reads a stale status. */
   const dirty = useRef(false);
@@ -162,6 +181,8 @@ export function DocView({ id }: { id: string }) {
   const change = (patch: Partial<Pick<Artifact, 'title' | 'content'>>) => {
     if (!latest.current) return;
     latest.current = { ...latest.current, ...patch };
+    // A new title changes what an outline was written for, so it counts too.
+    if (patch.content !== undefined || patch.title !== undefined) setVersion((v) => v + 1);
     dirty.current = true;
     setStatus('unsaved');
     if (timer.current) clearTimeout(timer.current);
@@ -267,6 +288,55 @@ export function DocView({ id }: { id: string }) {
     closeArtifact();
   };
 
+  const richTarget: WriteTarget<Anchor> = {
+    context: () => editor.current?.context() ?? null,
+    apply: (anchor, text, inline) => editor.current?.apply(anchor, text, inline) ?? false,
+    changed: (anchor) => editor.current?.changed(anchor) ?? true,
+  };
+  const rawTarget: WriteTarget<RawAnchor> = {
+    context: () => {
+      const t = raw.current;
+      if (!t) return null;
+      const { value } = t;
+      let { selectionStart: s, selectionEnd: e } = t;
+      // Spaces and line breaks at the edges of a selection stay where they are, so a rewrite
+      // can't join two sentences or paragraphs.
+      while (s < e && /\s/.test(value[s] ?? '')) s++;
+      while (e > s && /\s/.test(value[e - 1] ?? '')) e--;
+      const selected = value.slice(s, e);
+      // A selection that starts a heading line is a block: the heading has to stay one.
+      const heading = (s === 0 || value[s - 1] === '\n') && /^#{1,6}\s/.test(selected);
+      return {
+        ctx: { before: value.slice(0, s), selected, after: value.slice(e), inline: !selected.includes('\n') && !heading },
+        anchor: { value, from: s, to: e },
+      };
+    },
+    apply: (anchor, text, inline) => {
+      const t = raw.current;
+      if (!t || t.value !== anchor.value) return false;
+      let { from, to } = anchor;
+      let insert = text;
+      if (!anchor.value.trim()) {
+        from = 0;
+        to = anchor.value.length;
+      } else if (from === to && !inline) {
+        // A new paragraph after the one the cursor is in.
+        const end = anchor.value.indexOf('\n\n', from);
+        from = to = end < 0 ? anchor.value.length : end;
+        insert = `${anchor.value.slice(0, from).trimEnd() ? '\n\n' : ''}${text}`;
+      }
+      t.focus();
+      t.setSelectionRange(from, to);
+      // execCommand keeps the browser's own undo working; setRangeText is the fallback.
+      if (!document.execCommand('insertText', false, insert)) {
+        t.setRangeText(insert, from, to, 'end');
+        change({ content: t.value });
+      }
+      return true;
+    },
+    changed: (anchor) => raw.current?.value !== anchor.value,
+  };
+
   const link = () => {
     const href = window.prompt('Link address (leave empty to remove the link)', 'https://');
     if (href === null) return;
@@ -368,6 +438,11 @@ export function DocView({ id }: { id: string }) {
           </button>
         </div>
       )}
+      {mode === 'rich' ? (
+        editorReady && <WriteHelp key="rich" target={titled(richTarget, () => current().title)} title={current().title} version={version} />
+      ) : (
+        <WriteHelp key="raw" target={titled(rawTarget, () => current().title)} title={current().title} version={version} />
+      )}
       <div class="page-body doc-body">
         {mode === 'rich' ? (
           <>
@@ -380,6 +455,7 @@ export function DocView({ id }: { id: string }) {
               Markdown
             </label>
             <textarea
+              ref={raw}
               id="doc-raw"
               class="doc-raw"
               spellcheck
@@ -391,6 +467,12 @@ export function DocView({ id }: { id: string }) {
       </div>
     </div>
   );
+}
+
+interface RawAnchor {
+  value: string;
+  from: number;
+  to: number;
 }
 
 /** Print the document on its own; "Save as PDF" in the print dialog makes the PDF. */

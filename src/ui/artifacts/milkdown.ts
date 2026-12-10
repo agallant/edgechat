@@ -2,7 +2,7 @@
  * The Milkdown editor, loaded only when a document is opened. Markdown in, Markdown out: the
  * document is always stored as Markdown, and this is just a way to edit it with formatting.
  */
-import { defaultValueCtx, Editor, editorViewCtx, rootCtx } from '@milkdown/kit/core';
+import { defaultValueCtx, Editor, editorViewCtx, parserCtx, rootCtx, serializerCtx } from '@milkdown/kit/core';
 import { clipboard } from '@milkdown/kit/plugin/clipboard';
 import { history, redoCommand, undoCommand } from '@milkdown/kit/plugin/history';
 import { listener, listenerCtx } from '@milkdown/kit/plugin/listener';
@@ -21,10 +21,24 @@ import {
   wrapInOrderedListCommand,
 } from '@milkdown/kit/preset/commonmark';
 import { gfm, toggleStrikethroughCommand } from '@milkdown/kit/preset/gfm';
+import type { Node as ProseNode } from '@milkdown/kit/prose/model';
+import { Fragment, Slice } from '@milkdown/kit/prose/model';
+import { closeHistory } from '@milkdown/kit/prose/history';
+import { TextSelection } from '@milkdown/kit/prose/state';
 import { callCommand, getHTML } from '@milkdown/kit/utils';
 import '@milkdown/kit/prose/view/style/prosemirror.css';
 import '@milkdown/kit/prose/tables/style/tables.css';
 import { safeHref, safeImageSrc } from '../../artifacts/export';
+import type { WriteContext } from '../../artifacts/suggest';
+
+/** Where a suggestion was asked for: the document as it was then, and the range it replaces. */
+export interface Anchor {
+  doc: unknown;
+  from: number;
+  to: number;
+  /** Replace the whole document (an outline for an empty one). */
+  whole: boolean;
+}
 
 export type Format =
   | 'bold'
@@ -50,6 +64,15 @@ export interface DocEditor {
   focus(): void;
   /** Report pending edits through `onChange` now, rather than after the editor's short pause. */
   flush(): void;
+  /** The text around the cursor, for writing help, and where a suggestion would go. */
+  context(): { ctx: Omit<WriteContext, 'title'>; anchor: Anchor };
+  /**
+   * Put an accepted suggestion in, as one undo step. Returns false (and changes nothing) if the
+   * document changed since the suggestion was asked for.
+   */
+  apply(anchor: Anchor, markdown: string, inline: boolean): boolean;
+  /** Whether the document changed since `anchor` was taken. */
+  changed(anchor: Anchor): boolean;
   destroy(): Promise<void>;
 }
 
@@ -125,6 +148,89 @@ export async function createEditor(root: HTMLElement, markdown: string, onChange
       editor.action((ctx) => ctx.get(editorViewCtx).focus());
     },
     flush,
+    context() {
+      return editor.action((ctx) => {
+        const { state } = ctx.get(editorViewCtx);
+        const serialize = ctx.get(serializerCtx);
+        const md = (n: ProseNode) => serialize(n).replace(/(?:\s*<br \/>)+\s*$/, '').replace(/\n+$/, '');
+        const { doc, selection } = state;
+        let { from, to } = selection;
+        const $from = doc.resolve(from);
+        const $to = doc.resolve(to);
+        const inline = selection.empty || ($from.sameParent($to) && $from.parent.isTextblock);
+        if (!inline) {
+          // A selection across blocks is rewritten as whole blocks.
+          if ($from.depth) from = $from.before(1);
+          if ($to.depth) to = $to.after(1);
+        } else {
+          // Spaces at the edges of a selection stay where they are, so a rewrite can't join two
+          // sentences.
+          // Read once: inside one text block each position is one character (an inline image
+          // or break counts as one), so offsets in the string are offsets in the document.
+          const text = doc.textBetween(from, to, '\n', '\ufffc');
+          if (text.length === to - from) {
+            from += text.length - text.trimStart().length;
+            to -= text.length - text.trimEnd().length;
+            if (to < from) to = from;
+          }
+        }
+        let before = md(doc.cut(0, from));
+        if (inline && $from.parentOffset === 0 && before) before += '\n\n';
+        // Only a document that is one empty paragraph is replaced whole: a divider or an image
+        // has no text, but it stays (an inline image is a child of its paragraph, so "empty"
+        // means no children at all).
+        const only = doc.childCount === 1 ? doc.firstChild : null;
+        const whole = !!only?.isTextblock && only.childCount === 0;
+        return {
+          ctx: { before, selected: from === to ? '' : md(doc.cut(from, to)), after: md(doc.cut(to)), inline },
+          anchor: { doc, from, to, whole },
+        };
+      });
+    },
+    apply(anchor, markdown, inline) {
+      return editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const { state } = view;
+        if (state.doc !== anchor.doc) return false;
+        const parsed = ctx.get(parserCtx)(markdown);
+        if (!parsed) return false;
+        // Its own undo step, even right after typing.
+        const tr = closeHistory(state.tr);
+        let end: number;
+        if (anchor.whole) {
+          tr.replaceWith(0, state.doc.content.size, parsed.content);
+          end = tr.doc.content.size;
+        } else if (inline) {
+          const first = parsed.firstChild;
+          const content = first?.isTextblock && parsed.childCount === 1 ? first.content : Fragment.from(state.schema.text(parsed.textContent));
+          // A continuation starts with the space it needs; a parsed paragraph would drop it.
+          const lead = /^\s/.test(markdown) && anchor.from === anchor.to ? Fragment.from(state.schema.text(' ')) : Fragment.empty;
+          tr.replaceWith(anchor.from, anchor.to, lead.append(content));
+          end = tr.mapping.map(anchor.to, 1);
+        } else if (anchor.from === anchor.to) {
+          // A new paragraph after the current block, or in place of an empty one.
+          const $pos = state.doc.resolve(anchor.from);
+          const block = $pos.depth >= 1 ? $pos.node(1) : null;
+          // Only a block with nothing in it is replaced: one holding just an image has no text.
+          if (block?.isTextblock && block.childCount === 0) {
+            tr.replaceWith($pos.before(1), $pos.after(1), parsed.content);
+          } else {
+            tr.insert($pos.depth >= 1 ? $pos.after(1) : anchor.from, parsed.content);
+          }
+          end = tr.mapping.map($pos.depth >= 1 ? $pos.after(1) : anchor.from, 1);
+        } else {
+          tr.replace(anchor.from, anchor.to, new Slice(parsed.content, 0, 0));
+          end = tr.mapping.map(anchor.to, 1);
+        }
+        tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(end, tr.doc.content.size)), -1));
+        view.dispatch(tr.scrollIntoView());
+        view.focus();
+        return true;
+      });
+    },
+    changed(anchor) {
+      return editor.action((ctx) => ctx.get(editorViewCtx).state.doc !== anchor.doc);
+    },
     async destroy() {
       try {
         flush();
