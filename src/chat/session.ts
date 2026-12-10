@@ -241,9 +241,14 @@ function takeStored(stored: Conversation): void {
   const next = mergeConversations(current, stored);
   const same =
     next.updatedAt === current.updatedAt &&
-    next.messages.length === current.messages.length &&
-    (next.removed?.length ?? 0) === (current.removed?.length ?? 0);
+    sameIds(next.messages.map((m) => m.id), current.messages.map((m) => m.id)) &&
+    sameIds(next.removed ?? [], current.removed ?? []);
   if (!same) putInMemory(next);
+}
+
+/** Whether two lists hold the same ids in the same order. */
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 // ---- Other tabs ----

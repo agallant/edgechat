@@ -177,4 +177,21 @@ describe('several tabs', () => {
     await vi.waitFor(async () => expect((await store.getConversation('c1'))?.messages.map((x) => x.content)).toEqual(['question', 'An answer.']));
     expect(session.active.value?.messages.map((x) => x.content)).toEqual(['question', 'An answer.']);
   });
+  it('shows a Regenerate from another tab even when the lists keep their lengths', async () => {
+    const store = await import('../src/chat/store');
+    const full = Array.from({ length: 100 }, (_, i) => `r${i}`);
+    await store.saveConversation(convo([msg('u0', 'user', 1, 'question'), msg('a0', 'assistant', 2, 'old answer')], { removed: full }));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    session.activeId.value = 'c1';
+    // The other tab regenerated: the same number of messages, and the removed list stays full.
+    await store.saveConversation(
+      convo([msg('uA', 'user', 3, 'question'), msg('aA', 'assistant', 4, 'new answer')], { removed: [...full, 'u0', 'a0'] }),
+    );
+    await session.send('from this tab');
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.messages).toHaveLength(4));
+    await vi.waitFor(() =>
+      expect(session.active.value?.messages.map((x) => x.content)).toEqual(['question', 'new answer', 'from this tab', 'An answer.']),
+    );
+  });
 });
