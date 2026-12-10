@@ -103,12 +103,17 @@ export interface Request {
   temperature: number;
 }
 
+/** How much of the document a prompt of `promptChars` characters can carry, after the instructions. */
+export function textRoom(promptChars: number): number {
+  return Math.max(400, promptChars - 600);
+}
+
 /**
  * The prompt for an action. `promptChars` is how much text the prompt may carry; `narrow` asks
  * for less, for the one retry after a failed check.
  */
 export function buildRequest(action: WriteAction, ctx: WriteContext, promptChars: number, narrow = false): Request {
-  const room = Math.max(400, promptChars - 600);
+  const room = textRoom(promptChars);
   const title = ctx.title.trim() ? `Document title: ${ctx.title.trim()}\n\n` : '';
   let ask: string;
   let maxNewTokens: number;
@@ -229,8 +234,16 @@ export function loops(text: string): boolean {
 
 /** Markdown structure every suggestion must keep: closed code fences and closed links. */
 export function markdownProblem(text: string): string | null {
-  const fences = text.split('\n').filter((l) => /^\s*(?:```|~~~)/.test(l)).length;
-  if (fences % 2) return 'unclosed code block';
+  // A fence closes only with the same character, at least as many of them, and nothing after.
+  let open: { char: string; len: number } | null = null;
+  for (const line of text.split('\n')) {
+    const m = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!m) continue;
+    const run = m[1] ?? '';
+    if (!open) open = { char: run[0] ?? '`', len: run.length };
+    else if (run[0] === open.char && run.length >= open.len && !(m[2] ?? '').trim()) open = null;
+  }
+  if (open) return 'unclosed code block';
   if (/\[[^\]\n]*\]\([^)\n]*$/m.test(text) || /\[[^\]\n]*$/m.test(text.replace(/\[[ xX]\]/g, '')))
     return 'unclosed link';
   if (/<\/?(?:script|iframe|style|object|embed|form)\b/i.test(text)) return 'raw HTML';
@@ -263,9 +276,12 @@ export function checkOutput(text: string, action: WriteAction, ctx: WriteContext
       if (action === 'shorten' && ratio > 0.9) return fail('not shorter');
       if (action === 'shorten' && ratio < 0.15) return fail('too short');
       if (action === 'rewrite' && (ratio < 0.4 || ratio > 2)) return fail('length changed too much');
-      if (ctx.inline && (/\n\s*\n/.test(text) || headings.length)) return fail('not a single paragraph');
       const srcHeadings = [...src.matchAll(/^(#{1,6})\s+\S/gm)].length;
+      // Inside one block (text in a heading included), the reply goes into that block.
+      if (ctx.inline && (/\n\s*\n/.test(text) || headings.length > srcHeadings)) return fail('not a single paragraph');
       if (headings.length > srcHeadings) return fail('adds a heading');
+      // Whole blocks are replaced as they are: a heading left out would become plain text.
+      if (!ctx.inline && headings.length < srcHeadings) return fail('drops a heading');
       return { ok: true, text };
     }
     case 'outline': {

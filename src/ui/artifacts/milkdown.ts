@@ -162,10 +162,17 @@ export async function createEditor(root: HTMLElement, markdown: string, onChange
           // A selection across blocks is rewritten as whole blocks.
           if ($from.depth) from = $from.before(1);
           if ($to.depth) to = $to.after(1);
+        } else {
+          // Spaces at the edges of a selection stay where they are, so a rewrite can't join two
+          // sentences.
+          while (from < to && /\s/.test(doc.textBetween(from, from + 1))) from++;
+          while (to > from && /\s/.test(doc.textBetween(to - 1, to))) to--;
         }
         let before = md(doc.cut(0, from));
         if (inline && $from.parentOffset === 0 && before) before += '\n\n';
-        const whole = !doc.textContent.trim();
+        // Only a document that is one empty paragraph is replaced whole: a divider or an image
+        // has no text, but it stays.
+        const whole = doc.childCount === 1 && !!doc.firstChild?.isTextblock && !doc.textContent.trim();
         return {
           ctx: { before, selected: from === to ? '' : md(doc.cut(from, to)), after: md(doc.cut(to)), inline },
           anchor: { doc, from, to, whole },

@@ -66,8 +66,14 @@ export function WriteHelp<A>({ target, title, version }: { target: WriteTarget<A
     setPhase({ kind: 'idle' });
   };
 
+  // A suggestion can't stay open (or be taken with Tab) while writing help is hidden, as when
+  // the model stops.
   useEffect(() => {
-    if (phase.kind !== 'preview') return;
+    if (!ready) setPhase((p) => (p.kind === 'idle' ? p : { kind: 'idle' }));
+  }, [ready]);
+
+  useEffect(() => {
+    if (phase.kind !== 'preview' || !ready) return;
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -79,7 +85,7 @@ export function WriteHelp<A>({ target, title, version }: { target: WriteTarget<A
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
-  }, [phase]);
+  }, [phase, ready]);
 
   if (!ready) return null;
 
@@ -108,11 +114,16 @@ export function WriteHelp<A>({ target, title, version }: { target: WriteTarget<A
         if (p.kind !== 'working') return p;
         switch (r.kind) {
           case 'ok':
-            return { kind: 'preview', action, text: r.text, inline: r.inline, ctx, anchor };
+            // Typed on while it was being written: it no longer fits where it was asked for.
+            return target.changed(anchor)
+              ? { kind: 'note', text: 'The document changed while the suggestion was being written. Ask again.' }
+              : { kind: 'preview', action, text: r.text, inline: r.inline, ctx, anchor };
           case 'busy':
             return { kind: 'note', text: 'The model is answering in the chat. Try again when it’s done.' };
           case 'cancelled':
             return { kind: 'idle' };
+          case 'too-long':
+            return { kind: 'note', text: 'That selection is more than this model can read at once. Select a paragraph or two.' };
           case 'none':
             return { kind: 'note', text: 'No good suggestion this time. Try again, or with more text around the cursor.' };
         }

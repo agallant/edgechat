@@ -40,6 +40,21 @@ const TOOLS: { f: Format; label: string; text: string }[] = [
 ];
 
 /** One document: formatted or raw Markdown editing, saved as you type, with exports. */
+/**
+ * A writing-help target that also counts the title: an outline is written for a title, so a new
+ * title makes it stale like any change to the text.
+ */
+function titled<A>(target: WriteTarget<A>, title: () => string): WriteTarget<{ inner: A; title: string }> {
+  return {
+    context: () => {
+      const got = target.context();
+      return got && { ctx: got.ctx, anchor: { inner: got.anchor, title: title() } };
+    },
+    apply: (anchor, text, inline) => title() === anchor.title && target.apply(anchor.inner, text, inline),
+    changed: (anchor) => title() !== anchor.title || target.changed(anchor.inner),
+  };
+}
+
 export function DocView({ id }: { id: string }) {
   const [doc, setDoc] = useState<Artifact | null | undefined>(undefined);
   const [mode, setMode] = useState<'rich' | 'raw'>('rich');
@@ -166,7 +181,8 @@ export function DocView({ id }: { id: string }) {
   const change = (patch: Partial<Pick<Artifact, 'title' | 'content'>>) => {
     if (!latest.current) return;
     latest.current = { ...latest.current, ...patch };
-    if (patch.content !== undefined) setVersion((v) => v + 1);
+    // A new title changes what an outline was written for, so it counts too.
+    if (patch.content !== undefined || patch.title !== undefined) setVersion((v) => v + 1);
     dirty.current = true;
     setStatus('unsaved');
     if (timer.current) clearTimeout(timer.current);
@@ -281,10 +297,17 @@ export function DocView({ id }: { id: string }) {
     context: () => {
       const t = raw.current;
       if (!t) return null;
-      const { value, selectionStart: s, selectionEnd: e } = t;
+      const { value } = t;
+      let { selectionStart: s, selectionEnd: e } = t;
+      // Spaces and line breaks at the edges of a selection stay where they are, so a rewrite
+      // can't join two sentences or paragraphs.
+      while (s < e && /\s/.test(value[s] ?? '')) s++;
+      while (e > s && /\s/.test(value[e - 1] ?? '')) e--;
       const selected = value.slice(s, e);
+      // A selection that starts a heading line is a block: the heading has to stay one.
+      const heading = (s === 0 || value[s - 1] === '\n') && /^#{1,6}\s/.test(selected);
       return {
-        ctx: { before: value.slice(0, s), selected, after: value.slice(e), inline: !selected.includes('\n') },
+        ctx: { before: value.slice(0, s), selected, after: value.slice(e), inline: !selected.includes('\n') && !heading },
         anchor: { value, from: s, to: e },
       };
     },
@@ -416,9 +439,9 @@ export function DocView({ id }: { id: string }) {
         </div>
       )}
       {mode === 'rich' ? (
-        editorReady && <WriteHelp key="rich" target={richTarget} title={current().title} version={version} />
+        editorReady && <WriteHelp key="rich" target={titled(richTarget, () => current().title)} title={current().title} version={version} />
       ) : (
-        <WriteHelp key="raw" target={rawTarget} title={current().title} version={version} />
+        <WriteHelp key="raw" target={titled(rawTarget, () => current().title)} title={current().title} version={version} />
       )}
       <div class="page-body doc-body">
         {mode === 'rich' ? (

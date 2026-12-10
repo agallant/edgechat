@@ -183,3 +183,21 @@ describe('continuation cleanup', () => {
     expect(cleanOutput('river and', 'continue', c, true)).toBe('');
   });
 });
+
+describe('review fixes', () => {
+  it('needs a matching closing fence', () => {
+    expect(markdownProblem('```js\ncode\n~~~\n\nMore text.')).toBe('unclosed code block');
+    expect(markdownProblem('````\n```\ninner\n```\n````')).toBeNull();
+    expect(markdownProblem('~~~\ncode\n~~~')).toBeNull();
+  });
+
+  it('keeps headings in a block rewrite, and allows one inside a heading', () => {
+    const block = ctx({ selected: '## A sufficiently long section heading', inline: false });
+    expect(checkOutput('A plain rewrite of the section heading', 'rewrite', block)).toEqual({ ok: false, reason: 'drops a heading' });
+    expect(checkOutput('## A clearer and better section heading', 'rewrite', block).ok).toBe(true);
+    const within = ctx({ selected: '## A sufficiently long section heading', inline: true });
+    expect(checkOutput('## A clearer and better section heading', 'rewrite', within).ok).toBe(true);
+    expect(checkOutput('### Another heading entirely here', 'rewrite', ctx({ selected: 'Plain words in a paragraph here.', inline: true })).ok).toBe(false);
+  });
+});
+

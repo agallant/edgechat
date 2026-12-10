@@ -1,16 +1,26 @@
 import { allowances, budgetScale, contextCap } from '../llm/budget';
-import { caps, engine, generate, generating, interrupt, loadedModel, type GenerationResult } from '../llm/engine';
+import { caps, engine, generate, generating, loadedModel, type GenerationResult } from '../llm/engine';
 import type { ChatTurn, GenerationOptions } from '../llm/protocol';
-import { buildRequest, checkOutput, cleanOutput, joinContinuation, type WriteAction, type WriteContext } from './suggest';
+import { buildRequest, checkOutput, cleanOutput, joinContinuation, textRoom, type WriteAction, type WriteContext } from './suggest';
 
 export type SuggestResult =
   | { kind: 'ok'; text: string; inline: boolean }
   /** Both tries failed a check: nothing to show. */
   | { kind: 'none' }
   | { kind: 'busy' }
+  /** The selection is more than the model can read at once: nothing was asked. */
+  | { kind: 'too-long' }
   | { kind: 'cancelled' };
 
-type Generate = (turns: ChatTurn[], options: GenerationOptions, onToken: (t: string) => void) => Promise<GenerationResult>;
+type Generate = (
+  turns: ChatTurn[],
+  options: GenerationOptions,
+  onToken: (t: string) => void,
+  signal?: AbortSignal,
+) => Promise<GenerationResult>;
+
+/** The suggestion being written, so Stop ends it and not a chat reply waiting behind it. */
+let current: AbortController | null = null;
 
 /**
  * Ask the loaded model for a suggestion, then clean and check it. A reply that fails a check is
@@ -22,30 +32,41 @@ export async function suggest(action: WriteAction, ctx: WriteContext, run: Gener
   if (state.kind !== 'ready') return { kind: 'none' };
   if (generating.value) return { kind: 'busy' };
   const name = loadedModel.value?.name ?? state.modelId;
-  for (const narrow of [false, true]) {
-    const probe = buildRequest(action, ctx, 0, narrow);
-    const { prompt, reply } = allowances({
-      contextLimit: state.contextLimit,
-      cap: contextCap(caps.value, state.backend),
-      maxNewTokens: probe.maxNewTokens,
-      scale: budgetScale(name),
-    });
-    // About three characters a token, as for retrieved passages.
-    const req = buildRequest(action, ctx, prompt * 3, narrow);
-    const maxNewTokens = Math.min(req.maxNewTokens, reply);
-    const result = await run(req.turns, { maxNewTokens, temperature: req.temperature, contextTokens: prompt }, () => {});
-    if (result.interrupted) return { kind: 'cancelled' };
-    const text = cleanOutput(result.text, action, ctx, result.tokens >= maxNewTokens);
-    const check = checkOutput(text, action, ctx);
-    if (check.ok) {
-      return action === 'continue' ? { kind: 'ok', ...joinContinuation(check.text, ctx) } : { kind: 'ok', text: check.text, inline: ctx.inline };
+  const own = new AbortController();
+  current?.abort();
+  current = own;
+  try {
+    for (const narrow of [false, true]) {
+      // The reply a request wants depends on the whole selection, so size it before any cut.
+      const probe = buildRequest(action, ctx, Infinity, narrow);
+      const { prompt, reply } = allowances({
+        contextLimit: state.contextLimit,
+        cap: contextCap(caps.value, state.backend),
+        maxNewTokens: probe.maxNewTokens,
+        scale: budgetScale(name),
+      });
+      // About three characters a token, as for retrieved passages. A rewrite replaces the whole
+      // selection, so the model must read all of it: a selection that doesn't fit isn't sent.
+      const chars = prompt * 3;
+      if ((action === 'rewrite' || action === 'shorten') && ctx.selected.trim().length > textRoom(chars)) return { kind: 'too-long' };
+      const req = buildRequest(action, ctx, chars, narrow);
+      const maxNewTokens = Math.min(req.maxNewTokens, reply);
+      const result = await run(req.turns, { maxNewTokens, temperature: req.temperature, contextTokens: prompt }, () => {}, own.signal);
+      if (result.interrupted || own.signal.aborted) return { kind: 'cancelled' };
+      const text = cleanOutput(result.text, action, ctx, result.tokens >= maxNewTokens);
+      const check = checkOutput(text, action, ctx);
+      if (check.ok) {
+        return action === 'continue' ? { kind: 'ok', ...joinContinuation(check.text, ctx) } : { kind: 'ok', text: check.text, inline: ctx.inline };
+      }
+      if (import.meta.env.DEV) console.info(`Suggestion dropped (${check.reason}):`, text);
     }
-    if (import.meta.env.DEV) console.info(`Suggestion dropped (${check.reason}):`, text);
+    return { kind: 'none' };
+  } finally {
+    if (current === own) current = null;
   }
-  return { kind: 'none' };
 }
 
-/** Stop a suggestion being written. */
+/** Stop the suggestion being written, and only that. */
 export function cancelSuggestion(): void {
-  interrupt();
+  current?.abort();
 }
