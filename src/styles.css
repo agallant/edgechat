@@ -1649,6 +1649,7 @@ a {
 }
 
 @media print {
+  body.printing #app,
   body.printing .app,
   body.printing .update-prompt {
     display: none !important;

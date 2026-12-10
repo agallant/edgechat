@@ -87,7 +87,9 @@ export function excerpt(markdown: string): string {
   let fenced = false;
   let code = '';
   for (const line of markdown.split('\n')) {
-    const raw = line.trim();
+    // A preview needs only the start of a line, and a bound keeps the link pattern below cheap
+    // on a long line full of brackets.
+    const raw = line.slice(0, 1000).trim();
     if (/^(?:`{3,}|~{3,})/.test(raw)) {
       fenced = !fenced;
       continue;
@@ -156,11 +158,22 @@ export async function importArtifacts(items: ArtifactExport[]): Promise<number> 
   for (const a of items) {
     const existing = await tx.store.get(a.id);
     if (existing && existing.updatedAt >= a.updatedAt) continue;
-    await tx.store.put({ ...a, rev: (existing?.rev ?? 0) + 1 });
+    await tx.store.put({ ...a, rev: freshRev(existing?.rev) });
     added++;
   }
   await tx.done;
   return added;
+}
+
+/**
+ * A revision for an imported copy that no open editor can hold, even one opened before the
+ * document was deleted and imported again, so a stale tab's save becomes a conflict copy.
+ */
+function freshRev(old: number | undefined): number {
+  let rev: number;
+  do rev = Math.floor(Math.random() * 2 ** 48) + 1;
+  while (rev === old || rev === (old ?? 0) + 1);
+  return rev;
 }
 
 export async function clearArtifacts(): Promise<void> {

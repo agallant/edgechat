@@ -12,7 +12,7 @@ import {
   insertHrCommand,
   toggleEmphasisCommand,
   toggleInlineCodeCommand,
-  toggleLinkCommand,
+  linkSchema,
   toggleStrongCommand,
   turnIntoTextCommand,
   wrapInBlockquoteCommand,
@@ -48,6 +48,8 @@ export interface DocEditor {
   /** Turn the selection into a link to `href`, or remove the link when `href` is empty. */
   link(href: string): void;
   focus(): void;
+  /** Report pending edits through `onChange` now, rather than after the editor's short pause. */
+  flush(): void;
   destroy(): Promise<void>;
 }
 
@@ -70,6 +72,7 @@ export async function createEditor(root: HTMLElement, markdown: string, onChange
   const run = (key: Parameters<typeof callCommand>[0], payload?: unknown) => {
     editor.action(callCommand(key, payload));
   };
+  const flush = () => editor.action((ctx) => ctx.get(listenerCtx).flush());
   return {
     format(f) {
       switch (f) {
@@ -106,13 +109,28 @@ export async function createEditor(root: HTMLElement, markdown: string, onChange
       }
     },
     link(href) {
-      run(toggleLinkCommand.key, href ? { href } : undefined);
+      editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const type = linkSchema.type(ctx);
+        const { from, to, empty } = view.state.selection;
+        const tr = view.state.tr.removeMark(from, to, type);
+        if (href && empty) {
+          // Nothing selected: insert the address itself as the link text.
+          tr.insert(from, view.state.schema.text(href, [type.create({ href })]));
+        } else if (href) tr.addMark(from, to, type.create({ href }));
+        view.dispatch(tr.scrollIntoView());
+      });
     },
     focus() {
       editor.action((ctx) => ctx.get(editorViewCtx).focus());
     },
+    flush,
     async destroy() {
-      await editor.destroy();
+      try {
+        flush();
+      } finally {
+        await editor.destroy();
+      }
     },
   };
 }

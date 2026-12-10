@@ -29,11 +29,38 @@ window.addEventListener('hashchange', () => {
   openArtifactId.value = artifactFromHash();
 });
 
+/**
+ * History entries carry how many steps back the chat is (`edgechatBack`), so returning to it
+ * goes back instead of piling up entries, whatever screens were opened in between, and whether
+ * the entry before is the artifacts list (`edgechatArtifact`).
+ */
+interface NavState {
+  edgechatBack?: number;
+  edgechatArtifact?: boolean;
+}
+
+function navState(): NavState {
+  const s: unknown = history.state;
+  if (!s || typeof s !== 'object') return {};
+  const { edgechatBack, edgechatArtifact } = s as NavState;
+  return {
+    edgechatBack: typeof edgechatBack === 'number' && edgechatBack > 0 ? edgechatBack : undefined,
+    edgechatArtifact: edgechatArtifact === true || undefined,
+  };
+}
+
 /** Open an artifact in the editor; Back returns to the list. */
 export function openArtifact(id: string): void {
   sidebarOpen.value = false;
-  const state = { edgechatFromChat: history.state?.edgechatFromChat, edgechatArtifact: true };
-  history.pushState(state, '', `#artifacts/${encodeURIComponent(id)}`);
+  const { edgechatBack: back, edgechatArtifact } = navState();
+  const url = `#artifacts/${encodeURIComponent(id)}`;
+  // From one artifact to another (a copy, a conflict copy): replace it, so Back still leads to
+  // the list.
+  if (openArtifactId.value !== null && edgechatArtifact) {
+    history.replaceState({ edgechatBack: back, edgechatArtifact: true } satisfies NavState, '', url);
+  } else {
+    history.pushState({ edgechatBack: back && back + 1, edgechatArtifact: true } satisfies NavState, '', url);
+  }
   view.value = 'artifacts';
   openArtifactId.value = id;
 }
@@ -41,30 +68,30 @@ export function openArtifact(id: string): void {
 /** Back to the artifacts list from an open artifact. */
 export function closeArtifact(): void {
   if (openArtifactId.value === null) return;
+  const { edgechatBack, edgechatArtifact } = navState();
   // Opened from the list: go back to it. Opened from a link or a reload: there's no list behind.
-  if (history.state?.edgechatArtifact) {
+  if (edgechatArtifact) {
     history.back();
     return;
   }
-  history.replaceState({ edgechatFromChat: history.state?.edgechatFromChat }, '', '#artifacts');
+  history.replaceState({ edgechatBack } satisfies NavState, '', '#artifacts');
   openArtifactId.value = null;
 }
 
 export function go(v: View): void {
   sidebarOpen.value = false;
   if (v === view.value) return;
+  const { edgechatBack } = navState();
   if (v === 'chat') {
     // Return to the chat by going back when we got here from it, so history doesn't pile up.
-    // From an artifact opened from the list, the chat is two entries back.
-    if (history.state?.edgechatFromChat) history.go(history.state?.edgechatArtifact ? -2 : -1);
+    if (edgechatBack) history.go(-edgechatBack);
     else history.replaceState(null, '', location.pathname + location.search);
     openArtifactId.value = null;
     view.value = 'chat';
     return;
   }
   openArtifactId.value = null;
-  const fromChat = view.value === 'chat';
-  if (fromChat) history.pushState({ edgechatFromChat: true }, '', `#${v}`);
-  else history.replaceState({ edgechatFromChat: history.state?.edgechatFromChat }, '', `#${v}`);
+  if (view.value === 'chat') history.pushState({ edgechatBack: 1 } satisfies NavState, '', `#${v}`);
+  else history.replaceState({ edgechatBack } satisfies NavState, '', `#${v}`);
   view.value = v;
 }

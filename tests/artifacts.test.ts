@@ -82,10 +82,24 @@ describe('artifact backup', () => {
     expect(await importArtifacts(newer)).toBe(1);
     const now = await getArtifact(a.id);
     expect(now?.content).toBe('new');
-    expect(now?.rev).toBe(2);
+    expect(now?.rev).not.toBe(saved.artifact.rev);
     // An unknown id is added.
     await clearArtifacts();
     expect(await importArtifacts(parseArtifacts(json))).toBe(1);
+  });
+
+  it('turns a save from a tab opened before a delete and re-import into a conflict copy', async () => {
+    const first = await saveArtifact(newDoc('Plan', 'v1', 1000), 1000);
+    if (first.kind !== 'saved') throw new Error('not saved');
+    // A tab still has the document open at this revision.
+    const stale = first.artifact;
+    // Elsewhere, it's deleted and the backup brought back.
+    await deleteArtifact(stale.id);
+    expect(await importArtifacts(parseArtifacts([toExport({ ...stale, content: 'from backup', updatedAt: 2000 })]))).toBe(1);
+    // The stale tab's save keeps the backup and saves its own text as a copy.
+    const r = await saveArtifact({ ...stale, content: 'stale edit' }, 3000);
+    expect(r.kind).toBe('conflict');
+    expect((await getArtifact(stale.id))?.content).toBe('from backup');
   });
 
   it('accepts a file without artifacts and drops malformed entries', () => {
@@ -123,6 +137,12 @@ describe('excerpt', () => {
     expect(excerpt('```\nprint(1)\n```')).toBe('print(1)');
     expect(excerpt('')).toBe('Empty');
     expect(excerpt('x'.repeat(300))).toHaveLength(120);
+  });
+
+  it('stays quick on a long line full of brackets', () => {
+    const t = Date.now();
+    expect(excerpt('['.repeat(200_000))).toBe('['.repeat(120));
+    expect(Date.now() - t).toBeLessThan(500);
   });
 });
 

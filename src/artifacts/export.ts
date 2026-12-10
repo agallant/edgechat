@@ -53,7 +53,7 @@ export function htmlPage(title: string, bodyHtml: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'">
 <meta name="generator" content="EdgeChat">
 <title>${escapeHtml(title)}</title>
 <style>${STYLE}</style>

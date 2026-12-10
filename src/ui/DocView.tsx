@@ -10,6 +10,12 @@ import type { DocEditor, Format } from './artifacts/milkdown';
 /** Shown on the next document opened, e.g. after a conflict copy was made. */
 const notice = signal<string | null>(null);
 
+/**
+ * Edits made while a save turned into a conflict copy: the copy's editor picks them up, so
+ * nothing typed in the meantime is lost.
+ */
+let carried: { id: string; patch: Partial<Pick<Artifact, 'title' | 'content'>> } | null = null;
+
 const SAVE_DELAY = 600;
 
 type Status = 'saved' | 'unsaved' | 'saving' | 'error';
@@ -43,7 +49,9 @@ export function DocView({ id }: { id: string }) {
   /** Changed since the last save started. A ref, so a delayed save never reads a stale status. */
   const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const saving = useRef<Promise<void> | null>(null);
+  const saving = useRef<Promise<boolean> | null>(null);
+  /** Set while a delete is in progress, so no save brings the document back. */
+  const deleting = useRef(false);
   const editorRoot = useRef<HTMLDivElement>(null);
   const editor = useRef<DocEditor | null>(null);
   const menu = useRef<HTMLDetailsElement>(null);
@@ -64,8 +72,16 @@ export function DocView({ id }: { id: string }) {
     getArtifact(id).then(
       (a) => {
         if (!live) return;
-        latest.current = a ?? null;
-        setDoc(a ?? null);
+        const draft = carried?.id === id ? carried.patch : null;
+        carried = null;
+        const shown = a && draft ? { ...a, ...draft } : a;
+        latest.current = shown ?? null;
+        setDoc(shown ?? null);
+        if (shown && draft) {
+          dirty.current = true;
+          setStatus('unsaved');
+          timer.current = setTimeout(() => void flushRef.current(), SAVE_DELAY);
+        }
       },
       () => live && setDoc(null),
     );
@@ -74,22 +90,40 @@ export function DocView({ id }: { id: string }) {
     };
   }, [id]);
 
-  const flushRef = useRef<() => Promise<void>>(() => Promise.resolve());
-  const flush = async (): Promise<void> => {
+  const flushRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
+  /**
+   * Save now if anything changed. True when everything is saved and this document is still the
+   * one open; false after a failed save (the draft is kept), a conflict copy or a delete.
+   */
+  const flush = async (): Promise<boolean> => {
+    try {
+      editor.current?.flush();
+    } catch {
+      // The editor's last edits then arrive with its next change.
+    }
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     await saving.current;
     const a = latest.current;
-    if (!a || !dirty.current) return;
+    if (!a || deleting.current) return false;
+    if (!dirty.current) return true;
     dirty.current = false;
     setStatus('saving');
     const run = save(a).then(
       (r) => {
         if (r.kind === 'conflict') {
+          // Edits made while this save ran go to the copy too.
+          const now = latest.current;
+          if (dirty.current && now) {
+            const patch: Partial<Pick<Artifact, 'title' | 'content'>> = { content: now.content };
+            if (now.title !== a.title) patch.title = now.title;
+            carried = { id: r.copy.id, patch };
+          }
+          dirty.current = false;
           notice.value = `Another tab changed “${a.title}” while you were editing. Your version was saved as “${r.copy.title}”, open here.`;
           latest.current = null;
           openArtifact(r.copy.id);
-          return;
+          return false;
         }
         // Edits made while saving stay unsaved, on top of the new revision.
         const now = latest.current;
@@ -98,15 +132,17 @@ export function DocView({ id }: { id: string }) {
           setStatus('unsaved');
           if (!timer.current) timer.current = setTimeout(() => void flushRef.current(), SAVE_DELAY);
         } else setStatus('saved');
+        return true;
       },
       (err: unknown) => {
         dirty.current = true;
         setStatus('error');
         setMessage(err instanceof Error ? err.message : "Couldn't save on this device. Export the document to keep it.");
+        return false;
       },
     );
     saving.current = run;
-    await run;
+    return run;
   };
   flushRef.current = flush;
 
@@ -179,6 +215,11 @@ export function DocView({ id }: { id: string }) {
 
   const current = () => latest.current ?? doc;
   const exportAs = async (kind: 'md' | 'html' | 'pdf') => {
+    try {
+      editor.current?.flush();
+    } catch {
+      // Export what has arrived so far.
+    }
     const a = current();
     if (kind === 'md') return downloadText(fileName(a.title, 'md'), a.content, 'text/markdown;charset=utf-8');
     try {
@@ -189,6 +230,26 @@ export function DocView({ id }: { id: string }) {
     } catch {
       setMessage("Couldn't prepare the export. Try Markdown, which always works.");
     }
+  };
+
+  // The draft stays until the delete has worked, so a failed delete loses nothing.
+  const deleteDoc = async () => {
+    if (!confirm(`Delete “${current().title}” from this device?`)) return;
+    deleting.current = true;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    await saving.current;
+    try {
+      await remove(doc.id);
+    } catch {
+      deleting.current = false;
+      setMessage("Couldn't delete the document on this device.");
+      if (dirty.current) timer.current = setTimeout(() => void flushRef.current(), SAVE_DELAY);
+      return;
+    }
+    latest.current = null;
+    dirty.current = false;
+    closeArtifact();
   };
 
   const link = () => {
@@ -202,7 +263,7 @@ export function DocView({ id }: { id: string }) {
   return (
     <div class="page doc-page">
       <header class="topbar doc-bar">
-        <button type="button" class="icon-btn" onClick={() => void flush().then(closeArtifact)} aria-label="Back to artifacts">
+        <button type="button" class="icon-btn" onClick={() => void flush().then((ok) => ok && closeArtifact())} aria-label="Back to artifacts">
           <BackIcon />
         </button>
         <label class="sr-only" for="doc-title">
@@ -236,8 +297,11 @@ export function DocView({ id }: { id: string }) {
               type="button"
               onClick={() =>
                 void flush()
-                  .then(() => duplicate(doc.id))
-                  .then((c) => c && openArtifact(c.id))
+                  .then((ok) => (ok ? duplicate(doc.id) : null))
+                  .then(
+                    (c) => c && openArtifact(c.id),
+                    () => setMessage("Couldn't duplicate the document on this device."),
+                  )
               }
             >
               Duplicate
@@ -245,13 +309,7 @@ export function DocView({ id }: { id: string }) {
             <button
               type="button"
               class="danger"
-              onClick={() => {
-                if (!confirm(`Delete “${current().title}” from this device?`)) return;
-                latest.current = null;
-                dirty.current = false;
-                if (timer.current) clearTimeout(timer.current);
-                void remove(doc.id).then(closeArtifact);
-              }}
+              onClick={() => void deleteDoc()}
             >
               Delete
             </button>
@@ -262,7 +320,7 @@ export function DocView({ id }: { id: string }) {
         <button type="button" aria-pressed={mode === 'rich'} onClick={() => setMode('rich')}>
           Formatted
         </button>
-        <button type="button" aria-pressed={mode === 'raw'} onClick={() => void flush().then(() => setMode('raw'))}>
+        <button type="button" aria-pressed={mode === 'raw'} onClick={() => void flush().then(() => latest.current && setMode('raw'))}>
           Markdown
         </button>
       </div>
