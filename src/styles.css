@@ -1252,6 +1252,12 @@ a {
   font-size: 0.9375rem;
 }
 
+.tool-note {
+  margin: 10px 0 0;
+  font-size: 0.875rem;
+  color: var(--text-soft);
+}
+
 .tool-rows {
   margin: 10px 0 0;
   display: grid;

@@ -16,6 +16,13 @@ const TIME_WORDS = /\s*\b(today|tonight|tomorrow|this week(?:end)?|right now|now
 const TEMPERATURE_ASK =
   /^(?:(?:what|how)(?:'s| is| will)? )?(?:the )?(?:current )?(?:temp|temperature)(?: is it)?(?: (?:be|outside|today|tonight|tomorrow|now|right now|currently|this (?:morning|afternoon|evening|week(?:end)?)))*(?: (?:in|at|near|for) [a-z][a-z .,'-]{1,60})?(?: (?:today|tonight|tomorrow|now|right now|this week(?:end)?))?$/;
 
+/**
+ * Postal codes Open-Meteo's search knows, in lower case: US ZIP (with or without +4), other
+ * all-digit codes of 4 to 6 digits, UK and Canadian codes. Digits alone that aren't one of these
+ * ("in 3 days") aren't taken for a place.
+ */
+const POSTCODE = /\d{5}(?:-\d{4})?|\d{4,6}|[a-z]{1,2}\d[a-z\d]? ?\d[a-z]{2}|[a-z]\d[a-z] ?\d[a-z]\d/;
+
 export function detectWeather(message: string): WeatherIntent | null {
   const s = message
     .trim()
@@ -47,7 +54,10 @@ export function detectWeather(message: string): WeatherIntent | null {
   const words = pin ? stripped.slice(0, pin.index) : stripped;
   const suffix = pin ? ` (${pin[1]}, ${pin[2]})` : '';
   const after = /\b(?:in|at|for|near) (\p{L}[\p{L}\p{M} .,'-]{1,100})$/u.exec(words);
-  if (after) place = after[1] ?? null;
+  // A postal code where a name would be: "weather in 98682", "98682 weather", "weather v6b 1a1".
+  const postal = new RegExp(`(?:^|\\b(?:in|at|for|near) |^(?:weather|forecast) )(${POSTCODE.source})(?: (?:weather|forecast))?$`).exec(words);
+  if (postal) place = postal[1] ?? null;
+  else if (after) place = after[1] ?? null;
   else {
     // "paris weather", "weather paris", "london forecast tomorrow"
     const before = /^(\p{L}[\p{L}\p{M} .,'-]{1,40}?) (?:weather|forecast)$/u.exec(words);
@@ -74,6 +84,7 @@ interface GeoResult {
     admin1?: string;
     admin2?: string;
     timezone?: string;
+    population?: number;
   }[];
 }
 
@@ -82,6 +93,10 @@ export interface Place {
   latitude: number;
   longitude: number;
   timezone?: string;
+  /** Other sizeable places with the same name, as the user could ask for them ("Portland, ME"). */
+  also?: { label: string; ask: string }[];
+  /** The place's own name is what was searched for, not a longer name that starts with it. */
+  exact?: boolean;
 }
 
 const US_STATES: Record<string, string> = {
@@ -95,6 +110,13 @@ const US_STATES: Record<string, string> = {
   wy: 'wyoming', dc: 'district of columbia',
 };
 
+/** Canadian provinces and territories, so "Vancouver, BC" works like "Portland, ME". */
+const CA_PROVINCES: Record<string, string> = {
+  ab: 'alberta', bc: 'british columbia', mb: 'manitoba', nb: 'new brunswick', nl: 'newfoundland and labrador',
+  ns: 'nova scotia', nt: 'northwest territories', nu: 'nunavut', on: 'ontario', pe: 'prince edward island',
+  qc: 'quebec', sk: 'saskatchewan', yt: 'yukon',
+};
+
 type GeoHit = NonNullable<GeoResult['results']>[number];
 
 /** Whether a geocoding hit matches a qualifier such as "IL", "Illinois", "UK" or "France". */
@@ -103,9 +125,20 @@ function matchesQualifier(r: GeoHit, qualifier: string): boolean {
   const state = US_STATES[q];
   const fields = [r.admin1, r.admin2, r.country, r.country_code].filter(Boolean).map((f) => (f as string).toLowerCase());
   if (state && fields.includes(state)) return true;
+  const province = CA_PROVINCES[q];
+  if (province && r.country_code?.toLowerCase() === 'ca' && r.admin1?.toLowerCase() === province) return true;
   if (q === 'uk' && r.country_code?.toLowerCase() === 'gb') return true;
   if (q === 'usa' || q === 'us') return r.country_code?.toLowerCase() === 'us';
   return fields.some((f) => f === q || (q.length > 3 && f.startsWith(q)));
+}
+
+/** The country a region qualifier lies in: "BC" → CA, "Maine" → US, "UK" → GB. */
+function regionCountry(qualifier: string): string | undefined {
+  const q = qualifier.toLowerCase().replace(/\./g, '').trim();
+  if (q in CA_PROVINCES || Object.values(CA_PROVINCES).includes(q)) return 'CA';
+  if (q in US_STATES || STATE_NAMES.has(q) || q === 'us' || q === 'usa') return 'US';
+  if (q === 'uk') return 'GB';
+  return undefined;
 }
 
 function placeLabel(r: GeoHit): string {
@@ -171,11 +204,119 @@ export class AmbiguousPlace extends Error {
 const COORDS = /\s*\((-?\d{1,2}(?:\.\d+)?), ?(-?\d{1,3}(?:\.\d+)?)\)$/;
 
 /**
- * Find a place by name. Without a qualifier, Open-Meteo's best match wins ("Paris"). With one
+ * Find a place by name or postal code: "Lisbon", "Springfield, IL", "Vancouver WA",
+ * "Portland Maine", "98682". A trailing US state (name or abbreviation) or country counts as a
+ * qualifier with or without a comma; failing everything else, a name of two or more words is
+ * tried once more with its last word as the region or country ("London Ontario").
+ */
+export async function geocode(asked: string): Promise<Place | null> {
+  const code = postalQuery(asked);
+  if (code) {
+    // A ZIP+4 can only be American: search the US alone (the same five digits are a Spanish
+    // postcode too), and don't name the same digits elsewhere.
+    const zip4 = /-\d{4}$/.test(asked.trim());
+    const place = await lookup(code, true, zip4 ? 'US' : undefined);
+    if (place && zip4) delete place.also;
+    return place;
+  }
+  if (asked.includes(',') || COORDS.test(asked)) return lookup(asked);
+  const split = trailingRegion(asked);
+  let near: Place | null = null;
+  if (split) {
+    const hit = await lookup(`${split.name}, ${split.region}`);
+    // "Vancouver WA" → Vancouver, Washington. But "East Washington" only fuzzily finds
+    // "Easton, Washington": a place with the whole name, if there is one, comes first.
+    if (hit && hit.exact) return hit;
+    near = hit;
+  }
+  const whole = await lookup(asked);
+  if (near && !whole?.exact) return near;
+  if (whole || split) return whole;
+  const words = asked.trim().split(/\s+/);
+  if (words.length < 2 || /\d/.test(asked)) return null;
+  return lookup(`${words.slice(0, -1).join(' ')}, ${words.at(-1)}`);
+}
+
+const CANADIAN = /^[a-z]\d[a-z] ?\d[a-z]\d$/i;
+
+/** A Canadian postal code, which the place search doesn't know. */
+export function isCanadianPostcode(asked: string): boolean {
+  return CANADIAN.test(asked.trim());
+}
+
+/**
+ * The form of a postal code the place search finds: a ZIP+4 as its five digits, a full UK code
+ * as its first half ("SW1A 1AA" → "SW1A"). Null when `asked` isn't a postal code.
+ */
+function postalQuery(asked: string): string | null {
+  const t = asked.trim().toLowerCase();
+  if (!new RegExp(`^(?:${POSTCODE.source})$`).test(t) || CANADIAN.test(t)) return null;
+  const zip = /^(\d{5})-\d{4}$/.exec(t);
+  if (zip) return zip[1] ?? null;
+  const uk = /^([a-z]{1,2}\d[a-z\d]?) ?\d[a-z]{2}$/.exec(t);
+  if (uk) return uk[1] ?? null;
+  return t;
+}
+
+const STATE_NAMES = new Set([...Object.values(US_STATES), ...Object.values(CA_PROVINCES)]);
+const COUNTRY_WORDS = new Set(['usa', 'us', 'uk']);
+
+/** "vancouver wa" → Vancouver + WA; "portland new hampshire" → Portland + New Hampshire; the longest region name wins ("Charlottetown Prince Edward Island"). */
+function trailingRegion(asked: string): { name: string; region: string } | null {
+  const words = asked.trim().split(/\s+/);
+  for (const n of [3, 2, 1]) {
+    if (words.length <= n) continue;
+    const tail = words.slice(-n).join(' ').toLowerCase().replace(/\./g, '');
+    if (STATE_NAMES.has(tail) || (n === 1 && (tail in US_STATES || tail in CA_PROVINCES || COUNTRY_WORDS.has(tail)))) {
+      return { name: words.slice(0, -n).join(' '), region: words.slice(-n).join(' ') };
+    }
+  }
+  return null;
+}
+
+/** Big enough to be a likely "other" place with the same name. */
+const NOTABLE = 20_000;
+
+/** How to ask for a place: "Portland, ME" in the US, else "London, Ontario". */
+function askFor(r: GeoHit): string {
+  if (r.country_code?.toLowerCase() === 'us' && r.admin1) {
+    const abbr = Object.entries(US_STATES).find(([, name]) => name === r.admin1?.toLowerCase())?.[0];
+    if (abbr) return `${r.name}, ${abbr.toUpperCase()}`;
+  }
+  return [r.name, r.admin1 && r.admin1 !== r.name ? r.admin1 : r.country].filter(Boolean).join(', ');
+}
+
+/** Other notable places sharing the chosen one's name, in a different state or country. */
+function sameName(chosen: GeoHit, hits: GeoHit[]): { label: string; ask: string }[] {
+  const seen = new Set([`${chosen.admin1}|${chosen.country_code}`]);
+  const out: { label: string; ask: string }[] = [];
+  for (const h of hits) {
+    const key = `${h.admin1}|${h.country_code}`;
+    if (h.name.toLowerCase() !== chosen.name.toLowerCase() || (h.population ?? 0) < NOTABLE || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ label: placeLabel(h), ask: askFor(h) });
+  }
+  return out.slice(0, 2);
+}
+
+/** The same postal code in other countries (8001 is in Zurich and Cape Town). */
+function samePostcode(chosen: GeoHit, hits: GeoHit[]): { label: string; ask: string }[] {
+  const seen = new Set([chosen.country_code]);
+  const out: { label: string; ask: string }[] = [];
+  for (const h of hits) {
+    if (seen.has(h.country_code)) continue;
+    seen.add(h.country_code);
+    out.push({ label: placeLabel(h), ask: askFor(h) });
+  }
+  return out.slice(0, 2);
+}
+
+/**
+ * Find a place by name, or by postal code when `postal` is set. Without a qualifier, Open-Meteo's best match wins ("Paris"). With one
  * ("Springfield, IL"), the qualifier picks among the candidates: none matching means no answer,
  * and several different places matching throws AmbiguousPlace so the user can say which.
  */
-export async function geocode(asked: string): Promise<Place | null> {
+async function lookup(asked: string, postal = false, countryCode?: string): Promise<Place | null> {
   const at = COORDS.exec(asked);
   const lat = at ? Number(at[1]) : NaN;
   const lon = at ? Number(at[2]) : NaN;
@@ -185,7 +326,7 @@ export async function geocode(asked: string): Promise<Place | null> {
   const name = at ? asked.slice(0, at.index) : asked;
   const [query = name, ...rest] = name.split(',').map((p) => p.trim());
   const qualifiers = rest.filter(Boolean);
-  const url = `https://geocoding-api.open-meteo.com/v1/search?count=${qualifiers.length || pinned ? 20 : 1}&language=en&format=json&name=${encodeURIComponent(query)}`;
+  const url = `https://geocoding-api.open-meteo.com/v1/search?count=${qualifiers.length || pinned ? 20 : 10}&language=en&format=json&name=${encodeURIComponent(query)}${countryCode ? `&countryCode=${countryCode}` : ''}`;
   const data = await getJSON<GeoResult>(url, 'Open-Meteo');
   let r = data.results?.[0];
   if (pinned) {
@@ -203,6 +344,11 @@ export async function geocode(asked: string): Promise<Place | null> {
   } else if (qualifiers.length) {
     // "Portland, OR, USA": every qualifier must match the same candidate.
     const matches = (data.results ?? []).filter((hit) => qualifiers.every((q) => matchesQualifier(hit, q)));
+    // A small place can rank past the first 20 worldwide ("Georgetown, Prince Edward Island"):
+    // search again within the country the region names. Only on a miss, so "Tbilisi, Georgia"
+    // and "Delhi, IN" still find theirs first.
+    const country = countryCode ? undefined : qualifiers.map(regionCountry).find(Boolean);
+    if (!matches.length && country) return lookup(asked, postal, country);
     // Prefer places with exactly the name asked for over fuzzy matches ("Springfield Gardens").
     const exact = matches.filter((hit) => hit.name.toLowerCase() === query.toLowerCase());
     const pool = exact.length ? exact : matches;
@@ -213,7 +359,14 @@ export async function geocode(asked: string): Promise<Place | null> {
     r = places[0];
   }
   if (!r) return null;
-  return { name: placeLabel(r), latitude: r.latitude, longitude: r.longitude, timezone: r.timezone };
+  const place: Place = { name: placeLabel(r), latitude: r.latitude, longitude: r.longitude, timezone: r.timezone };
+  if (r.name.toLowerCase() === query.toLowerCase()) place.exact = true;
+  // Asked by name alone: say which other places it might have meant ("Portland" → also Maine).
+  if (!pinned && !qualifiers.length) {
+    const also = postal ? samePostcode(r, data.results ?? []) : sameName(r, data.results ?? []);
+    if (also.length) place.also = also;
+  }
+  return place;
 }
 
 function deviceLocation(): Promise<Place | null> {
@@ -267,6 +420,10 @@ export function describeCode(code: number): string {
   return 'Unknown';
 }
 
+function listOr(items: string[]): string {
+  return items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items.at(-1)}` : (items[0] ?? '');
+}
+
 function usesFahrenheit(): boolean {
   const lang = typeof navigator !== 'undefined' ? navigator.language : 'en-US';
   return /-(US|LR|MM|BS|BZ|KY|PW)$/i.test(lang);
@@ -277,9 +434,11 @@ export async function getWeather(intent: WeatherIntent): Promise<ToolAnswer> {
   if (!place) {
     return {
       tool: 'weather',
-      markdown: intent.place
-        ? `I couldn't find a place called "${intent.place}". Try a city name, like "weather in Lisbon".`
-        : 'Which place? Try "weather in Lisbon", or allow location access to use where you are.',
+      markdown: !intent.place
+        ? 'Which place? Try "weather in Lisbon", or allow location access to use where you are.'
+        : isCanadianPostcode(intent.place)
+          ? `The place search EdgeChat uses doesn't know Canadian postal codes. Try the city instead, like "weather in Vancouver, BC".`
+          : `I couldn't find a place called "${intent.place}". Try a city with its state or country, like "weather in Vancouver, WA", or a postal code.`,
     };
   }
   const f = usesFahrenheit();
@@ -321,16 +480,20 @@ export async function getWeather(intent: WeatherIntent): Promise<ToolAnswer> {
     ? `${rainLine(1).slice(3) || 'No rain forecast'} · now ${t(c.temperature_2m)}, ${describeCode(c.weather_code).toLowerCase()}`
     : `Feels like ${t(c.apparent_temperature)} · humidity ${c.relative_humidity_2m}% · wind ${Math.round(c.wind_speed_10m)} ${data.current_units.wind_speed_10m}`;
   const rows = days.filter((i) => d.time[i]).map((i) => ({ label: dayName(i), value: dayLine(i) }));
+  const note = place.also?.length
+    ? `Not this one? There's also ${listOr(place.also.map((a) => a.label))}: ask for "weather in ${place.also[0]?.ask}".`
+    : undefined;
   const markdown = [
     `**Weather for ${place.name}** (${unit})`,
     '',
     `Now: ${t(c.temperature_2m)}, ${describeCode(c.weather_code).toLowerCase()}, feels like ${t(c.apparent_temperature)}.`,
     ...rows.map((r, i) => `- ${i === focus ? `**${r.label}**` : r.label}: ${r.value}`),
+    ...(note ? ['', note] : []),
   ].join('\n');
   return {
     tool: 'weather',
     markdown,
-    card: { label: `Weather · ${place.name} · ${unit}`, lead, headline, sub, rows },
+    card: { label: `Weather · ${place.name} · ${unit}`, lead, headline, sub, rows, ...(note ? { note } : {}) },
     sources: [{ title: 'Open-Meteo', url: 'https://open-meteo.com/' }],
   };
 }
