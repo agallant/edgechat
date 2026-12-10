@@ -30,7 +30,13 @@ export interface CatalogModel {
   webgpuNoF16?: ModelVariant;
   /** Weights for the WebAssembly (CPU) backend. Absent: too big or unsupported on CPU. */
   wasm?: ModelVariant;
-  /** Rough memory needed while running, in GB, used to judge whether a device can cope. */
+  /**
+   * Peak memory while answering, in GB, used to judge whether a device can cope: measured with a
+   * question plus two Wikipedia passages (about 580 prompt tokens) and a 60-token reply. It's
+   * well above the download size for models with large vocabularies (Qwen's 152k tokens, Gemma's
+   * 262k), whose output layer works on every token of the vocabulary. The GPU-only models
+   * (Llama 3.2 1B, Qwen3 1.7B, Phi-3.5) couldn't be measured that way and are estimates.
+   */
   memoryGB: number;
   /** Turn off the chat template's "thinking" mode (Qwen3). */
   disableThinking?: boolean;
@@ -48,7 +54,7 @@ export const CATALOG: readonly CatalogModel[] = [
     webgpu: { dtype: 'q4f16', sizeMB: 117 },
     webgpuNoF16: { dtype: 'q8', sizeMB: 136 },
     wasm: { dtype: 'q8', sizeMB: 136 },
-    memoryGB: 0.5,
+    memoryGB: 0.9,
   },
   {
     id: 'onnx-community/LFM2-350M-ONNX',
@@ -74,7 +80,7 @@ export const CATALOG: readonly CatalogModel[] = [
     webgpu: { dtype: 'q4f16', sizeMB: 273 },
     webgpuNoF16: { dtype: 'q8', sizeMB: 365 },
     wasm: { dtype: 'q8', sizeMB: 365 },
-    memoryGB: 0.8,
+    memoryGB: 1.4,
   },
   {
     id: 'onnx-community/Qwen2.5-0.5B-Instruct',
@@ -87,7 +93,7 @@ export const CATALOG: readonly CatalogModel[] = [
     webgpu: { dtype: 'q4f16', sizeMB: 483 },
     webgpuNoF16: { dtype: 'q8', sizeMB: 512 },
     wasm: { dtype: 'q8', sizeMB: 512 },
-    memoryGB: 1.2,
+    memoryGB: 2.4,
   },
   {
     id: 'onnx-community/Qwen3-0.6B-ONNX',
@@ -100,7 +106,7 @@ export const CATALOG: readonly CatalogModel[] = [
     webgpu: { dtype: 'q4f16', sizeMB: 570 },
     webgpuNoF16: { dtype: 'q8', sizeMB: 618 },
     wasm: { dtype: 'q8', sizeMB: 618 },
-    memoryGB: 1.4,
+    memoryGB: 2.6,
     disableThinking: true,
   },
   {
@@ -113,7 +119,7 @@ export const CATALOG: readonly CatalogModel[] = [
     license: 'Gemma Terms',
     webgpu: { dtype: 'q4', sizeMB: 859 },
     wasm: { dtype: 'q4', sizeMB: 859 },
-    memoryGB: 2,
+    memoryGB: 1.8,
   },
   {
     id: 'onnx-community/Llama-3.2-1B-Instruct-q4f16',
@@ -124,7 +130,7 @@ export const CATALOG: readonly CatalogModel[] = [
     tags: ['Quality', 'GPU only'],
     license: 'Llama 3.2 License',
     webgpu: { dtype: 'q4f16', sizeMB: 1238 },
-    memoryGB: 2.2,
+    memoryGB: 3,
   },
   {
     id: 'onnx-community/Qwen3-1.7B-ONNX',
@@ -135,7 +141,7 @@ export const CATALOG: readonly CatalogModel[] = [
     tags: ['Smartest', 'GPU only'],
     license: 'Apache 2.0',
     webgpu: { dtype: 'q4f16', sizeMB: 1426 },
-    memoryGB: 3,
+    memoryGB: 4,
     disableThinking: true,
   },
   {

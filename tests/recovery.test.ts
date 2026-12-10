@@ -133,6 +133,35 @@ describe('reply recovery', () => {
     expect((await listConversations())[0]?.messages.at(-1)?.id).toBe('a1');
   });
 
+  it('opens the chat whose reply was cut off', async () => {
+    const { saveConversation } = await import('../src/chat/store');
+    await saveConversation(convo('c1'));
+    await saveConversation({ ...convo('c2'), updatedAt: 9 });
+    storage().setItem(KEY('a1'), draft('c1', 'a1', 'The telephone was'));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    expect(session.activeId.value).toBe('c1');
+  });
+
+  it('leaves the chat the person opened meanwhile, and opens none for a reply already saved', async () => {
+    const { saveConversation } = await import('../src/chat/store');
+    const c = convo('c1');
+    c.messages.push({ id: 'a1', role: 'assistant', content: 'Bell.', createdAt: 2 });
+    await saveConversation(c);
+    storage().setItem(KEY('a1'), draft('c1', 'a1', 'Be'));
+    let session = await import('../src/chat/session');
+    await session.loadConversations();
+    expect(session.activeId.value).toBeNull();
+
+    vi.resetModules();
+    await saveConversation(convo('c2'));
+    storage().setItem(KEY('a2'), draft('c2', 'a2', 'The telephone was'));
+    session = await import('../src/chat/session');
+    session.activeId.value = 'c1';
+    await session.loadConversations();
+    expect(session.activeId.value).toBe('c1');
+  });
+
   it('gives the model shorter prompts after a crash, once per cut-off reply', async () => {
     const { saveConversation } = await import('../src/chat/store');
     await saveConversation(convo('c1'));
