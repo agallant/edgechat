@@ -54,6 +54,11 @@ on it runs on your own device, even offline. Your chats never leave it.
   as one undo step, and Dismiss, Escape or typing on drops it. Replies are checked before you
   see them (no added headings, broken links or code blocks, loops or chat-template text), and a
   reply that fails is retried once with a narrower request, then dropped.
+- **A system prompt you control**: a short default tells the model where it runs, today's date,
+  what it's helping with (chatting, or writing a document), which sources and smart answers are
+  turned on, and to say when it isn't sure rather than guess. Edit it in Settings (`{date}`,
+  `{task}` and `{resources}` are filled in for each request), see exactly what the model reads,
+  turn it off, or reset it. The smallest models get a shorter wording.
 - **Works offline**: the app installs to the home screen, and downloaded models load from the
   device's storage with no network.
 - **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face and
@@ -141,6 +146,14 @@ and open http://localhost:4173/edgechat/.
   bundles: about 130 KB gzipped, loaded when a deck opens) into a shadow root, styled with
   constructed stylesheets, since the page's policy allows no inline styles. The plan for
   notebooks and spreadsheets is in [`docs/artifacts.md`](docs/artifacts.md).
+- The system prompt is a template (`src/chat/system-prompt.ts`) filled in per request. It stays
+  under about 200 tokens because it's read with every message; instructions about a source go
+  in the user turn with that source, where small models follow them best. It may use at most a
+  fifth of the model's prompt on the device: past that it gets the short wording, or is left
+  out of that request (Settings says so), so a cut-down budget or a long custom prompt can't
+  push out the question, its sources or a document. Writing help sends the prompt filled in for
+  writing, then fixed formatting rules its checks depend on, which stay even when the prompt is
+  off; the document gets the room the prompt leaves.
 - Long chats are trimmed to fit the model's context, oldest question-and-answer pairs first. The
   system prompt and your latest message are always kept whole, so a single very long message can
   still exceed a small model's context.

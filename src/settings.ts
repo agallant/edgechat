@@ -1,10 +1,16 @@
 import { effect, signal } from '@preact/signals';
+import { DEFAULT_SYSTEM_PROMPT, PREVIOUS_DEFAULTS } from './chat/system-prompt';
 import { DEFAULT_TOOLS, type ToolSettings } from './onebox/router';
+
+export { DEFAULT_SYSTEM_PROMPT };
 
 export type Theme = 'system' | 'light' | 'dark';
 
 export interface Settings {
+  /** The system prompt template, with `{date}`, `{task}` and `{resources}` filled in per request. */
   systemPrompt: string;
+  /** Off: the model gets no system prompt in chat (writing help keeps its format rules). */
+  systemPromptOn: boolean;
   temperature: number;
   maxNewTokens: number;
   theme: Theme;
@@ -16,12 +22,9 @@ export interface Settings {
   tools: ToolSettings;
 }
 
-export const DEFAULT_SYSTEM_PROMPT =
-  'You are EdgeChat, a helpful assistant running privately on the user’s own device. ' +
-  'Answer clearly and concisely. If you are not sure about a fact, say so.';
-
 export const DEFAULTS: Settings = {
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
+  systemPromptOn: true,
   temperature: 0.7,
   maxNewTokens: 512,
   theme: 'system',
@@ -37,7 +40,10 @@ export function parseSettings(raw: string | null): Settings {
   try {
     const v = JSON.parse(raw) as Partial<Settings>;
     return {
-      systemPrompt: typeof v.systemPrompt === 'string' ? v.systemPrompt : DEFAULTS.systemPrompt,
+      // A prompt left at an earlier default moves to the current one; an edited one is kept.
+      systemPrompt:
+        typeof v.systemPrompt === 'string' && !PREVIOUS_DEFAULTS.includes(v.systemPrompt) ? v.systemPrompt : DEFAULTS.systemPrompt,
+      systemPromptOn: v.systemPromptOn !== false,
       temperature: clamp(Number(v.temperature ?? DEFAULTS.temperature), 0, 1.5, DEFAULTS.temperature),
       maxNewTokens: Math.round(clamp(Number(v.maxNewTokens ?? DEFAULTS.maxNewTokens), 64, 2048, DEFAULTS.maxNewTokens)),
       theme: v.theme === 'light' || v.theme === 'dark' ? v.theme : 'system',

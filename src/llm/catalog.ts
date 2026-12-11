@@ -160,3 +160,11 @@ export const CATALOG: readonly CatalogModel[] = [
 export function findModel(id: string): CatalogModel | undefined {
   return CATALOG.find((m) => m.id === id);
 }
+
+/** "135M" → 0.135, "1.7B" → 1.7; unknown → 0. */
+export function paramsB(params: string | undefined): number {
+  const m = /^\s*([\d.]+)\s*([MB])\s*$/i.exec(params ?? '');
+  if (!m) return 0;
+  const n = Number(m[1]);
+  return m[2]?.toUpperCase() === 'B' ? n : n / 1000;
+}
