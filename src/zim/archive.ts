@@ -136,16 +136,7 @@ export class ZimArchive {
     if (header.titlePtrPos !== undefined && (header.titlePtrPos < 80 || header.titlePtrPos > end)) {
       header.titlePtrPos = undefined;
     }
-    // The MIME list: zero-terminated strings, ending with an empty one. Rarely more than a few hundred bytes.
-    const raw = await source.read(header.mimeListPos, Math.min(4096, header.pathPtrPos - header.mimeListPos));
-    const mimes: string[] = [];
-    let start = 0;
-    for (let i = 0; i < raw.length; i++) {
-      if (raw[i] !== 0) continue;
-      if (i === start) break;
-      mimes.push(utf8.decode(raw.subarray(start, i)));
-      start = i + 1;
-    }
+    const mimes = await readMimeList(source, header.mimeListPos, nextAfter(header, header.mimeListPos, source.size));
     return new ZimArchive(source, header, mimes);
   }
 
@@ -187,13 +178,14 @@ export class ZimArchive {
     if (mime === REDIRECT) {
       e.redirect = v.getUint32(p, true);
       p += 4;
-    } else {
+    } else if (mime < NO_CONTENT) {
       if (b.length < 16) return null;
       e.cluster = v.getUint32(p, true);
       e.blob = v.getUint32(p + 4, true);
       p += 8;
-      if (mime < NO_CONTENT) e.mime = this.mimes[mime] ?? 'application/octet-stream';
+      e.mime = this.mimes[mime] ?? 'application/octet-stream';
     }
+    // Link targets and deleted entries have no cluster fields: their path starts at 8.
     const pathEnd = b.indexOf(0, p);
     if (pathEnd < 0) return null;
     const titleEnd = b.indexOf(0, pathEnd + 1);
@@ -372,13 +364,42 @@ export class ZimArchive {
     return p;
   }
 
+  /**
+   * Where the last cluster ends. Nothing in the header says: current files put the directory
+   * entries and pointer lists after it, so it's worked out from the cluster itself, which also
+   * keeps a read of it from taking in every directory entry. Uncompressed, its last blob offset
+   * gives the length; zstd, the frame's block headers do.
+   */
+  private async lastClusterEnd(start: number): Promise<number> {
+    const limit = nextAfter(this.header, start, this.source.size);
+    if (start + 1 > limit) throw new ZimError('This ZIM file is damaged.');
+    const info = (await this.source.read(start, 1))[0]!;
+    const compression = info & 0x0f;
+    let end = limit;
+    if (compression === 0 || compression === 1) {
+      const size = info & 0x10 ? 8 : 4;
+      const first = await this.offsetAt(start + 1, size);
+      const count = first / size;
+      if (!Number.isInteger(count) || count < 1) throw new ZimError('This ZIM file is damaged.');
+      end = start + 1 + (await this.offsetAt(start + 1 + (count - 1) * size, size));
+    } else if (compression === 5) {
+      end = await zstdFrameEnd(this.source, start + 1, limit);
+    }
+    if (end > limit) throw new ZimError('This ZIM file is damaged.');
+    return end;
+  }
+
+  private async offsetAt(pos: number, size: number): Promise<number> {
+    return size === 8 ? this.u64At(pos) : this.u32At(pos);
+  }
+
   private async loadCluster(n: number): Promise<Uint8Array[]> {
     if (n >= this.header.clusterCount) throw new ZimError('This ZIM file is damaged.');
     const start = await this.u64At(this.header.clusterPtrPos + n * 8);
     const end =
       n + 1 < this.header.clusterCount
         ? await this.u64At(this.header.clusterPtrPos + (n + 1) * 8)
-        : this.header.checksumPos || this.source.size;
+        : await this.lastClusterEnd(start);
     if (end <= start || end > this.source.size) throw new ZimError('This ZIM file is damaged.');
     const raw = await this.source.read(start, end - start);
     const info = raw[0]!;
@@ -391,6 +412,69 @@ export class ZimArchive {
     else throw new ZimError('This ZIM file uses a compression EdgeChat doesn’t know.');
     return splitBlobs(data, wide);
   }
+}
+
+/** Where the structure after `pos` starts, of those the header places, or `fallback`. */
+function nextAfter(h: Header, pos: number, fallback: number): number {
+  let next = fallback;
+  for (const p of [h.pathPtrPos, h.titlePtrPos, h.clusterPtrPos, h.mimeListPos, h.checksumPos]) {
+    if (p !== undefined && p > pos && p < next) next = p;
+  }
+  return next;
+}
+
+/** The MIME list: zero-terminated strings ending with an empty one, read until that one. */
+async function readMimeList(source: ByteSource, pos: number, limit: number): Promise<string[]> {
+  const mimes: string[] = [];
+  let carry = new Uint8Array(0);
+  for (let at = pos; at < limit; ) {
+    const chunk = await source.read(at, Math.min(4096, limit - at));
+    if (!chunk.length) break;
+    at += chunk.length;
+    const buf = carry.length ? concat(carry, chunk) : chunk;
+    let start = 0;
+    for (let i = 0; i < buf.length; i++) {
+      if (buf[i] !== 0) continue;
+      if (i === start) return mimes;
+      mimes.push(utf8.decode(buf.subarray(start, i)));
+      start = i + 1;
+    }
+    carry = buf.slice(start);
+  }
+  throw new ZimError('This ZIM file is damaged.');
+}
+
+function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}
+
+const ZSTD_MAGIC = 0xfd2fb528;
+
+/** The end of the zstd frame at `pos`, from its header and block headers, within `limit`. */
+async function zstdFrameEnd(source: ByteSource, pos: number, limit: number): Promise<number> {
+  const damaged = () => new ZimError('This ZIM file is damaged.');
+  if (pos + 5 > limit) throw damaged();
+  const h = await source.read(pos, 5);
+  if (new DataView(h.buffer, h.byteOffset, 5).getUint32(0, true) !== ZSTD_MAGIC) throw damaged();
+  const fhd = h[4]!;
+  const single = (fhd >> 5) & 1;
+  const fcs = fhd >> 6;
+  let p = pos + 5 + (single ? 0 : 1) + [0, 1, 2, 4][fhd & 3]! + (fcs === 0 ? single : [0, 2, 4, 8][fcs]!);
+  for (;;) {
+    if (p + 3 > limit) throw damaged();
+    const b = await source.read(p, 3);
+    const block = b[0]! | (b[1]! << 8) | (b[2]! << 16);
+    const type = (block >> 1) & 3;
+    if (type === 3) throw damaged();
+    p += 3 + (type === 1 ? 1 : block >>> 3);
+    if (block & 1) break;
+  }
+  p += fhd & 4 ? 4 : 0;
+  if (p > limit) throw damaged();
+  return p;
 }
 
 /** A decompressed cluster: a list of offsets (the first says how many), then the blobs. */

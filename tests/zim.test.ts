@@ -11,6 +11,8 @@ interface Item {
   content?: string;
   /** Path of the entry this one redirects to. */
   to?: string;
+  /** A deleted entry: in the index, with no content and no cluster fields. */
+  deleted?: boolean;
 }
 
 const enc = new TextEncoder();
@@ -21,8 +23,14 @@ const enc = new TextEncoder();
  * cluster, and content compressed with zstd. Otherwise the pre-2021 layout: articles in `A`, the
  * title list from the header, uncompressed content with 64-bit blob offsets.
  */
-function buildZim(items: Item[], { modern = true, compression = 5 } = {}): Uint8Array {
-  const mimes = [...new Set(items.filter((i) => i.mime).map((i) => i.mime!))];
+function buildZim(
+  items: Item[],
+  { modern = true, compression = 5, mimesBefore = [] as string[], contentLast = false, gap = 0 } = {},
+): Uint8Array {
+  // `mimesBefore` pads the MIME list; `contentLast` puts the content cluster after the listing;
+  // `gap` leaves bytes between the last cluster and the pointer list, as directory entries are in
+  // files libzim writes today.
+  const mimes = [...mimesBefore, ...new Set(items.filter((i) => i.mime).map((i) => i.mime!))];
   const all = [...items];
   const key = (i: Item) => i.ns + i.path;
   all.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
@@ -41,7 +49,7 @@ function buildZim(items: Item[], { modern = true, compression = 5 } = {}): Uint8
     all.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
     if (!mimes.includes(x.mime!)) mimes.push(x.mime!);
     // After X is added, so the entry numbers are final.
-    const listing = titleOrder(all.filter((i) => i.ns === contentNs && !i.to));
+    const listing = titleOrder(all.filter((i) => i.ns === contentNs && !i.to && !i.deleted));
     (x as Item & { bytes?: Buffer }).bytes = Buffer.alloc(listing.length * 4);
     listing.forEach((n, i) => (x as Item & { bytes: Buffer }).bytes.writeUInt32LE(n, i * 4));
   }
@@ -49,9 +57,10 @@ function buildZim(items: Item[], { modern = true, compression = 5 } = {}): Uint8
   // Blobs: content in cluster 0, the listing in cluster 1.
   const content = all.filter((i) => i.content !== undefined);
   const place = new Map<Item, { cluster: number; blob: number }>();
-  content.forEach((it, i) => place.set(it, { cluster: 0, blob: i }));
   const listingItem = all.find((i) => i.ns === 'X');
-  if (listingItem) place.set(listingItem, { cluster: 1, blob: 0 });
+  const contentCluster = listingItem && contentLast ? 1 : 0;
+  content.forEach((it, i) => place.set(it, { cluster: contentCluster, blob: i }));
+  if (listingItem) place.set(listingItem, { cluster: 1 - contentCluster, blob: 0 });
 
   const cluster = (blobs: Uint8Array[], wide: boolean, comp: number) => {
     const size = wide ? 8 : 4;
@@ -70,15 +79,18 @@ function buildZim(items: Item[], { modern = true, compression = 5 } = {}): Uint8
   };
   const clusters = [cluster(content.map((c) => enc.encode(c.content)), !modern, modern ? compression : 1)];
   if (listingItem) clusters.push(cluster([(listingItem as Item & { bytes: Buffer }).bytes], false, 1));
+  if (contentCluster === 1) clusters.reverse();
 
   const mimeList = Buffer.concat([...mimes.map((m) => Buffer.from(`${m}\0`)), Buffer.from([0])]);
   const dirents = all.map((it) => {
-    const head = Buffer.alloc(it.to ? 12 : 16);
-    head.writeUInt16LE(it.to ? 0xffff : mimes.indexOf(it.mime!), 0);
+    const head = Buffer.alloc(it.deleted ? 8 : it.to ? 12 : 16);
+    head.writeUInt16LE(it.deleted ? 0xfffd : it.to ? 0xffff : mimes.indexOf(it.mime!), 0);
     head[2] = 0;
     head[3] = it.ns.charCodeAt(0);
     head.writeUInt32LE(0, 4);
-    if (it.to) head.writeUInt32LE(all.findIndex((t) => t.ns === it.ns && t.path === it.to), 8);
+    if (it.deleted) {
+      // No cluster fields.
+    } else if (it.to) head.writeUInt32LE(all.findIndex((t) => t.ns === it.ns && t.path === it.to), 8);
     else {
       const p = place.get(it)!;
       head.writeUInt32LE(p.cluster, 8);
@@ -95,7 +107,8 @@ function buildZim(items: Item[], { modern = true, compression = 5 } = {}): Uint8
   let at = titlePtrPos + titleList.length;
   const direntPos = dirents.map((d) => ((at += d.length), at - d.length));
   const clusterPos = clusters.map((c) => ((at += c.length), at - c.length));
-  const clusterPtrPos = at;
+  const filler = Buffer.alloc(gap, 0xab);
+  const clusterPtrPos = at + gap;
   const checksumPos = clusterPtrPos + clusters.length * 8;
 
   const header = Buffer.alloc(80);
@@ -117,7 +130,7 @@ function buildZim(items: Item[], { modern = true, compression = 5 } = {}): Uint8
   direntPos.forEach((p, i) => ptrs.writeBigUInt64LE(BigInt(p), i * 8));
   const cptrs = Buffer.alloc(clusters.length * 8);
   clusterPos.forEach((p, i) => cptrs.writeBigUInt64LE(BigInt(p), i * 8));
-  return new Uint8Array(Buffer.concat([header, mimeList, ptrs, titleList, ...dirents, ...clusters, cptrs, Buffer.alloc(16)]));
+  return new Uint8Array(Buffer.concat([header, mimeList, ptrs, titleList, ...dirents, ...clusters, filler, cptrs, Buffer.alloc(16)]));
 }
 
 const html = (title: string, body: string) =>
@@ -171,6 +184,38 @@ for (const modern of [true, false]) {
   });
 }
 
+describe('layouts libzim writes today', () => {
+  it('reads a zstd cluster that comes last, with directory entries after it', async () => {
+    for (const modern of [true, false]) {
+      const bytes = buildZim(library(modern), { modern, contentLast: true, gap: 300 });
+      const z = await ZimArchive.open(memorySource(bytes));
+      const e = await z.findByPath('Water');
+      expect(new TextDecoder().decode((await z.read(e!)).data)).toContain('Water is H');
+      expect((await z.findByTitle('Telephone'))?.path).toBe('Telephone');
+    }
+  });
+
+  it('reads a MIME list longer than 4 KB to its end', async () => {
+    const mimesBefore = Array.from({ length: 200 }, (_, i) => `application/x-padding-${i}-${'x'.repeat(30)}`);
+    const z = await ZimArchive.open(memorySource(buildZim(library(true), { mimesBefore })));
+    expect((await z.read((await z.findByPath('Telephone'))!)).mime).toBe('text/html');
+  });
+
+  it('rejects a MIME list with no end', async () => {
+    const bytes = buildZim(library(true));
+    const pathPtrPos = Number(new DataView(bytes.buffer).getBigUint64(32, true));
+    bytes[pathPtrPos - 1] = 0x78;
+    await expect(ZimArchive.open(memorySource(bytes))).rejects.toThrow(/damaged/);
+  });
+
+  it('steps over deleted entries, which have no cluster fields', async () => {
+    const items = [...library(true), { ns: 'C', path: 'Middle_marker', deleted: true }, { ns: 'C', path: 'Mz', deleted: true }];
+    const z = await ZimArchive.open(memorySource(buildZim(items)));
+    for (const path of ['Main_Page', 'Telegraph', 'Telephone', 'Water']) expect((await z.findByPath(path))?.path).toBe(path);
+    expect(await z.findByPath('Middle_marker')).toBeNull();
+  });
+});
+
 describe('files EdgeChat cannot read', () => {
   it('says so for something that is not a ZIM file', async () => {
     await expect(ZimArchive.open(memorySource(enc.encode('<html>not a zim</html>'.repeat(10))))).rejects.toThrow(ZimError);
@@ -214,7 +259,19 @@ describe('article text', () => {
     expect(articleText('<p>1 &lt; 2 and 3 &gt; 2</p>')).toBe('1 < 2 and 3 > 2');
   });
 
+  it('drops a whole table, nested ones and all, and keeps an unclosed one', () => {
+    const nested = '<table><tr><td><table><tr><td>x</td></tr></table><p>Infobox note</p></td></tr></table><p>Article prose.</p>';
+    expect(articleText(nested)).toBe('Article prose.');
+    expect(articleText('<p>Before.</p><table><tr><td><p>Cell.</p>')).toBe('Before.\n\nCell.');
+  });
+
+  it('keeps the ellipsis within the limit', () => {
+    expect(articleText('<p>abcdefghijk</p>', 10)).toBe('abcdefghi…');
+    expect(articleText('<p>abcdefghijk</p>', 0)).toBe('');
+  });
+
   it('decodes entities', () => {
+    expect(decodeEntities('&constructor; &toString; &AMP;')).toBe('&constructor; &toString; &');
     expect(decodeEntities('H&#8322;O &amp; &lt;b&gt; &#x2014; &nbsp;&bogus;')).toBe('H₂O & <b> —  &bogus;');
   });
 });
