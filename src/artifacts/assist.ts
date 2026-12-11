@@ -1,7 +1,8 @@
 import { allowances, budgetScale, contextCap } from '../llm/budget';
 import { caps, engine, generate, generating, loadedModel, type GenerationResult } from '../llm/engine';
 import type { ChatTurn, GenerationOptions } from '../llm/protocol';
-import { buildRequest, checkOutput, cleanOutput, joinContinuation, textRoom, type WriteAction, type WriteContext } from './suggest';
+import { systemPromptFor, systemRoom } from '../chat/active-prompt';
+import { buildRequest, checkOutput, systemChars, systemFits, cleanOutput, joinContinuation, textRoom, type WriteAction, type WriteContext } from './suggest';
 
 export type SuggestResult =
   | { kind: 'ok'; text: string; inline: boolean }
@@ -48,8 +49,10 @@ export async function suggest(action: WriteAction, ctx: WriteContext, run: Gener
       // About three characters a token, as for retrieved passages. A rewrite replaces the whole
       // selection, so the model must read all of it: a selection that doesn't fit isn't sent.
       const chars = prompt * 3;
-      if ((action === 'rewrite' || action === 'shorten') && ctx.selected.trim().length > textRoom(chars)) return { kind: 'too-long' };
-      const req = buildRequest(action, ctx, chars, narrow);
+      // The person's system prompt, as much of it as leaves the document room (see systemPromptFor).
+      const system = systemPromptFor('writing', { maxChars: Math.min(systemRoom(prompt), systemFits(chars)) });
+      if ((action === 'rewrite' || action === 'shorten') && ctx.selected.trim().length > textRoom(chars - systemChars(system))) return { kind: 'too-long' };
+      const req = buildRequest(action, ctx, chars, narrow, system);
       const maxNewTokens = Math.min(req.maxNewTokens, reply);
       const result = await run(req.turns, { maxNewTokens, temperature: req.temperature, contextTokens: prompt }, () => {}, own.signal);
       if (result.interrupted || own.signal.aborted) return { kind: 'cancelled' };

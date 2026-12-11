@@ -7,6 +7,8 @@
 
 import type { ChatTurn } from '../llm/protocol';
 
+export { paramsB } from '../llm/catalog';
+
 export type WriteAction = 'continue' | 'rewrite' | 'shorten' | 'outline';
 
 export interface ActionInfo {
@@ -36,14 +38,6 @@ export interface WriteContext {
   inline: boolean;
 }
 
-/** "135M" → 0.135, "1.7B" → 1.7; unknown → 0. */
-export function paramsB(params: string | undefined): number {
-  const m = /^\s*([\d.]+)\s*([MB])\s*$/i.exec(params ?? '');
-  if (!m) return 0;
-  const n = Number(m[1]);
-  return m[2]?.toUpperCase() === 'B' ? n : n / 1000;
-}
-
 /** The actions that fit this context and model, in menu order. None without a model. */
 export function availableActions(ctx: WriteContext, params: number): WriteAction[] {
   if (params <= 0) return [];
@@ -64,7 +58,11 @@ function cleanTitleWords(title: string): string {
 
 // ---- Prompts ----
 
-const SYSTEM =
+/**
+ * The rules a suggestion's checks depend on. They always follow the person's own system prompt
+ * (or stand alone when it's off): turning that off must not turn these off.
+ */
+export const WRITING_RULES =
   'You help a person write a document. Reply with only the requested text, in Markdown. ' +
   'No preamble, no explanation, no notes, and no quotes or code fences around it.';
 
@@ -103,17 +101,34 @@ export interface Request {
   temperature: number;
 }
 
+/** Characters a request's own instructions take, besides the system prompt. */
+const INSTRUCTIONS = 600;
+/** The least document text a suggestion is worth asking for. */
+const MIN_TEXT = 400;
+
 /** How much of the document a prompt of `promptChars` characters can carry, after the instructions. */
 export function textRoom(promptChars: number): number {
-  return Math.max(400, promptChars - 600);
+  return Math.max(MIN_TEXT, promptChars - INSTRUCTIONS);
+}
+
+/** The most system prompt a prompt of `promptChars` characters can carry and still hold the least document text. */
+export function systemFits(promptChars: number): number {
+  return Math.max(0, promptChars - INSTRUCTIONS - MIN_TEXT - 2);
+}
+
+/** Characters the person's system prompt adds in front of the writing rules: the document gets what's left. */
+export function systemChars(system: string): number {
+  return system.trim() ? system.trim().length + 2 : 0;
 }
 
 /**
  * The prompt for an action. `promptChars` is how much text the prompt may carry; `narrow` asks
- * for less, for the one retry after a failed check.
+ * for less, for the one retry after a failed check. `system` is the person's system prompt,
+ * filled in for writing; the writing rules always follow it.
  */
-export function buildRequest(action: WriteAction, ctx: WriteContext, promptChars: number, narrow = false): Request {
-  const room = textRoom(promptChars);
+export function buildRequest(action: WriteAction, ctx: WriteContext, promptChars: number, narrow = false, system = ''): Request {
+  const head = system.trim() ? `${system.trim()}\n\n${WRITING_RULES}` : WRITING_RULES;
+  const room = textRoom(promptChars - systemChars(system));
   const title = ctx.title.trim() ? `Document title: ${ctx.title.trim()}\n\n` : '';
   let ask: string;
   let maxNewTokens: number;
@@ -155,7 +170,7 @@ export function buildRequest(action: WriteAction, ctx: WriteContext, promptChars
   }
   return {
     turns: [
-      { role: 'system', content: SYSTEM },
+      { role: 'system', content: head },
       { role: 'user', content: ask },
     ],
     maxNewTokens,

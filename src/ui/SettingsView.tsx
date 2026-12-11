@@ -1,7 +1,8 @@
 import { useState } from 'preact/hooks';
 import { exportArtifacts, importBackup } from '../artifacts/artifacts';
 import { reduced, resetBudget } from '../llm/budget';
-import { announceImport, exportChats, loadConversations, removeAllConversations } from '../chat/session';
+import { systemPromptFor, systemRoom } from '../chat/active-prompt';
+import { announceImport, budget, exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
 import { exportNotes, importNotes } from '../notes/notes';
 import { parseNotes } from '../notes/store';
@@ -110,16 +111,38 @@ export function SettingsView() {
     <Page title="Settings">
       <section class="panel" aria-labelledby="set-model">
         <h2 id="set-model">Assistant</h2>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={s.systemPromptOn}
+            onChange={(e) => updateSettings({ systemPromptOn: e.currentTarget.checked })}
+          />
+          <span>
+            Use a system prompt
+            <small>
+              Instructions the model reads before every message. Off, it gets only your chat (writing help still gets
+              the formatting rules its suggestions need).
+            </small>
+          </span>
+        </label>
         <label class="field">
           <span>System prompt</span>
           <textarea
-            rows={4}
+            rows={9}
             value={s.systemPrompt}
+            disabled={!s.systemPromptOn}
+            aria-describedby="prompt-help"
             onChange={(e) => updateSettings({ systemPrompt: e.currentTarget.value })}
           />
         </label>
+        <p class="hint" id="prompt-help">
+          <code>{'{date}'}</code>, <code>{'{task}'}</code> and <code>{'{resources}'}</code> are filled in for each request:
+          today’s date, whether you’re chatting or writing a document, and the sources and smart answers turned on
+          below. Keep it short: small models follow a few plain sentences best, and it’s read with every message.
+        </p>
+        {s.systemPromptOn && <PromptPreview />}
         {s.systemPrompt !== DEFAULT_SYSTEM_PROMPT && (
-          <button type="button" class="link-btn" onClick={() => updateSettings({ systemPrompt: DEFAULT_SYSTEM_PROMPT })}>
+          <button type="button" class="link-btn" onClick={() => updateSettings({ systemPrompt: DEFAULT_SYSTEM_PROMPT, systemPromptOn: true })}>
             Reset to default
           </button>
         )}
@@ -258,5 +281,40 @@ function PromptSizes() {
         Back to full size
       </button>
     </div>
+  );
+}
+
+/**
+ * The system prompt as the model reads it in a chat. With a model loaded, it's what fits that
+ * model on this device; when that isn't the whole prompt, say so.
+ */
+function PromptPreview() {
+  const [open, setOpen] = useState(false);
+  return (
+    <details class="prompt-preview" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>What the model reads in a chat</summary>
+      {open && <PromptSent />}
+    </details>
+  );
+}
+
+/** The filled-in prompt, worked out only while the preview is open. */
+function PromptSent() {
+  // budget() reads the crash scales from storage; reading the signal re-renders this when they change.
+  void reduced.value;
+  const whole = systemPromptFor('chat');
+  const room = budget().prompt;
+  const sent = room ? systemPromptFor('chat', { maxChars: systemRoom(room) }) : whole;
+  return (
+    <>
+      {sent !== whole && (
+        <p class="hint" role="status">
+          {sent
+            ? 'The loaded model has room for only a shorter version of this on this device, so it gets the one below.'
+            : 'The loaded model has no room for this on this device, so it gets no system prompt. Shorten it to use one.'}
+        </p>
+      )}
+      <pre>{sent || '(nothing)'}</pre>
+    </>
   );
 }

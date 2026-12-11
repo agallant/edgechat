@@ -1737,3 +1737,26 @@ a {
     display: none;
   }
 }
+
+/* Settings: the system prompt as the model reads it. */
+.prompt-preview {
+  margin: 0.25rem 0 0.75rem;
+}
+.prompt-preview summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.prompt-preview pre {
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  margin: 0.25rem 0 0;
+  padding: 0.75rem;
+  border-radius: 8px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
