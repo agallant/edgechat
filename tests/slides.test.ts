@@ -66,6 +66,19 @@ describe('stripComments', () => {
     expect(performance.now() - t).toBeLessThan(200);
   });
 
+  it('keeps the same order and speed past many joins', () => {
+    // Each round wraps every `<!--` once more, so it only appears after that many passes.
+    const wrap = (text: string, rounds: number) => {
+      for (let k = 0; k < rounds; k++) text = text.replaceAll('<!--', '<!-<!---->-');
+      return text;
+    };
+    expect(stripComments(wrap('a <!-<!---->-<!-- ignored -->hidden --> b', 6))).toBe('a  b');
+    const md = 'a' + wrap('<!---->', 6).repeat(20000) + 'b';
+    const t = performance.now();
+    expect(stripComments(md)).toBe('ab');
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+
   it('leaves no directive in a deck made from a crafted document', () => {
     const deck = docToSlides('T', '# One\n\n<!-<!---->- _class: invert -->Text.\n');
     expect(deck).not.toContain('invert');

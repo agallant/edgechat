@@ -71,75 +71,83 @@ export function oneLine(s: string): string {
 
 const OPEN = '<!--';
 
-/** How many whole passes `stripComments` makes before it finishes the rest in one. */
-const PASSES = 4;
-
 /**
  * `md` without HTML comments, which in Marp are speaker notes or directives. Each pass removes
- * every comment, left to right; removing one can join the pieces of another
- * (`<!-<!---->-`), which the next pass catches. An unclosed comment runs to the end, as in HTML.
- * Text crafted to keep joining past a few passes goes to `peelComments`, so the work stays
- * proportional to the length of `md`, whatever it holds.
+ * every comment, left to right, and an unclosed one runs to the end, as in HTML. Removing one
+ * can join the pieces of another (`<!-<!---->-`), so passes repeat until no `<!--` is left.
+ * Real text needs one pass; anything still joined after it goes to `laterPasses`.
  */
 export function stripComments(md: string): string {
-  let s = md;
-  for (let pass = 0; pass < PASSES && s.includes(OPEN); pass++) {
-    s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
-  }
-  return s.includes(OPEN) ? peelComments(s) : s;
+  const s = md.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  return s.includes(OPEN) ? laterPasses(s) : s;
 }
 
 /**
- * Removes comments in a single walk: after each removal it checks whether the last few
- * characters kept and the text ahead make a new `<!--`, and removes that one at once.
+ * The same passes as `stripComments`, with the same result, in work proportional to the
+ * length of `md`. The text is a linked list of its characters. After a pass, a `<!--` can only
+ * sit across a place where that pass joined two pieces, so the next pass looks only there,
+ * left to right. Every character a pass walks over to find a comment's end is removed with it.
  */
-function peelComments(md: string): string {
+function laterPasses(md: string): string {
+  const n = md.length;
+  const END = n;
+  const next = new Int32Array(n + 1);
+  const prev = new Int32Array(n + 1);
+  const gone = new Uint8Array(n);
+  for (let i = 0; i <= n; i++) {
+    next[i] = i + 1;
+    prev[i] = i - 1;
+  }
+  let head = 0;
+  const step = (i: number): number => next[i] ?? END;
+  const back = (i: number): number => prev[i] ?? -1;
+  // Whether `text` starts at node `i`, following the list.
+  const startsAt = (i: number, text: string): boolean => {
+    for (let k = 0; k < text.length; k++, i = step(i)) {
+      if (i < 0 || i >= END || md[i] !== text[k]) return false;
+    }
+    return true;
+  };
+
+  let openers: number[] = [];
+  for (let at = md.indexOf(OPEN); at >= 0; at = md.indexOf(OPEN, at + 1)) openers.push(at);
+  while (openers.length) {
+    const joined: number[] = [];
+    for (const open of openers) {
+      if (gone[open] || !startsAt(open, OPEN)) continue;
+      let i = open;
+      for (let k = 0; k < OPEN.length; k++) i = step(i);
+      let after = END;
+      for (; i < END; i = step(i)) {
+        if (startsAt(i, '-->')) {
+          after = step(step(step(i)));
+          break;
+        }
+      }
+      const left = back(open);
+      for (let x = open; x !== after; x = step(x)) gone[x] = 1;
+      if (left >= 0) next[left] = after;
+      else head = after;
+      prev[after] = left;
+      // A new `<!--` can start up to three characters before the join.
+      let from = left;
+      for (let k = 0; k < 2 && back(from) >= 0; k++) from = back(from);
+      for (let x = from; x >= 0; x = step(x)) {
+        if (startsAt(x, OPEN)) joined.push(x);
+        if (x === left) break;
+      }
+    }
+    joined.sort((a, b) => a - b);
+    openers = joined.filter((x, k) => k === 0 || x !== joined[k - 1]);
+  }
+
+  // Runs of characters that stayed next to each other come out as slices.
   const kept: string[] = [];
-  let i = 0;
-  for (;;) {
-    let k = 0;
-    if (kept.length) {
-      const end = keptEnd(kept, 3);
-      for (k = 3; k > 0; k--) {
-        if (end.endsWith(OPEN.slice(0, k)) && md.startsWith(OPEN.slice(k), i)) break;
-      }
-    }
-    if (k) {
-      dropEnd(kept, k);
-      i += OPEN.length - k;
-    } else {
-      const at = md.indexOf(OPEN, i);
-      if (at < 0) {
-        kept.push(md.slice(i));
-        break;
-      }
-      // Only non-empty pieces, so `keptEnd` never looks back past three of them.
-      if (at > i) kept.push(md.slice(i, at));
-      i = at + OPEN.length;
-    }
-    const close = md.indexOf('-->', i);
-    if (close < 0) break;
-    i = close + 3;
+  for (let x = head; x < END; ) {
+    let y = x;
+    while (step(y) === y + 1 && y + 1 < END) y++;
+    kept.push(md.slice(x, y + 1));
+    x = step(y);
   }
   return kept.join('');
-}
-
-/** The last `n` characters of the kept pieces. */
-function keptEnd(kept: string[], n: number): string {
-  let s = '';
-  for (let j = kept.length - 1; j >= 0 && s.length < n; j--) {
-    s = (kept[j] ?? '').slice(-(n - s.length)) + s;
-  }
-  return s;
-}
-
-/** Drops the last `n` characters of the kept pieces. */
-function dropEnd(kept: string[], n: number): void {
-  while (n > 0 && kept.length) {
-    const last = kept.pop() as string;
-    if (last.length > n) {
-      kept.push(last.slice(0, last.length - n));
-      n = 0;
-    } else n -= last.length;
-  }
 }
