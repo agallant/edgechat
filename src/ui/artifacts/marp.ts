@@ -1,0 +1,232 @@
+/**
+ * Slide rendering with Marpit, loaded only when a deck is opened. Marpit reads the same Markdown
+ * as Marp (directives, `---` between slides, comments as speaker notes) without Marp Core's math
+ * and highlighting bundles. Raw HTML in a deck is shown as text, never run.
+ *
+ * The page's Content-Security-Policy allows no inline `<style>`, so a deck is drawn in a shadow
+ * root and styled with constructed stylesheets, which the policy doesn't block and which keep
+ * the deck's CSS and the app's apart.
+ */
+import { Marpit } from '@marp-team/marpit';
+import MarkdownIt from 'markdown-it';
+
+/** Named "default" so a deck that says `theme: default` looks like this here and like Marp's own in Marp. */
+const THEME = `
+/* @theme default */
+section {
+  width: 1280px;
+  height: 720px;
+  box-sizing: border-box;
+  padding: 64px 80px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  font: 32px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #1f2328;
+  background: #fff;
+  overflow: hidden;
+  position: relative;
+}
+section h1, section h2, section h3 { color: #1e2a5a; line-height: 1.2; margin: 0 0 0.45em; }
+section h1 { font-size: 1.9em; }
+section h2 { font-size: 1.45em; }
+section h3 { font-size: 1.15em; }
+section p { margin: 0 0 0.6em; }
+section ul, section ol { margin: 0 0 0.6em; padding-left: 1.2em; }
+section li { margin: 0.2em 0; }
+section a { color: #4f46e5; }
+section code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; background: #eef0f4; padding: 0 0.2em; border-radius: 4px; }
+section pre { background: #0f172a; color: #e2e8f0; padding: 0.6em 0.8em; border-radius: 10px; font-size: 0.7em; line-height: 1.4; overflow: hidden; }
+section pre code { background: none; padding: 0; color: inherit; font-size: 1em; }
+section table { border-collapse: collapse; font-size: 0.8em; }
+section th, section td { border: 1px solid #d0d7de; padding: 0.25em 0.6em; text-align: left; }
+section th { background: #f4f5f7; }
+section img { max-width: 100%; max-height: 520px; }
+section blockquote { margin: 0 0 0.6em; padding-left: 0.8em; border-left: 6px solid #c7cdf8; color: #4b5563; }
+section.lead { justify-content: center; text-align: center; }
+section.lead h1 { font-size: 2.3em; }
+section.invert { color: #f3f4f6; background: #111827; }
+section.invert h1, section.invert h2, section.invert h3 { color: #c7d2fe; }
+section.invert code { background: #1f2937; }
+section[data-marpit-pagination]::after {
+  content: attr(data-marpit-pagination);
+  position: absolute;
+  right: 40px;
+  bottom: 24px;
+  font-size: 20px;
+  color: #8b93a1;
+}
+`;
+
+let marpit: Marpit | null = null;
+
+function engine(): Marpit {
+  if (marpit) return marpit;
+  marpit = new Marpit({ inlineSVG: true, markdown: new MarkdownIt({ html: false, breaks: false, linkify: false }) });
+  marpit.themeSet.default = marpit.themeSet.add(THEME);
+  return marpit;
+}
+
+export interface RenderedDeck {
+  html: string;
+  css: string;
+  /** Speaker notes for each slide: the comments that aren't directives. */
+  notes: string[];
+}
+
+export function renderDeck(markdown: string): RenderedDeck {
+  const { html, css, comments } = engine().render(markdown);
+  return { html, css, notes: comments.map((c) => c.join('\n\n')) };
+}
+
+/** Layout of a deck in the app: slides stacked, or one at a time when presenting. */
+const HOST_CSS = `
+:host { display: block; }
+.marpit { display: flex; flex-direction: column; gap: 16px; }
+.marpit > svg { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
+:host(.present) { height: 100%; }
+:host(.present) .marpit { height: 100%; }
+/* The slide fills the space above the controls; its viewBox keeps the shape, letterboxed. */
+:host(.present) .marpit > svg { width: 100%; height: 100%; border-radius: 0; box-shadow: none; }
+`;
+
+function sheet(css: string): CSSStyleSheet | null {
+  try {
+    const s = new CSSStyleSheet();
+    s.replaceSync(css);
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+/** Fallback for browsers without constructable stylesheets: rules added one by one (also allowed by CSP). */
+function styleByRules(root: ShadowRoot, css: string): void {
+  const el = document.createElement('style');
+  root.prepend(el);
+  const target = el.sheet;
+  if (!target) return;
+  const probe = document.implementation.createHTMLDocument('');
+  const parsed = probe.createElement('style');
+  parsed.textContent = css;
+  probe.head.append(parsed);
+  for (const rule of parsed.sheet?.cssRules ?? []) {
+    try {
+      target.insertRule(rule.cssText, target.cssRules.length);
+    } catch {
+      // A rule this browser can't parse is skipped.
+    }
+  }
+}
+
+/** Draw a rendered deck into `host`. Returns the slides' SVG elements, in order. */
+export function mountDeck(host: HTMLElement, deck: RenderedDeck): SVGSVGElement[] {
+  const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+  const css = `${HOST_CSS}\n${deck.css}`;
+  const s = 'adoptedStyleSheets' in root ? sheet(css) : null;
+  // The HTML comes from Marpit with raw HTML turned off, so it holds no scripts or handlers.
+  // Marpit puts some directives (colors, backgrounds, pagination) in style attributes, which the
+  // page's policy won't apply from HTML; they're moved over through the CSSOM, which it allows.
+  const parsed = new DOMParser().parseFromString(`<body>${deck.html}</body>`, 'text/html');
+  const styled: [Element, string][] = [];
+  for (const el of parsed.body.querySelectorAll('[style]')) {
+    styled.push([el, el.getAttribute('style') ?? '']);
+    el.removeAttribute('style');
+  }
+  root.replaceChildren(...[...parsed.body.childNodes].map((n) => document.importNode(n, true)));
+  // importNode copies, so find each element again by its position among the styled ones.
+  const marks = styled.map(([el]) => path(parsed.body, el));
+  marks.forEach((p, i) => {
+    const el = follow(root, p);
+    if (el instanceof HTMLElement || el instanceof SVGElement) el.style.cssText = styled[i]?.[1] ?? '';
+  });
+  if (s) root.adoptedStyleSheets = [s];
+  else styleByRules(root, css);
+  return [...root.querySelectorAll<SVGSVGElement>('.marpit > svg')];
+}
+
+/** Child indexes from `root` down to `el`. */
+function path(root: Node, el: Node): number[] {
+  const out: number[] = [];
+  for (let n: Node | null = el; n && n !== root; n = n.parentNode) {
+    const parent: Node | null = n.parentNode;
+    if (!parent) break;
+    out.unshift([...parent.childNodes].indexOf(n as ChildNode));
+  }
+  return out;
+}
+
+function follow(root: Node, p: number[]): Node | null {
+  let n: Node | null = root;
+  for (const i of p) n = n?.childNodes[i] ?? null;
+  return n;
+}
+
+/** Links in a deck open in a new tab, and only web links. */
+export function guardLinks(host: HTMLElement): () => void {
+  const click = (e: Event) => {
+    const a = e.composedPath().find((n): n is HTMLAnchorElement => n instanceof HTMLAnchorElement);
+    if (!a) return;
+    e.preventDefault();
+    if (/^https?:/i.test(a.getAttribute('href') ?? '')) window.open(a.href, '_blank', 'noopener,noreferrer');
+  };
+  host.addEventListener('click', click);
+  return () => host.removeEventListener('click', click);
+}
+
+/** A standalone web page of the deck: one slide per screen, one per page when printed. */
+export function deckPage(title: string, deck: RenderedDeck, escape: (s: string) => string): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline'">
+<meta name="generator" content="EdgeChat (Marp Markdown)">
+<title>${escape(title)}</title>
+<style>
+html, body { margin: 0; background: #2b2b2b; }
+.marpit { display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 24px 0; }
+.marpit > svg { display: block; width: min(96vw, calc(96vh * 16 / 9)); height: auto; box-shadow: 0 2px 12px rgba(0,0,0,0.5); }
+@page { size: 1280px 720px; margin: 0; }
+@media print {
+  html, body { background: #fff; }
+  .marpit { display: block; padding: 0; }
+  .marpit > svg { width: 100%; height: 100vh; box-shadow: none; break-after: page; }
+}
+${deck.css}
+</style>
+</head>
+<body>
+${deck.html}
+</body>
+</html>
+`;
+}
+
+/** Print the deck, one slide per page; "Save as PDF" in the print dialog makes the PDF. */
+export function printDeck(title: string, deck: RenderedDeck): void {
+  document.querySelector('.print-doc')?.remove();
+  const host = document.createElement('div');
+  host.className = 'print-doc print-deck';
+  document.body.append(host);
+  mountDeck(host, deck);
+  const page = sheet(`@page { size: 1280px 720px; margin: 0; }
+    @media print { body.printing .print-deck { display: block; } }`);
+  const pageSheets = page ? [page] : [];
+  const extra = host.shadowRoot && sheet('@media print { .marpit { display: block; } .marpit > svg { width: 100%; height: 100vh; box-shadow: none; border-radius: 0; break-after: page; } }');
+  if (host.shadowRoot && extra) host.shadowRoot.adoptedStyleSheets = [...host.shadowRoot.adoptedStyleSheets, extra];
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, ...pageSheets];
+  document.body.classList.add('printing');
+  const before = document.title;
+  document.title = title;
+  const done = () => {
+    window.removeEventListener('afterprint', done);
+    document.body.classList.remove('printing');
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => !pageSheets.includes(s));
+    document.title = before;
+    host.remove();
+  };
+  window.addEventListener('afterprint', done);
+  window.print();
+}

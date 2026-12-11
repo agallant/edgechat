@@ -11,6 +11,10 @@ on it runs on your own device, even offline. Your chats never leave it.
 - **Chat like you're used to**: streaming replies, Markdown and code blocks with copy buttons,
   stop and regenerate, and a chat history saved on the device. A reply that's cut off because
   EdgeChat closed or crashed comes back on the next start, with what was written so far.
+- **Sized for the device**: how much of the chat and of the sources a model reads at once is
+  capped lower on phones, tablets and the CPU, where a browser tab can be closed for using too
+  much memory. A reply cut off by a crash makes EdgeChat give that model less from then on
+  (Settings shows it and can put it back).
 - **Curated models for every device**, from SmolLM2 135M (about 140 MB, fine on any phone)
   through Qwen3, Gemma 3 and Llama 3.2 to Phi-3.5 mini (2.3 GB, desktop GPUs). EdgeChat checks
   what your device can do and suggests a model. Each model card shows its download size, whether
@@ -40,12 +44,35 @@ on it runs on your own device, even offline. Your chats never leave it.
   you already have. Factual questions are then answered from it first, with no lookup leaving the
   device, and sources open the article inside EdgeChat. Live Wikipedia is asked only when the
   collection has nothing and the Wikipedia tool is on.
+- **Documents**: write Markdown documents under Artifacts, in a formatted editor (bold, headings,
+  lists, links, tables, code) or as plain Markdown, switching any time. Each saves as you type.
+  Export one as Markdown, as a standalone web page, or as a PDF through the print dialog.
+  Documents are in the backup file with your chats and notes. If two tabs edit the same document,
+  neither version is lost: the later save becomes a "conflict copy".
+- **Slides**: write a deck in [Marp](https://marp.app) Markdown (`---` between slides, comments
+  as speaker notes) with a live preview beside it, or side by side on a wide screen. You can
+  also make one from a document: **Export → Make slides** builds a slide per heading, with
+  bullets from its lists and first sentences. **Present** shows it full screen: tap or swipe, use
+  the arrow keys, and turn on Notes. Export as Marp Markdown (opens in Marp's own tools), a
+  standalone web page, or PDF through the print dialog.
+- **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
+  continues your text from the cursor or drafts an outline from the title. With 1B or more, it
+  also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in
+  as one undo step, and Dismiss, Escape or typing on drops it. Replies are checked before you
+  see them (no added headings, broken links or code blocks, loops or chat-template text), and a
+  reply that fails is retried once with a narrower request, then dropped.
+- **A system prompt you control**: a short default tells the model where it runs, today's date,
+  what it's helping with (chatting, or writing a document), which sources and smart answers are
+  turned on, and to say when it isn't sure rather than guess. Edit it in Settings (`{date}`,
+  `{task}` and `{resources}` are filled in for each request), see exactly what the model reads,
+  turn it off, or reset it. The smallest models get a shorter wording.
 - **Works offline**: the app installs to the home screen, and downloaded models load from the
   device's storage with no network.
 - **Private by design**: the page's Content-Security-Policy only lets it contact Hugging Face,
   the keyless services above and Kiwix (its catalog, while the Knowledge screen is open), the ONNX runtime ships with the app rather than coming from a CDN,
   and there's no analytics.
-  Export your chats as a JSON file from Settings, and import them on another device.
+  Export a backup (chats, notes and documents) as a JSON file from Settings, and import it on
+  another device.
 
 What's coming next is in [`ROADMAP.md`](ROADMAP.md).
 
@@ -92,6 +119,7 @@ and open http://localhost:4173/edgechat/.
 | Downloaded-model management (Cache Storage) | `src/llm/cache.ts`, `src/llm/library.ts` |
 | Smart answers: intent detection, tools, Wikipedia retrieval | `src/onebox/` |
 | Notes: chunking, hybrid search, storage | `src/notes/` |
+| Artifacts (documents, slides): storage, exports, writing help; the lazy-loaded editor and slide renderer | `src/artifacts/`, `src/ui/artifacts/` |
 | Build, PWA manifest, service worker, CSP | `vite.config.ts` |
 
 - Models run in a Web Worker with [transformers.js](https://huggingface.co/docs/transformers.js)
@@ -109,13 +137,31 @@ and open http://localhost:4173/edgechat/.
   model untouched, and routing costs no download. The calculator has its own parser; nothing is
   passed to `eval`.
 - Notes are split into passages of about 400 characters on sentence boundaries and embedded in
-  the model worker with [all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2)
+  a worker of their own with [all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2)
   (23 MB, downloaded once, run on the CPU so it never competes with the chat model for GPU
-  memory). A question is matched by meaning (cosine similarity) and by keywords (BM25), merged by
+  memory). That worker stops after a minute without searching or indexing, so it isn't held in
+  memory beside the chat model, and starts again from the cached model when it's next needed. A question is matched by meaning (cosine similarity) and by keywords (BM25), merged by
   reciprocal rank, so exact names and codes are found as well as paraphrases. Until the
   embedding model is available (say, offline before its first download) search falls back to
   keywords. A question matches a note only above measured thresholds, so ordinary chat isn't
   pulled toward your notes; "what do my notes say about…" lowers the bar.
+- Documents are stored as Markdown in their own IndexedDB database (`edgechat-artifacts`). The
+  formatted editor is [Milkdown](https://milkdown.dev) (ProseMirror), loaded only when a document
+  opens (about 150 KB gzipped). Raw HTML in a document is shown as text, never run. The exported
+  web page keeps only web, mail and in-page links and raster images, and carries its own
+  Content-Security-Policy that blocks scripts. Slides are rendered by
+  [Marpit](https://marpit.marp.app) (Marp's framework, without its math and code-highlighting
+  bundles: about 130 KB gzipped, loaded when a deck opens) into a shadow root, styled with
+  constructed stylesheets, since the page's policy allows no inline styles. The plan for
+  notebooks and spreadsheets is in [`docs/artifacts.md`](docs/artifacts.md).
+- The system prompt is a template (`src/chat/system-prompt.ts`) filled in per request. It stays
+  under about 200 tokens because it's read with every message; instructions about a source go
+  in the user turn with that source, where small models follow them best. It may use at most a
+  fifth of the model's prompt on the device: past that it gets the short wording, or is left
+  out of that request (Settings says so), so a cut-down budget or a long custom prompt can't
+  push out the question, its sources or a document. Writing help sends the prompt filled in for
+  writing, then fixed formatting rules its checks depend on, which stay even when the prompt is
+  off; the document gets the room the prompt leaves.
 - Long chats are trimmed to fit the model's context, oldest question-and-answer pairs first. The
   system prompt and your latest message are always kept whole, so a single very long message can
   still exceed a small model's context.

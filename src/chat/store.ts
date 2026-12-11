@@ -31,6 +31,11 @@ export interface Conversation {
   createdAt: number;
   updatedAt: number;
   messages: ChatMessage[];
+  /**
+   * Ids of messages taken out of the chat (Regenerate drops the last reply), so merging with a
+   * copy from another tab that still has them doesn't bring them back.
+   */
+  removed?: string[];
 }
 
 interface EdgeChatDB extends DBSchema {
@@ -86,8 +91,51 @@ export async function appendMessage(id: string, message: ChatMessage, at?: numbe
   return result;
 }
 
-export async function saveConversation(c: Conversation): Promise<void> {
-  await (await db()).put('conversations', c);
+export async function getConversation(id: string): Promise<Conversation | undefined> {
+  return (await db()).get('conversations', id);
+}
+
+/** How many removed-message ids a chat remembers; older ones can no longer be in any tab. */
+export const MAX_REMOVED = 100;
+
+/**
+ * Chat `mine` combined with `other`, another copy of the same chat (stored, or from another tab):
+ * every message either has, minus those either removed, in time order. A message both have keeps
+ * `mine`'s version, and so do the title and settings; the times are the widest of the two.
+ */
+export function mergeConversations(mine: Conversation, other: Conversation | undefined): Conversation {
+  if (!other || other === mine) return mine;
+  const removed = [...new Set([...(other.removed ?? []), ...(mine.removed ?? [])])].slice(-MAX_REMOVED);
+  const gone = new Set(removed);
+  const ids = new Set(mine.messages.map((m) => m.id));
+  const messages = mine.messages.filter((m) => !gone.has(m.id));
+  for (const m of other.messages) {
+    if (ids.has(m.id) || gone.has(m.id)) continue;
+    // In by time, after any message from the same moment, as withMessage does.
+    const i = messages.findIndex((x) => x.createdAt > m.createdAt);
+    messages.splice(i === -1 ? messages.length : i, 0, m);
+  }
+  const merged: Conversation = {
+    ...mine,
+    createdAt: Math.min(mine.createdAt, other.createdAt),
+    updatedAt: Math.max(mine.updatedAt, other.updatedAt),
+    messages,
+  };
+  if (removed.length) merged.removed = removed;
+  else delete merged.removed;
+  return merged;
+}
+
+/**
+ * Save chat `c`, merged in one transaction with the stored copy, so a message another tab added
+ * meanwhile isn't overwritten. Returns the chat as stored.
+ */
+export async function saveConversation(c: Conversation): Promise<Conversation> {
+  const tx = (await db()).transaction('conversations', 'readwrite');
+  const merged = mergeConversations(c, await tx.store.get(c.id));
+  await tx.store.put(merged);
+  await tx.done;
+  return merged;
 }
 
 export async function deleteConversation(id: string): Promise<void> {
@@ -148,6 +196,7 @@ function cleanCard(v: unknown): Card | undefined {
     ...(str(c.lead) && { lead: c.lead }),
     ...(str(c.sub) && { sub: c.sub }),
     ...(rows?.length && { rows }),
+    ...(str(c.note) && { note: c.note }),
   };
 }
 
@@ -196,7 +245,7 @@ export function parseExport(json: unknown): Conversation[] {
           (m) => !!m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
         ),
     )
-    .map((c) => ({
+    .map(({ removed: _removed, ...c }) => ({
       ...c,
       messages: c.messages.map((m) => {
         const meta = cleanMeta(m.meta);

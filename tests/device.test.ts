@@ -72,7 +72,7 @@ describe('recommendModel', () => {
   });
 
   it('falls back to the smallest runnable model when nothing fits comfortably', () => {
-    const tiny: DeviceCaps = { ...phoneCpu, memoryGB: 1 };
+    const tiny: DeviceCaps = { ...phoneCpu, memoryGB: 2 };
     const pick = recommendModel(CATALOG, tiny);
     expect(pick?.wasm).toBeTruthy();
     expect(pick && rateModel(pick, tiny)).toBe('heavy');
@@ -93,6 +93,14 @@ describe('recommendModel', () => {
     const pick = recommendModel(CATALOG, desktopGpu);
     expect(pick?.memoryGB).toBeGreaterThanOrEqual(1.4);
     expect(pick && rateModel(pick, desktopGpu)).toBe('good');
+  });
+
+  it('suggests a model with room to spare on an iPad, whatever its memory, and calls Qwen3 0.6B heavy there', () => {
+    // iPadOS reports no memory; a Qwen3 0.6B answer with Wikipedia passages peaks near 2.6 GB.
+    const ipad: DeviceCaps = { webgpu: true, shaderF16: true, mobile: true, oldSafari: false };
+    expect(recommendModel(CATALOG, ipad)?.id).toBe('onnx-community/LFM2-350M-ONNX');
+    expect(rateModel(model('onnx-community/Qwen3-0.6B-ONNX'), ipad)).toBe('heavy');
+    expect(rateModel(model('onnx-community/Qwen3-1.7B-ONNX'), ipad)).toBe('unsupported');
   });
 
   it('never suggests a model the device cannot run', () => {
