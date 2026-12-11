@@ -57,6 +57,13 @@ describe('stripComments', () => {
     expect(stripComments('<!-<!-<!---->-->-->x')).toBe('<!-x');
   });
 
+  it('strips many adjacent comments in one pass', () => {
+    const md = 'a' + '<!---->'.repeat(100000) + 'b<!-- x -->'.repeat(3);
+    const t = performance.now();
+    expect(stripComments(md)).toBe('abbb');
+    expect(performance.now() - t).toBeLessThan(200);
+  });
+
   it('leaves no directive in a deck made from a crafted document', () => {
     const deck = docToSlides('T', '# One\n\n<!-<!---->- _class: invert -->Text.\n');
     expect(deck).not.toContain('invert');

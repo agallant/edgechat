@@ -97,7 +97,8 @@ export function stripComments(md: string): string {
         kept.push(md.slice(i));
         break;
       }
-      kept.push(md.slice(i, at));
+      // Only non-empty pieces, so `keptEnd` never looks back past three of them.
+      if (at > i) kept.push(md.slice(i, at));
       i = at + OPEN.length;
     }
     const close = md.indexOf('-->', i);
