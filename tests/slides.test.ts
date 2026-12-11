@@ -55,6 +55,8 @@ describe('stripComments', () => {
     // Each removal exposes another `<!--`, which then eats the next `-->` and one more piece.
     expect(out).toBe('<!-'.repeat(r / 2));
     expect(stripComments('<!-<!-<!---->-->-->x')).toBe('<!-x');
+    // Every comment that was whole to begin with goes first, before any joined one.
+    expect(stripComments('a <!-<!---->-<!-- ignored -->hidden --> b')).toBe('a  b');
   });
 
   it('strips many adjacent comments in one pass', () => {

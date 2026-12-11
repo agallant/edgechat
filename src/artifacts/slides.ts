@@ -71,13 +71,29 @@ export function oneLine(s: string): string {
 
 const OPEN = '<!--';
 
+/** How many whole passes `stripComments` makes before it finishes the rest in one. */
+const PASSES = 4;
+
 /**
- * `md` without HTML comments, which in Marp are speaker notes or directives. Removing one can
- * join the pieces of another (`<!-<!---->-`), so after each removal it also checks whether the
- * last few characters kept and the text ahead make a new `<!--`. An unclosed comment runs to
- * the end, as in HTML. One pass, so its work grows with the length of `md`, whatever it holds.
+ * `md` without HTML comments, which in Marp are speaker notes or directives. Each pass removes
+ * every comment, left to right; removing one can join the pieces of another
+ * (`<!-<!---->-`), which the next pass catches. An unclosed comment runs to the end, as in HTML.
+ * Text crafted to keep joining past a few passes goes to `peelComments`, so the work stays
+ * proportional to the length of `md`, whatever it holds.
  */
 export function stripComments(md: string): string {
+  let s = md;
+  for (let pass = 0; pass < PASSES && s.includes(OPEN); pass++) {
+    s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  }
+  return s.includes(OPEN) ? peelComments(s) : s;
+}
+
+/**
+ * Removes comments in a single walk: after each removal it checks whether the last few
+ * characters kept and the text ahead make a new `<!--`, and removes that one at once.
+ */
+function peelComments(md: string): string {
   const kept: string[] = [];
   let i = 0;
   for (;;) {
