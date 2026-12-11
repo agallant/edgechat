@@ -67,6 +67,10 @@ describe('renderSystemPrompt', () => {
     const start = performance.now();
     expect(renderSystemPrompt(long, env())).toBe(long);
     expect(performance.now() - start).toBeLessThan(200);
+    const lines = 'line \u2028'.repeat(200_000);
+    const t = performance.now();
+    expect(renderSystemPrompt(lines, env())).toBe('line\u2028'.repeat(200_000).slice(0, -1));
+    expect(performance.now() - t).toBeLessThan(200);
   });
 });
 
