@@ -270,8 +270,10 @@ section[data-marpit-pagination]::after {
 :host { display: block; }
 .marpit { display: flex; flex-direction: column; gap: 16px; }
 .marpit > svg { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
-:host(.present) .marpit { height: 100%; align-items: center; justify-content: center; }
-:host(.present) .marpit > svg { width: min(100%, calc(100dvh * 16 / 9)); max-height: 100%; border-radius: 0; box-shadow: none; }
+:host(.present) { height: 100%; }
+:host(.present) .marpit { height: 100%; }
+/* The slide fills the space above the controls; its viewBox keeps the shape, letterboxed. */
+:host(.present) .marpit > svg { width: 100%; height: 100%; border-radius: 0; box-shadow: none; }
 `;function qt(e){try{let t=new CSSStyleSheet;return t.replaceSync(e),t}catch{return null}}function Jt(e,t){let n=document.createElement(`style`);e.prepend(n);let r=n.sheet;if(!r)return;let i=document.implementation.createHTMLDocument(``),a=i.createElement(`style`);a.textContent=t,i.head.append(a);for(let e of a.sheet?.cssRules??[])try{r.insertRule(e.cssText,r.cssRules.length)}catch{}}function Yt(e,t){let n=e.shadowRoot??e.attachShadow({mode:`open`}),r=`${Kt}\n${t.css}`,i=`adoptedStyleSheets`in n?qt(r):null,a=new DOMParser().parseFromString(`<body>${t.html}</body>`,`text/html`),o=[];for(let e of a.body.querySelectorAll(`[style]`))o.push([e,e.getAttribute(`style`)??``]),e.removeAttribute(`style`);return n.replaceChildren(...[...a.body.childNodes].map(e=>document.importNode(e,!0))),o.map(([e])=>Xt(a.body,e)).forEach((e,t)=>{let r=Zt(n,e);(r instanceof HTMLElement||r instanceof SVGElement)&&(r.style.cssText=o[t]?.[1]??``)}),i?n.adoptedStyleSheets=[i]:Jt(n,r),[...n.querySelectorAll(`.marpit > svg`)]}function Xt(e,t){let n=[];for(let r=t;r&&r!==e;r=r.parentNode){let e=r.parentNode;if(!e)break;n.unshift([...e.childNodes].indexOf(r))}return n}function Zt(e,t){let n=e;for(let e of t)n=n?.childNodes[e]??null;return n}function Qt(e){let t=e=>{let t=e.composedPath().find(e=>e instanceof HTMLAnchorElement);t&&(e.preventDefault(),/^https?:/i.test(t.getAttribute(`href`)??``)&&window.open(t.href,`_blank`,`noopener,noreferrer`))};return e.addEventListener(`click`,t),()=>e.removeEventListener(`click`,t)}function $t(e,t,n){return`<!DOCTYPE html>
 <html lang="en">
 <head>
