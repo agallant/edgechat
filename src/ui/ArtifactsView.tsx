@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { artifacts, artifactsError, createDoc, getArtifact, loadArtifacts } from '../artifacts/artifacts';
-import { newSlidesContent, splitFrontMatter } from '../artifacts/slides';
+import { newSlidesContent, splitFrontMatter, stripComments } from '../artifacts/slides';
 import { excerpt, type Artifact, type ArtifactKind } from '../artifacts/store';
 import { DocView } from './DocView';
 import { DocIcon, PlusIcon, SlidesIcon } from './icons';
@@ -46,7 +46,7 @@ function OpenArtifact({ id }: { id: string }) {
 /** A line of the artifact for the list: the first text, without Markdown or Marp directives. */
 function preview(a: Artifact): string {
   if (a.kind !== 'slides') return excerpt(a.content);
-  return excerpt(splitFrontMatter(a.content).body.replace(/<!--[\s\S]*?-->/g, ''));
+  return excerpt(stripComments(splitFrontMatter(a.content).body));
 }
 
 function ArtifactList() {

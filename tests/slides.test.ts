@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { docToSlides, firstSentence } from '../src/artifacts/slides-from-doc';
-import { countSlides, FRONT_MATTER, newSlidesContent, splitFrontMatter } from '../src/artifacts/slides';
+import { countSlides, FRONT_MATTER, newSlidesContent, splitFrontMatter, stripComments } from '../src/artifacts/slides';
 
 describe('slide decks', () => {
   it('starts a new deck with Marp front matter and two slides', () => {
@@ -28,6 +28,21 @@ describe('slide decks', () => {
     expect(firstSentence('One thing. Another.')).toBe('One thing.');
     expect(firstSentence('No full stop')).toBe('No full stop');
     expect(firstSentence('word '.repeat(60)).length).toBeLessThanOrEqual(140);
+  });
+});
+
+describe('stripComments', () => {
+  it('removes comments, nested pieces and an unclosed one, and keeps the rest', () => {
+    expect(stripComments('a <!-- note --> b <!-- x\ny --> c')).toBe('a  b  c');
+    expect(stripComments('a <!-<!---->- _class: lead --> b')).toBe('a  b');
+    expect(stripComments('a <!-- open to the end')).toBe('a ');
+    expect(stripComments('no comments -- here <!- ->')).toBe('no comments -- here <!- ->');
+  });
+
+  it('leaves no directive in a deck made from a crafted document', () => {
+    const deck = docToSlides('T', '# One\n\n<!-<!---->- _class: invert -->Text.\n');
+    expect(deck).not.toContain('invert');
+    expect(deck).toContain('Text.');
   });
 });
 

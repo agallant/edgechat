@@ -44,3 +44,14 @@ export function countSlides(deck: string): number {
 export function oneLine(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
+
+/**
+ * `md` without HTML comments, which in Marp are speaker notes or directives. Runs until no
+ * `<!--` is left, since removing one can join the pieces of another (`<!-<!---->-`); an
+ * unclosed comment runs to the end, as in HTML.
+ */
+export function stripComments(md: string): string {
+  let s = md;
+  while (s.includes('<!--')) s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  return s;
+}

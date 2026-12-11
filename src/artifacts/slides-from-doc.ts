@@ -4,7 +4,7 @@
  */
 import MarkdownIt from 'markdown-it';
 import type Token from 'markdown-it/lib/token.mjs';
-import { FRONT_MATTER, oneLine } from './slides';
+import { FRONT_MATTER, oneLine, stripComments } from './slides';
 
 const md = new MarkdownIt({ html: false });
 
@@ -44,7 +44,7 @@ function inlineText(t: Token | undefined): string {
  * HTML comments in the document are dropped, since in Marp they'd split slides or set directives.
  */
 export function docToSlides(title: string, markdown: string): string {
-  const src = markdown.replace(/<!--[\s\S]*?-->/g, '');
+  const src = stripComments(markdown);
   const lines = src.split('\n');
   const tokens = md.parse(src, {});
   const intro: Section = { heading: '', bullets: [], blocks: [] };
