@@ -7,8 +7,8 @@ import type { RetrievedContext } from './types';
  * the user turn far better than in the system prompt, so the context goes there; the stored
  * chat keeps the question as the user typed it.
  */
-export function withContext(turns: ChatTurn[], ctx: RetrievedContext[]): ChatTurn[] {
-  const passages = ctx.flatMap((c) => c.passages);
+export function withContext(turns: ChatTurn[], ctx: RetrievedContext[], maxChars = Infinity): ChatTurn[] {
+  const passages = fitPassages(ctx.flatMap((c) => c.passages), maxChars);
   const last = turns.at(-1);
   if (!passages.length || last?.role !== 'user') return turns;
   const sources = passages.map((p, i) => `[${i + 1}] ${p.title}\n${p.text}`).join('\n\n');
@@ -18,6 +18,32 @@ export function withContext(turns: ChatTurn[], ctx: RetrievedContext[]): ChatTur
     "If they don't contain the answer, say so and answer briefly from what you know.\n\n" +
     `${sources}\n\nQuestion: ${last.content}`;
   return [...turns.slice(0, -1), { role: 'user', content }];
+}
+
+/**
+ * Shorten passages to `maxChars` in all, so a long source can't push the prompt past what the
+ * device can hold. Each passage keeps an equal share (a short one passes its spare room on) and
+ * is cut at a sentence end where one is near. Passages stay in order and none is dropped, so the
+ * numbers the model cites still match the sources listed under the answer.
+ */
+export function fitPassages<P extends { text: string }>(passages: P[], maxChars: number): P[] {
+  let left = maxChars;
+  const order = passages.map((p, i) => ({ i, len: p.text.length })).sort((a, b) => a.len - b.len);
+  const out = [...passages];
+  order.forEach(({ i, len }, k) => {
+    const share = Math.floor(left / (order.length - k));
+    const p = passages[i]!;
+    if (len > share) out[i] = { ...p, text: cut(p.text, share) };
+    left -= Math.min(len, share);
+  });
+  return out;
+}
+
+function cut(text: string, max: number): string {
+  if (max <= 0) return '…';
+  const head = text.slice(0, max);
+  const end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('.\n'));
+  return end > max * 0.5 ? head.slice(0, end + 1) : `${head.trimEnd()}…`;
 }
 
 /**

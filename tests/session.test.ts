@@ -19,6 +19,7 @@ vi.mock('../src/chat/store', async (orig) => {
     saveConversation: async (c: { id: string }) => {
       if (store.holdSave) await store.holdSave;
       if (store.failSave.has(c.id)) throw new Error('quota');
+      return c;
     },
     deleteConversation: async () => {
       if (store.failDelete) throw new Error('blocked');

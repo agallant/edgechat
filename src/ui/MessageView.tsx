@@ -28,6 +28,7 @@ function ToolCard({ card }: { card: Card }) {
           ))}
         </dl>
       )}
+      {card.note && <p class="tool-note">{card.note}</p>}
     </div>
   );
 }

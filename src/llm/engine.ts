@@ -247,12 +247,15 @@ export function generate(
   messages: ChatTurn[],
   options: GenerationOptions,
   onToken: (text: string) => void,
+  /** Stops this generation alone (where `interrupt` stops every one). */
+  signal?: AbortSignal,
 ): Promise<GenerationResult> {
   const id = crypto.randomUUID();
   generating.value = true;
   return new Promise<GenerationResult>((resolve, reject) => {
     pending.set(id, { text: '', onToken, resolve, reject });
     send({ type: 'generate', id, messages, options });
+    signal?.addEventListener('abort', () => pending.has(id) && send({ type: 'interrupt', ids: [id] }), { once: true });
   });
 }
 
