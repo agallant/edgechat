@@ -207,6 +207,13 @@ describe('article text', () => {
     expect(articleText('<html><head><title>x</title></head><body><div>Just <i>text</i></div></body></html>')).toBe('Just text');
   });
 
+  it('leaves no tag behind, even from nested or cut-off ones', () => {
+    for (const bad of ['<p>a <scr<script>ipt>alert(1)</script> b <img src=x</p>', '<p>x <<b>script>y</p>', '<div>z <scr<b>ipt</div>']) {
+      expect(articleText(bad)).not.toContain('<');
+    }
+    expect(articleText('<p>1 &lt; 2 and 3 &gt; 2</p>')).toBe('1 < 2 and 3 > 2');
+  });
+
   it('decodes entities', () => {
     expect(decodeEntities('H&#8322;O &amp; &lt;b&gt; &#x2014; &nbsp;&bogus;')).toBe('H₂O & <b> —  &bogus;');
   });

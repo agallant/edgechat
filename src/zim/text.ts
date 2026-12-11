@@ -26,7 +26,10 @@ export function articleText(html: string, maxChars = 4000): string {
 }
 
 function plain(fragment: string): string {
-  return decodeEntities(fragment.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, ''))
+  // Tags out, then any `<` they leave (`<scr<script>ipt>`, a tag cut off at the end), so no tag
+  // can survive: HTML text writes a real one as `&lt;`, which decoding then restores.
+  const untagged = fragment.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, '').replace(/</g, '');
+  return decodeEntities(untagged)
     .replace(/\[\s*(?:\d+|[a-z]|citation needed|note \d+)\s*\]/gi, '')
     .replace(/[ \t\r\n\u00a0]+/g, ' ')
     .trim();
