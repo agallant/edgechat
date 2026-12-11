@@ -116,13 +116,24 @@ function stayOnDocument(): void {
 }
 
 /** Open an artifact in the editor; Back returns to the list. */
+/**
+ * Whether nothing has navigated since this was called: work that opens what it made when it's
+ * done checks it first, so a tap elsewhere in the meantime isn't overridden.
+ */
+export function stillHere(): () => boolean {
+  const n = navSeq;
+  const v = view.value;
+  const a = openArtifactId.value;
+  return () => n === navSeq && view.value === v && openArtifactId.value === a;
+}
+
 export function openArtifact(id: string): void {
   sidebarOpen.value = false;
   navSeq++;
   const { edgechatBack: back, edgechatArtifact } = navState();
   const open = openArtifactId.value;
   const url = docHash(id);
-  // From one artifact to another (a copy, a conflict copy): replace it, keeping what's behind it,
+  // From one artifact to another (a copy, a conflict copy, slides made from a document): replace it, keeping what's behind it,
   // so Back to artifacts still leads to the list, whether the first was opened from it or a link.
   if (open !== null && location.hash === docHash(open)) {
     history.replaceState({ edgechatBack: back, edgechatArtifact } satisfies NavState, '', url);

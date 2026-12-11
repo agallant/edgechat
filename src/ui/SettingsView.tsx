@@ -85,10 +85,15 @@ export function SettingsView() {
         failed.push(err instanceof Error ? err.message : 'Your notes could not be imported.');
       }
       try {
-        const n = await importBackup(field('artifacts'));
-        if (n) done.push(plural(n, 'document'));
+        const { added: n, skipped } = await importBackup(field('artifacts'));
+        if (n) done.push(plural(n, 'artifact'));
+        if (skipped) {
+          failed.push(
+            `${plural(skipped, 'artifact')} in the file couldn't be read and ${skipped === 1 ? 'was' : 'were'} left out. A newer version of EdgeChat may have made ${skipped === 1 ? 'it' : 'them'}.`,
+          );
+        }
       } catch (err) {
-        failed.push(err instanceof Error ? err.message : 'Your documents could not be imported.');
+        failed.push(err instanceof Error ? err.message : 'Your artifacts could not be imported.');
       }
       setNote([`Imported ${list(done)}.`, ...failed].join(' '));
     } catch (err) {

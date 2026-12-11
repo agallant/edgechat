@@ -10,6 +10,7 @@ import {
   toExport,
   type Artifact,
   type ArtifactExport,
+  type ArtifactKind,
   type SaveResult,
 } from './store';
 
@@ -42,8 +43,8 @@ function put(a: Artifact): void {
   artifacts.value = [a, ...artifacts.value.filter((x) => x.id !== a.id)].sort((x, y) => y.updatedAt - x.updatedAt);
 }
 
-export async function createDoc(title?: string, content?: string): Promise<Artifact> {
-  const r = await saveArtifact(newDoc(title, content));
+export async function createDoc(title?: string, content?: string, kind: ArtifactKind = 'doc'): Promise<Artifact> {
+  const r = await saveArtifact(newDoc(title, content, Date.now(), kind));
   if (r.kind !== 'saved') throw new Error('Could not create the document.');
   put(r.artifact);
   announce();
@@ -61,7 +62,7 @@ export async function save(a: Artifact): Promise<SaveResult> {
 export async function duplicate(id: string): Promise<Artifact | null> {
   const a = await getArtifact(id);
   if (!a) return null;
-  return createDoc(`${a.title} (copy)`, a.content);
+  return createDoc(`${a.title} (copy)`, a.content, a.kind);
 }
 
 export async function remove(id: string): Promise<void> {
@@ -79,14 +80,20 @@ export async function exportArtifacts(): Promise<ArtifactExport[] | null> {
   }
 }
 
-/** Add the artifacts in a backup file's `artifacts` field; returns how many were added or updated. */
-export async function importBackup(value: unknown): Promise<number> {
-  const added = await importArtifacts(parseArtifacts(value));
+/**
+ * Add the artifacts in a backup file's `artifacts` field. Returns how many were added or updated,
+ * and how many it couldn't read (damaged, or of a kind this version doesn't know), so the restore
+ * can say so rather than drop them silently.
+ */
+export async function importBackup(value: unknown): Promise<{ added: number; skipped: number }> {
+  const items = parseArtifacts(value);
+  const skipped = Array.isArray(value) ? value.length - items.length : 0;
+  const added = await importArtifacts(items);
   if (added) {
     await loadArtifacts();
     announce();
   }
-  return added;
+  return { added, skipped };
 }
 
 export { getArtifact };
