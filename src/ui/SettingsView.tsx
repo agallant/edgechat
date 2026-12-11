@@ -289,14 +289,24 @@ function PromptSizes() {
  * model on this device; when that isn't the whole prompt, say so.
  */
 function PromptPreview() {
+  const [open, setOpen] = useState(false);
+  return (
+    <details class="prompt-preview" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>What the model reads in a chat</summary>
+      {open && <PromptSent />}
+    </details>
+  );
+}
+
+/** The filled-in prompt, worked out only while the preview is open. */
+function PromptSent() {
   // budget() reads the crash scales from storage; reading the signal re-renders this when they change.
   void reduced.value;
   const whole = systemPromptFor('chat');
   const room = budget().prompt;
   const sent = room ? systemPromptFor('chat', { maxChars: systemRoom(room) }) : whole;
   return (
-    <details class="prompt-preview">
-      <summary>What the model reads in a chat</summary>
+    <>
       {sent !== whole && (
         <p class="hint" role="status">
           {sent
@@ -305,6 +315,6 @@ function PromptPreview() {
         </p>
       )}
       <pre>{sent || '(nothing)'}</pre>
-    </details>
+    </>
   );
 }

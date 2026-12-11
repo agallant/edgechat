@@ -59,6 +59,14 @@ describe('renderSystemPrompt', () => {
     expect(renderSystemPrompt('', env())).toBe('');
     expect(renderSystemPrompt('{resources}', env({ task: 'writing', tiny: true }))).toBe('');
   });
+
+  it('drops spaces and tabs at line ends only, and quickly even for a long run inside a line', () => {
+    expect(renderSystemPrompt('a  \t\nb\r\n c \t', env())).toBe('a\nb\r\n c');
+    const long = `x${' '.repeat(200_000)}y`;
+    const start = performance.now();
+    expect(renderSystemPrompt(long, env())).toBe(long);
+    expect(performance.now() - start).toBeLessThan(200);
+  });
 });
 
 describe('systemPromptFor', () => {

@@ -58,9 +58,18 @@ export function renderSystemPrompt(template: string, env: PromptEnv): string {
   };
   return template
     .replace(/\{(date|task|resources)\}/g, (_, k: string) => parts[k] ?? '')
-    .replace(/[ \t]+$/gm, '')
+    .split('\n')
+    .map(trimSpacesEnd)
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/** `line` without the spaces and tabs it ends with, in one pass (a regex backtracks on long runs). */
+function trimSpacesEnd(line: string): string {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end--;
+  return end === line.length ? line : line.slice(0, end);
 }
 
 /** What the app adds to a question and answers by itself, from the tools that are on. */
