@@ -289,6 +289,8 @@ function PromptSizes() {
  * model on this device; when that isn't the whole prompt, say so.
  */
 function PromptPreview() {
+  // budget() reads the crash scales from storage; reading the signal re-renders this when they change.
+  void reduced.value;
   const whole = systemPromptFor('chat');
   const room = budget().prompt;
   const sent = room ? systemPromptFor('chat', { maxChars: systemRoom(room) }) : whole;
