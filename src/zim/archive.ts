@@ -423,31 +423,46 @@ function nextAfter(h: Header, pos: number, fallback: number): number {
   return next;
 }
 
-/** The MIME list: zero-terminated strings ending with an empty one, read until that one. */
+/** The longest MIME type taken as real: anything longer means a damaged list. */
+const MAX_MIME = 4096;
+
+/**
+ * The MIME list: zero-terminated strings ending with an empty one, read until that one. Each
+ * chunk is scanned once, with the pieces of a string that crosses chunks kept until it ends.
+ */
 async function readMimeList(source: ByteSource, pos: number, limit: number): Promise<string[]> {
   const mimes: string[] = [];
-  let carry = new Uint8Array(0);
+  let parts: Uint8Array[] = [];
+  let partLength = 0;
   for (let at = pos; at < limit; ) {
     const chunk = await source.read(at, Math.min(4096, limit - at));
     if (!chunk.length) break;
     at += chunk.length;
-    const buf = carry.length ? concat(carry, chunk) : chunk;
     let start = 0;
-    for (let i = 0; i < buf.length; i++) {
-      if (buf[i] !== 0) continue;
-      if (i === start) return mimes;
-      mimes.push(utf8.decode(buf.subarray(start, i)));
+    for (let i = chunk.indexOf(0); i >= 0; i = chunk.indexOf(0, start)) {
+      if (i === start && partLength === 0) return mimes;
+      parts.push(chunk.subarray(start, i));
+      mimes.push(utf8.decode(parts.length === 1 ? parts[0] : concat(parts)));
+      parts = [];
+      partLength = 0;
       start = i + 1;
     }
-    carry = buf.slice(start);
+    if (start < chunk.length) {
+      parts.push(chunk.subarray(start));
+      partLength += chunk.length - start;
+      if (partLength > MAX_MIME) break;
+    }
   }
   throw new ZimError('This ZIM file is damaged.');
 }
 
-function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
-  const out = new Uint8Array(a.length + b.length);
-  out.set(a);
-  out.set(b, a.length);
+function concat(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
   return out;
 }
 

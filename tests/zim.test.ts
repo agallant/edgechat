@@ -208,6 +208,15 @@ describe('layouts libzim writes today', () => {
     await expect(ZimArchive.open(memorySource(bytes))).rejects.toThrow(/damaged/);
   });
 
+  it('rejects a MIME type too long to be real, without reading on', async () => {
+    const bytes = buildZim(library(true), { mimesBefore: ['x'.repeat(200_000)] });
+    let reads = 0;
+    const source = memorySource(bytes);
+    const counted = { size: source.size, read: (at: number, n: number) => (reads++, source.read(at, n)) };
+    await expect(ZimArchive.open(counted)).rejects.toThrow(/damaged/);
+    expect(reads).toBeLessThan(5);
+  });
+
   it('steps over deleted entries, which have no cluster fields', async () => {
     const items = [...library(true), { ns: 'C', path: 'Middle_marker', deleted: true }, { ns: 'C', path: 'Mz', deleted: true }];
     const z = await ZimArchive.open(memorySource(buildZim(items)));
