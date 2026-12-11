@@ -12,7 +12,7 @@ vi.mock('../src/llm/engine', async () => {
   const { vi: v } = await import('vitest');
   engineMock.engine = sig<unknown>({ kind: 'idle' });
   engineMock.generate = v.fn();
-  return { engine: engineMock.engine, loadedModel: sig(null), generate: engineMock.generate, interrupt: v.fn() };
+  return { engine: engineMock.engine, loadedModel: sig(null), caps: sig(null), generate: engineMock.generate, interrupt: v.fn() };
 });
 
 vi.mock('../src/notes/notes', () => ({

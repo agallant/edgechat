@@ -1,5 +1,8 @@
 import { useState } from 'preact/hooks';
-import { exportChats, loadConversations, removeAllConversations } from '../chat/session';
+import { exportArtifacts, importBackup } from '../artifacts/artifacts';
+import { reduced, resetBudget } from '../llm/budget';
+import { systemPromptFor, systemRoom } from '../chat/active-prompt';
+import { announceImport, budget, exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
 import { exportNotes, importNotes } from '../notes/notes';
 import { parseNotes } from '../notes/store';
@@ -42,21 +45,23 @@ function download(name: string, data: unknown): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
 export function SettingsView() {
   const s = settings.value;
   const [note, setNote] = useState('');
 
   const doExport = async () => {
     try {
-      const notes = await exportNotes();
-      const file = { ...(await exportChats()), notes: notes ?? [] };
+      const [notes, docs] = await Promise.all([exportNotes(), exportArtifacts()]);
+      const file = { ...(await exportChats()), notes: notes ?? [], artifacts: docs ?? [] };
       download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, file);
+      const parts = ['chats', notes?.length ? 'notes' : '', docs?.length ? 'documents' : ''].filter(Boolean);
+      const missing = [notes === null ? 'notes' : '', docs === null ? 'documents' : ''].filter(Boolean);
       setNote(
-        notes === null
-          ? "Exported your chats. Your saved notes couldn't be read, so they aren't in this file."
-          : notes.length
-            ? 'Exported your chats and notes.'
-            : 'Exported your chats.',
+        `Exported your ${list(parts)}.` +
+          (missing.length ? ` Your saved ${list(missing)} couldn't be read, so they aren't in this file.` : ''),
       );
     } catch (err) {
       setNote(err instanceof Error ? `Export failed: ${err.message}` : 'Export failed.');
@@ -69,14 +74,29 @@ export function SettingsView() {
       const json: unknown = JSON.parse(await file.text());
       const added = await importConversations(parseExport(json));
       await loadConversations();
-      const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+      announceImport();
+      // The chats are in already: report each other part separately, so one bad part doesn't hide the rest.
+      const done = [plural(added, 'chat')];
+      const failed: string[] = [];
+      const field = (k: string) => (json as Record<string, unknown>)[k];
       try {
-        const notesAdded = await importNotes(parseNotes((json as { notes?: unknown }).notes));
-        setNote(`Imported ${plural(added, 'chat')}${notesAdded ? ` and ${plural(notesAdded, 'note')}` : ''}.`);
+        const n = await importNotes(parseNotes(field('notes')));
+        if (n) done.push(plural(n, 'note'));
       } catch (err) {
-        // The chats are in already: say so, along with what went wrong with the notes.
-        setNote(`Imported ${plural(added, 'chat')}. ${err instanceof Error ? err.message : 'Your notes could not be imported.'}`);
+        failed.push(err instanceof Error ? err.message : 'Your notes could not be imported.');
       }
+      try {
+        const { added: n, skipped } = await importBackup(field('artifacts'));
+        if (n) done.push(plural(n, 'artifact'));
+        if (skipped) {
+          failed.push(
+            `${plural(skipped, 'artifact')} in the file couldn't be read and ${skipped === 1 ? 'was' : 'were'} left out. A newer version of EdgeChat may have made ${skipped === 1 ? 'it' : 'them'}.`,
+          );
+        }
+      } catch (err) {
+        failed.push(err instanceof Error ? err.message : 'Your artifacts could not be imported.');
+      }
+      setNote([`Imported ${list(done)}.`, ...failed].join(' '));
     } catch (err) {
       setNote(err instanceof Error ? err.message : 'Import failed.');
     }
@@ -97,16 +117,38 @@ export function SettingsView() {
     <Page title="Settings">
       <section class="panel" aria-labelledby="set-model">
         <h2 id="set-model">Assistant</h2>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={s.systemPromptOn}
+            onChange={(e) => updateSettings({ systemPromptOn: e.currentTarget.checked })}
+          />
+          <span>
+            Use a system prompt
+            <small>
+              Instructions the model reads before every message. Off, it gets only your chat (writing help still gets
+              the formatting rules its suggestions need).
+            </small>
+          </span>
+        </label>
         <label class="field">
           <span>System prompt</span>
           <textarea
-            rows={4}
+            rows={9}
             value={s.systemPrompt}
+            disabled={!s.systemPromptOn}
+            aria-describedby="prompt-help"
             onChange={(e) => updateSettings({ systemPrompt: e.currentTarget.value })}
           />
         </label>
+        <p class="hint" id="prompt-help">
+          <code>{'{date}'}</code>, <code>{'{task}'}</code> and <code>{'{resources}'}</code> are filled in for each request:
+          today’s date, whether you’re chatting or writing a document, and the sources and smart answers turned on
+          below. Keep it short: small models follow a few plain sentences best, and it’s read with every message.
+        </p>
+        {s.systemPromptOn && <PromptPreview />}
         {s.systemPrompt !== DEFAULT_SYSTEM_PROMPT && (
-          <button type="button" class="link-btn" onClick={() => updateSettings({ systemPrompt: DEFAULT_SYSTEM_PROMPT })}>
+          <button type="button" class="link-btn" onClick={() => updateSettings({ systemPrompt: DEFAULT_SYSTEM_PROMPT, systemPromptOn: true })}>
             Reset to default
           </button>
         )}
@@ -137,6 +179,7 @@ export function SettingsView() {
             onInput={(e) => updateSettings({ maxNewTokens: Number(e.currentTarget.value) })}
           />
         </label>
+        <PromptSizes />
         <label class="check">
           <input
             type="checkbox"
@@ -190,15 +233,15 @@ export function SettingsView() {
       <section class="panel" aria-labelledby="set-data">
         <h2 id="set-data">Your data</h2>
         <p>
-          Chats are stored only in this browser. Safari can clear a site's data if you don't visit for a while, so
-          export anything you want to keep.
+          Chats, notes and documents are stored only in this browser. Safari can clear a site's data if you don't visit
+          for a while, so export anything you want to keep. The backup file holds all three.
         </p>
         <div class="row">
           <button type="button" class="btn" onClick={doExport}>
-            Export chats
+            Export backup
           </button>
           <label class="btn file-btn">
-            Import chats
+            Import backup
             <input type="file" accept="application/json,.json" onChange={(e) => doImport(e.currentTarget.files?.[0])} />
           </label>
           <button type="button" class="btn danger" onClick={doClear}>
@@ -225,5 +268,59 @@ export function SettingsView() {
         </p>
       </section>
     </Page>
+  );
+}
+
+/** Models given shorter prompts after a reply was cut off, with a way back to full size. */
+function PromptSizes() {
+  const scales = reduced.value;
+  const names = Object.keys(scales);
+  if (!names.length) return null;
+  return (
+    <div class="field">
+      <span>Shorter prompts</span>
+      <small>
+        After a reply was cut off, probably because the page ran out of memory, these models are given less of the
+        chat at a time: {names.map((n) => `${n} (${Math.round((scales[n] ?? 1) * 100)}%)`).join(', ')}.
+      </small>
+      <button type="button" class="link-btn" onClick={() => resetBudget()}>
+        Back to full size
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The system prompt as the model reads it in a chat. With a model loaded, it's what fits that
+ * model on this device; when that isn't the whole prompt, say so.
+ */
+function PromptPreview() {
+  const [open, setOpen] = useState(false);
+  return (
+    <details class="prompt-preview" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>What the model reads in a chat</summary>
+      {open && <PromptSent />}
+    </details>
+  );
+}
+
+/** The filled-in prompt, worked out only while the preview is open. */
+function PromptSent() {
+  // budget() reads the crash scales from storage; reading the signal re-renders this when they change.
+  void reduced.value;
+  const whole = systemPromptFor('chat');
+  const room = budget().prompt;
+  const sent = room ? systemPromptFor('chat', { maxChars: systemRoom(room) }) : whole;
+  return (
+    <>
+      {sent !== whole && (
+        <p class="hint" role="status">
+          {sent
+            ? 'The loaded model has room for only a shorter version of this on this device, so it gets the one below.'
+            : 'The loaded model has no room for this on this device, so it gets no system prompt. Shorten it to use one.'}
+        </p>
+      )}
+      <pre>{sent || '(nothing)'}</pre>
+    </>
   );
 }
