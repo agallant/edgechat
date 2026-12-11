@@ -69,13 +69,60 @@ export function oneLine(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
+const OPEN = '<!--';
+
 /**
- * `md` without HTML comments, which in Marp are speaker notes or directives. Runs until no
- * `<!--` is left, since removing one can join the pieces of another (`<!-<!---->-`); an
- * unclosed comment runs to the end, as in HTML.
+ * `md` without HTML comments, which in Marp are speaker notes or directives. Removing one can
+ * join the pieces of another (`<!-<!---->-`), so after each removal it also checks whether the
+ * last few characters kept and the text ahead make a new `<!--`. An unclosed comment runs to
+ * the end, as in HTML. One pass, so its work grows with the length of `md`, whatever it holds.
  */
 export function stripComments(md: string): string {
-  let s = md;
-  while (s.includes('<!--')) s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  const kept: string[] = [];
+  let i = 0;
+  for (;;) {
+    let k = 0;
+    if (kept.length) {
+      const end = keptEnd(kept, 3);
+      for (k = 3; k > 0; k--) {
+        if (end.endsWith(OPEN.slice(0, k)) && md.startsWith(OPEN.slice(k), i)) break;
+      }
+    }
+    if (k) {
+      dropEnd(kept, k);
+      i += OPEN.length - k;
+    } else {
+      const at = md.indexOf(OPEN, i);
+      if (at < 0) {
+        kept.push(md.slice(i));
+        break;
+      }
+      kept.push(md.slice(i, at));
+      i = at + OPEN.length;
+    }
+    const close = md.indexOf('-->', i);
+    if (close < 0) break;
+    i = close + 3;
+  }
+  return kept.join('');
+}
+
+/** The last `n` characters of the kept pieces. */
+function keptEnd(kept: string[], n: number): string {
+  let s = '';
+  for (let j = kept.length - 1; j >= 0 && s.length < n; j--) {
+    s = (kept[j] ?? '').slice(-(n - s.length)) + s;
+  }
   return s;
+}
+
+/** Drops the last `n` characters of the kept pieces. */
+function dropEnd(kept: string[], n: number): void {
+  while (n > 0 && kept.length) {
+    const last = kept.pop() as string;
+    if (last.length > n) {
+      kept.push(last.slice(0, last.length - n));
+      n = 0;
+    } else n -= last.length;
+  }
 }

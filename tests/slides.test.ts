@@ -46,6 +46,17 @@ describe('stripComments', () => {
     expect(stripComments('no comments -- here <!- ->')).toBe('no comments -- here <!- ->');
   });
 
+  it('peels deeply nested pieces in one pass', () => {
+    const r = 30000;
+    const md = '<!-'.repeat(r) + '<!---->' + '-->'.repeat(r);
+    const t = performance.now();
+    const out = stripComments(md);
+    expect(performance.now() - t).toBeLessThan(200);
+    // Each removal exposes another `<!--`, which then eats the next `-->` and one more piece.
+    expect(out).toBe('<!-'.repeat(r / 2));
+    expect(stripComments('<!-<!-<!---->-->-->x')).toBe('<!-x');
+  });
+
   it('leaves no directive in a deck made from a crafted document', () => {
     const deck = docToSlides('T', '# One\n\n<!-<!---->- _class: invert -->Text.\n');
     expect(deck).not.toContain('invert');
