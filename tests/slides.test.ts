@@ -55,6 +55,28 @@ describe('stripComments', () => {
     // Each removal exposes another `<!--`, which then eats the next `-->` and one more piece.
     expect(out).toBe('<!-'.repeat(r / 2));
     expect(stripComments('<!-<!-<!---->-->-->x')).toBe('<!-x');
+    // Every comment that was whole to begin with goes first, before any joined one.
+    expect(stripComments('a <!-<!---->-<!-- ignored -->hidden --> b')).toBe('a  b');
+  });
+
+  it('strips many adjacent comments in one pass', () => {
+    const md = 'a' + '<!---->'.repeat(100000) + 'b<!-- x -->'.repeat(3);
+    const t = performance.now();
+    expect(stripComments(md)).toBe('abbb');
+    expect(performance.now() - t).toBeLessThan(200);
+  });
+
+  it('keeps the same order and speed past many joins', () => {
+    // Each round wraps every `<!--` once more, so it only appears after that many passes.
+    const wrap = (text: string, rounds: number) => {
+      for (let k = 0; k < rounds; k++) text = text.replaceAll('<!--', '<!-<!---->-');
+      return text;
+    };
+    expect(stripComments(wrap('a <!-<!---->-<!-- ignored -->hidden --> b', 6))).toBe('a  b');
+    const md = 'a' + wrap('<!---->', 6).repeat(20000) + 'b';
+    const t = performance.now();
+    expect(stripComments(md)).toBe('ab');
+    expect(performance.now() - t).toBeLessThan(500);
   });
 
   it('leaves no directive in a deck made from a crafted document', () => {
