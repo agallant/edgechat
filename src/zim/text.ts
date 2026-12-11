@@ -45,13 +45,28 @@ function withoutTables(html: string): string {
 }
 
 function plain(fragment: string): string {
-  // Tags out, then any `<` they leave (`<scr<script>ipt>`, a tag cut off at the end), so no tag
-  // can survive: HTML text writes a real one as `&lt;`, which decoding then restores.
-  const untagged = fragment.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, '').replace(/</g, '');
-  return decodeEntities(untagged)
+  return decodeEntities(withoutTags(fragment.replace(/<br\s*\/?>/gi, ' ')))
     .replace(/\[\s*(?:\d+|[a-z]|citation needed|note \d+)\s*\]/gi, '')
     .replace(/[ \t\r\n\u00a0]+/g, ' ')
     .trim();
+}
+
+/**
+ * `html` with every tag taken out, and any `<` with no `>` after it, so none can survive (from
+ * `<scr<script>ipt>` or a tag cut off at the end): HTML text writes a real one as `&lt;`, which
+ * decoding then restores. One pass, by hand rather than by a regular expression.
+ */
+function withoutTags(html: string): string {
+  let out = '';
+  let from = 0;
+  for (let lt = html.indexOf('<'); lt >= 0; lt = html.indexOf('<', from)) {
+    out += html.slice(from, lt);
+    const gt = html.indexOf('>', lt + 1);
+    // No `>` anywhere after: no more tags, only stray `<` to drop.
+    if (gt < 0) return out + html.slice(lt + 1).split('<').join('');
+    from = gt + 1;
+  }
+  return out + html.slice(from);
 }
 
 const NAMED = new Map<string, string>(Object.entries({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', ndash: '–', mdash: '—', minus: '−', times: '×' }));
