@@ -58,9 +58,10 @@ export function renderSystemPrompt(template: string, env: PromptEnv): string {
   };
   return template
     .replace(/\{(date|task|resources)\}/g, (_, k: string) => parts[k] ?? '')
-    .split('\n')
-    .map(trimSpacesEnd)
-    .join('\n')
+    // Every line break a multiline `$` knows (\r\n, \n, \r, U+2028, U+2029) stays as it is.
+    .split(/(\r\n|[\n\r\u2028\u2029])/)
+    .map((part, i) => (i % 2 ? part : trimSpacesEnd(part)))
+    .join('')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
