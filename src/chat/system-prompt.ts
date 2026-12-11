@@ -56,20 +56,30 @@ export function renderSystemPrompt(template: string, env: PromptEnv): string {
     task: (env.tiny ? TASK_TINY : TASK)[env.task],
     resources: resources(env),
   };
-  return template
-    .replace(/\{(date|task|resources)\}/g, (_, k: string) => parts[k] ?? '')
-    .split('\n')
-    .map(trimSpacesEnd)
-    .join('\n')
+  return trimLineEnds(template.replace(/\{(date|task|resources)\}/g, (_, k: string) => parts[k] ?? ''))
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
-/** `line` without the spaces and tabs it ends with, in one pass (a regex backtracks on long runs). */
-function trimSpacesEnd(line: string): string {
-  let end = line.length;
-  while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end--;
-  return end === line.length ? line : line.slice(0, end);
+/**
+ * `text` without the spaces and tabs that end each line. Every line break a multiline `$` knows
+ * (\r\n, \n, \r, U+2028, U+2029) stays as it is. One pass, copying the text between trimmed
+ * runs, since a `[ \t]+$` regex backtracks on long runs of spaces.
+ */
+function trimLineEnds(text: string): string {
+  let out = '';
+  let from = 0; // where the text not yet copied starts
+  let kept = 0; // just past the last character that isn't a space or tab
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 0x20 || c === 0x09) continue;
+    if ((c === 0x0a || c === 0x0d || c === 0x2028 || c === 0x2029) && kept < i) {
+      out += text.slice(from, kept);
+      from = i;
+    }
+    kept = i + 1;
+  }
+  return out + text.slice(from, kept);
 }
 
 /** What the app adds to a question and answers by itself, from the tools that are on. */
