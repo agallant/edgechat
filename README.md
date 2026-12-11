@@ -130,9 +130,10 @@ and open http://localhost:4173/edgechat/.
   model untouched, and routing costs no download. The calculator has its own parser; nothing is
   passed to `eval`.
 - Notes are split into passages of about 400 characters on sentence boundaries and embedded in
-  the model worker with [all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2)
+  a worker of their own with [all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2)
   (23 MB, downloaded once, run on the CPU so it never competes with the chat model for GPU
-  memory). A question is matched by meaning (cosine similarity) and by keywords (BM25), merged by
+  memory). That worker stops after a minute without searching or indexing, so it isn't held in
+  memory beside the chat model, and starts again from the cached model when it's next needed. A question is matched by meaning (cosine similarity) and by keywords (BM25), merged by
   reciprocal rank, so exact names and codes are found as well as paraphrases. Until the
   embedding model is available (say, offline before its first download) search falls back to
   keywords. A question matches a note only above measured thresholds, so ordinary chat isn't
