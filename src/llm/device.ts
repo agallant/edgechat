@@ -49,7 +49,9 @@ export function rateModel(model: CatalogModel, caps: DeviceCaps, preferCpu = fal
   const plan = planFor(model, caps, preferCpu);
   if (!plan) return 'unsupported';
   const budget = memoryBudgetGB(caps);
-  if (model.memoryGB > budget * 1.5) return 'unsupported';
+  // A phone's budget is a guess (iOS doesn't say how much memory it has, and big iPads have
+  // plenty): a model up to twice over it is offered as heavy rather than ruled out.
+  if (model.memoryGB > budget * (caps.mobile ? 2 : 1.5)) return 'unsupported';
   if (model.memoryGB > budget) return 'heavy';
   // On the CPU, generation speed falls off quickly with size.
   if (plan.backend === 'wasm' && caps.mobile && model.memoryGB > 1) return 'heavy';
@@ -73,8 +75,10 @@ export function recommendModel(
     return heavy.length ? heavy.reduce((best, m) => (m.memoryGB < best.memoryGB ? m : best)) : null;
   }
   // Also keep the first download reasonable: people can pick a bigger model once they've tried one.
+  // On a phone or tablet, suggest only what has room to spare with a Wikipedia answer: iOS closes
+  // a tab that asks for too much without warning, at a limit it doesn't publish.
   const gpu = caps.webgpu && !preferCpu;
-  const cap = caps.mobile ? (gpu ? 1.5 : 0.8) : gpu ? 2 : 1.4;
+  const cap = caps.mobile ? 0.8 : gpu ? 2 : 1.4;
   const within = fits.filter((m) => m.memoryGB <= cap);
   const pool = within.length ? within : fits;
   return pool.reduce((best, m) => (m.memoryGB > best.memoryGB ? m : best));

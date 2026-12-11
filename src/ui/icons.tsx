@@ -78,10 +78,25 @@ export const BookIcon = icon(
 );
 export const UploadIcon = icon(<path d="M12 16V5M7 10l5-5 5 5M5 20h14" />);
 export const DownloadIcon = icon(<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />);
+export const DocIcon = icon(
+  <>
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+    <path d="M14 3v5h5M9 13h6M9 17h6" />
+  </>,
+);
 export const ChevronIcon = icon(<path d="m6 9 6 6 6-6" />);
 export const LockIcon = icon(
   <>
     <rect x="5" y="11" width="14" height="10" rx="2" />
     <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </>,
+);
+export const SparkIcon = icon(
+  <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" />,
+);
+export const SlidesIcon = icon(
+  <>
+    <rect x="3" y="4" width="18" height="12" rx="1.5" />
+    <path d="M12 16v4M8 20h8" />
   </>,
 );

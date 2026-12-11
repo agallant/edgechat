@@ -20,6 +20,7 @@ import {
 import { fitToBudget } from '../chat/context';
 import type { Backend } from './device';
 import type { Dtype } from './catalog';
+import { Interrupts } from './interrupts';
 import type { ChatTurn, WorkerEvent, WorkerRequest } from './protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -172,8 +173,8 @@ async function prefill(m: PreTrainedModel, inputs: { input_ids: Tensor; attentio
     if (!done) await cache?.dispose().catch(() => undefined);
   }
 }
-/** Generations stopped before they started (they were queued behind another request). */
-const cancelled = new Set<string>();
+/** Routes an interrupt to the generation it names, running or still queued. */
+const interrupts = new Interrupts(() => stopping.interrupt());
 
 async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Promise<void> {
   if (!tokenizer || !model) {
@@ -182,7 +183,7 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   }
   const tok = tokenizer;
   // Stopped while it waited behind another request: don't start it at all.
-  if (cancelled.delete(req.id)) {
+  if (!interrupts.start(req.id)) {
     post({ type: 'done', id: req.id, tokens: 0, seconds: 0, dropped: 0, interrupted: true });
     return;
   }
@@ -206,6 +207,13 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   try {
     // The chat template can throw (some templates reject unusual turn orders), so it runs in here too.
     const { messages, dropped } = fitToBudget(req.messages, req.options.contextTokens, countTokens);
+    // The system prompt and the latest message are always kept: if they alone are too long, say
+    // so rather than read a prompt this device may not have the memory for.
+    const size = countTokens(messages);
+    if (size > req.options.contextTokens) {
+      post({ type: 'generate-error', id: req.id, message: tooLong(size, req.options.contextTokens) });
+      return;
+    }
     const inputs = tok.apply_chat_template(messages, {
       add_generation_prompt: true,
       return_dict: true,
@@ -235,7 +243,7 @@ async function generate(req: Extract<WorkerRequest, { type: 'generate' }>): Prom
   } finally {
     // A cache passed in to `generate` is left alive for reuse; this one isn't reused.
     await cache?.dispose().catch(() => undefined);
-    cancelled.delete(req.id);
+    interrupts.finish(req.id);
   }
 }
 
@@ -298,8 +306,7 @@ self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
   if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'interrupt') {
-    for (const id of req.ids) cancelled.add(id);
-    stopping.interrupt();
+    interrupts.request(req.ids);
     return;
   }
   queue = queue
@@ -316,3 +323,10 @@ self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
       else if (req.type === 'embed') post({ type: 'embed-error', id: req.id, message: errorMessage(err) });
     });
 });
+
+function tooLong(size: number, limit: number): string {
+  return (
+    `That message is too long for this model on this device: about ${size.toLocaleString('en-US')} tokens, ` +
+    `and it can read ${limit.toLocaleString('en-US')} at a time here. Try a shorter message, or send it in parts.`
+  );
+}

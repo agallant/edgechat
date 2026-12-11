@@ -1,5 +1,6 @@
 import { computed, signal } from '@preact/signals';
-import { engine, generate, interrupt, loadedModel } from '../llm/engine';
+import { allowances, budgetScale, contextCap, lowerBudget, sourceChars } from '../llm/budget';
+import { caps, engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
 import { excerptAnswer, withContext } from '../onebox/prompt';
 import { route, runTool, TOOL_LABELS, type Route, type ToolSettings } from '../onebox/router';
@@ -10,13 +11,17 @@ import { usesOffline } from '../zim/mode';
 import { detectNotesQuery } from '../notes/intent';
 import { notes, searchNotes } from '../notes/notes';
 import { settings } from '../settings';
-import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft } from './draft';
+import { systemPromptFor, systemRoom } from './active-prompt';
+import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft, writeDraft } from './draft';
 import {
   appendMessage,
   clearConversations,
   deleteConversation,
   exportFile,
+  getConversation,
   listConversations,
+  MAX_REMOVED,
+  mergeConversations,
   saveConversation,
   titleFrom,
   withMessage,
@@ -98,6 +103,8 @@ export async function loadConversations(): Promise<void> {
   }
 }
 
+export const SHORTER = 'EdgeChat will give this model less of the chat at a time on this device from now on.';
+
 export const CUT_OFF =
   'EdgeChat closed before this reply finished. If that keeps happening, the device may be running ' +
   'low on memory: try a smaller model or a new chat.';
@@ -110,7 +117,21 @@ export const CUT_OFF =
  * reply, is dropped.
  */
 async function recoverReplies(): Promise<void> {
+  restored = null;
   for (const id of draftIds()) await ifLeftBehind(id, () => recoverReply(id)).catch(() => undefined);
+  // Open the chat whose reply was cut off, so the person lands where they were rather than on
+  // an empty screen, unless they've opened a chat or started a new one meanwhile.
+  const cid = (restored as { cid: string } | null)?.cid;
+  restored = null;
+  if (cid && navigations === 0 && activeId.value === null && conversations.value.some((c) => c.id === cid)) activeId.value = cid;
+}
+
+/** The chat of the latest cut-off reply put back by this round of recovery. */
+let restored: { cid: string; at: number } | null = null;
+
+function noteRestored(cid: string, reply: ChatMessage, at: number): void {
+  if (!reply.meta?.interrupted) return;
+  if (!restored || at > restored.at) restored = { cid, at };
 }
 
 async function recoverReply(id: string): Promise<void> {
@@ -119,8 +140,21 @@ async function recoverReply(id: string): Promise<void> {
   const cid = draft.conversationId;
   const meta = { ...draft.message.meta };
   delete meta.status;
-  const note = [meta.note, CUT_OFF].filter(Boolean).join(' ');
-  const reply: ChatMessage = { ...draft.message, meta: { ...meta, interrupted: true, note } };
+  // Cut off while the model was writing, and not by the page closing: most likely the tab ran
+  // out of memory, so this model gets shorter prompts on this device from now on. Counted once,
+  // even if the draft has to wait for another try.
+  const model = meta.model;
+  let lowered = false;
+  if (typeof model === 'string' && model !== '' && !draft.notACrash && (await stillMissing(cid, id))) {
+    const before = budgetScale(model);
+    lowered = lowerBudget(model) < before;
+    writeDraft(cid, draft.message, { savedAt: draft.savedAt, notACrash: true });
+  }
+  // A finished reply whose chat just failed to save comes back as it was.
+  const note = [meta.note, CUT_OFF, lowered ? SHORTER : ''].filter(Boolean).join(' ');
+  const reply: ChatMessage = draft.complete
+    ? { ...draft.message, meta }
+    : { ...draft.message, meta: { ...meta, interrupted: true, note } };
   // This tab has changed the chat since it started (a message sent, a save that failed, a
   // delete): its copy in memory is the newest, so the reply goes there.
   if (latestOp.has(cid) || failed.value.has(cid)) return recoverInMemory(id, cid, reply, draft.savedAt);
@@ -143,7 +177,21 @@ async function recoverReply(id: string): Promise<void> {
   if ((latestOp.get(cid) ?? 0) > opsBefore) return recoverInMemory(id, cid, reply, draft.savedAt);
   const others = conversations.value.filter((c) => c.id !== cid);
   conversations.value = [stored, ...others].sort((x, y) => y.updatedAt - x.updatedAt);
+  // Only when it was this draft that went in, not a copy of the reply stored before the page closed.
+  const put = stored.messages.find((m) => m.id === id);
+  if (put) noteRestored(cid, put, draft.savedAt);
   clearDraft(id);
+  announce({ type: 'changed', id: cid });
+}
+
+/**
+ * Whether reply `id` is still missing from chat `cid`. A draft left over from a reply that was
+ * stored after all, or from a chat that was deleted, says nothing about memory: it's just dropped.
+ */
+async function stillMissing(cid: string, id: string): Promise<boolean> {
+  const local = latestOp.has(cid) || failed.value.has(cid);
+  const c = local ? conversations.value.find((x) => x.id === cid) : await getConversation(cid).catch(() => undefined);
+  return !!c && !c.messages.some((m) => m.id === id);
 }
 
 function recoverInMemory(id: string, cid: string, reply: ChatMessage, at: number): void {
@@ -153,6 +201,7 @@ function recoverInMemory(id: string, cid: string, reply: ChatMessage, at: number
   // The finished reply is here (its save may have failed): the draft stays until it's stored.
   if (current.messages.some((m) => m.id === id)) return;
   // Kept until the chat with the reply is stored, so a failed save can try again next time.
+  noteRestored(cid, reply, at);
   save(withMessage(current, reply, at)).then(() => clearDraft(id), () => undefined);
 }
 
@@ -181,22 +230,128 @@ export function upsert(c: Conversation): void {
   save(c).catch(() => undefined);
 }
 
+/**
+ * Put a chat in memory and save it. The save merges with the stored copy, so messages another
+ * tab added meanwhile are kept and, once it's stored, shown here too; then other tabs are told.
+ */
 function save(c: Conversation): Promise<void> {
-  const others = conversations.value.filter((x) => x.id !== c.id);
-  conversations.value = [c, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
-  return persist(c.id, saveConversation(c), 'save');
+  putInMemory(c);
+  const stored = saveConversation(c);
+  const done = persist(c.id, stored.then(() => undefined), 'save');
+  const mine = opCount;
+  stored.then(
+    (result) => {
+      if (latestOp.get(c.id) !== mine) return;
+      takeStored(result);
+      announce({ type: 'changed', id: c.id });
+    },
+    () => undefined,
+  );
+  return done;
 }
 
+function putInMemory(c: Conversation): void {
+  const others = conversations.value.filter((x) => x.id !== c.id);
+  conversations.value = [c, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** Bring a stored copy of a chat into memory, keeping anything memory has that it doesn't. */
+function takeStored(stored: Conversation): void {
+  const current = conversations.value.find((x) => x.id === stored.id);
+  if (!current) return;
+  const next = mergeConversations(current, stored);
+  const same =
+    next.updatedAt === current.updatedAt &&
+    sameIds(next.messages.map((m) => m.id), current.messages.map((m) => m.id)) &&
+    sameIds(next.removed ?? [], current.removed ?? []);
+  if (!same) putInMemory(next);
+}
+
+/** Whether two lists hold the same ids in the same order. */
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+// ---- Other tabs ----
+
+/**
+ * What one tab tells the others about the chats it stored: one changed (read it again), one was
+ * deleted, all were deleted, or many changed at once (an import: read them all again).
+ */
+export type TabMessage = { type: 'changed'; id: string } | { type: 'deleted'; id: string } | { type: 'cleared' } | { type: 'reload' };
+
+const channel: BroadcastChannel | null =
+  typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('edgechat-chats') : null;
+channel?.addEventListener('message', (e: MessageEvent) => void onTabMessage(e.data as TabMessage).catch(() => undefined));
+
+function announce(m: TabMessage): void {
+  try {
+    channel?.postMessage(m);
+  } catch {
+    // The other tabs catch up when they next load.
+  }
+}
+
+/** Tell other tabs that chats were imported, so they read them again. */
+export function announceImport(): void {
+  announce({ type: 'reload' });
+}
+
+/** Act on a message from another tab. Exported for tests. */
+export async function onTabMessage(m: TabMessage): Promise<void> {
+  if (!m || typeof m !== 'object') return;
+  switch (m.type) {
+    case 'changed': {
+      if (typeof m.id !== 'string') return;
+      const clearsBefore = clears;
+      const stored = await getConversation(m.id);
+      if (!stored || clears !== clearsBefore) return;
+      if (conversations.value.some((c) => c.id === m.id)) takeStored(stored);
+      // New to this tab, unless this tab deleted it (its delete is the latest word here).
+      else if (!latestOp.has(m.id)) putInMemory(stored);
+      return;
+    }
+    case 'deleted':
+      if (typeof m.id !== 'string') return;
+      if (streaming.value?.conversationId === m.id) cancelReply();
+      conversations.value = conversations.value.filter((c) => c.id !== m.id);
+      if (activeId.value === m.id) activeId.value = null;
+      markFailed(m.id, null);
+      return;
+    case 'cleared':
+      if (streaming.value) cancelReply();
+      conversations.value = [];
+      activeId.value = null;
+      clears++;
+      latestOp.clear();
+      failed.value = new Map();
+      return;
+    case 'reload':
+      return loadConversations();
+  }
+}
+
+/** The person's own moves between chats since the app opened; recovery never overrides one. */
+let navigations = 0;
+
 export function newChat(): void {
+  navigations++;
   if (streaming.value) cancelReply();
   activeId.value = null;
+}
+
+export function openConversation(id: string): void {
+  navigations++;
+  activeId.value = id;
 }
 
 export async function removeConversation(id: string): Promise<void> {
   if (streaming.value?.conversationId === id) cancelReply();
   conversations.value = conversations.value.filter((c) => c.id !== id);
   if (activeId.value === id) activeId.value = null;
-  persist(id, deleteConversation(id), 'delete');
+  const op = persist(id, deleteConversation(id), 'delete');
+  const mine = opCount;
+  op.then(() => latestOp.get(id) === mine && announce({ type: 'deleted', id }), () => undefined);
 }
 
 /**
@@ -214,6 +369,7 @@ export async function removeAllConversations(): Promise<void> {
   // Even if listing failed at startup, chats may still be stored: always try the clear.
   await clearConversations();
   storageDown.value = false;
+  announce({ type: 'cleared' });
 }
 
 /**
@@ -283,9 +439,11 @@ export async function send(text: string): Promise<void> {
   const reply = message('assistant', '');
   const lock = holdReplyLock(reply.id);
   const draft = new DraftWriter(id, 1000, lock.ready);
-  const show = (m: ChatMessage) => {
+  const show = (m: ChatMessage, now = false): Promise<void> => {
     streaming.value = { conversationId: id, message: m };
+    if (now) return draft.updateNow(m);
     draft.update(m);
+    return Promise.resolve();
   };
   const s = settings.value;
   const routed = route(content, lookupTools(s.tools));
@@ -341,7 +499,7 @@ export async function send(text: string): Promise<void> {
       const notice = reply.meta?.note;
       await answerWithLookup(reply, lookup.query, convo.messages, show, control.signal, notice);
     } else if (engine.value.kind === 'ready') {
-      await answerWithModel(reply, toTurns(s.systemPrompt, convo.messages), show);
+      await answerWithModel(reply, toTurns(systemPromptFor('chat', { maxChars: systemRoom(budget().prompt) }), convo.messages), show, control.signal);
     } else {
       reply.content = engine.value.kind === 'loading' ? `Your model is still loading. ${NO_MODEL}` : NO_MODEL;
     }
@@ -355,7 +513,9 @@ export async function send(text: string): Promise<void> {
   function finish(): void {
     if (replyControl === control) replyControl = null;
     streaming.value = null;
-    draft.close();
+    // Kept, marked as finished, until the reply is stored: a reload before then restores it
+    // without counting it as a crash.
+    draft.finish(reply);
     const latest = conversations.value.find((c) => c.id === id);
     // The chat may have been deleted while the reply was being written.
     if (!latest) {
@@ -369,6 +529,8 @@ export async function send(text: string): Promise<void> {
       .finally(lock.release);
   }
 }
+
+export const MODEL_CHANGED = 'The model changed before this reply started. Send your message again to use the new one.';
 
 const NO_NOTES_MATCH = 'Nothing in your notes matched this question.';
 
@@ -390,7 +552,7 @@ async function answerWithLookup(
   reply: ChatMessage,
   query: string,
   history: ChatMessage[],
-  show: (m: ChatMessage) => void,
+  show: (m: ChatMessage, now?: boolean) => Promise<void>,
   signal: AbortSignal,
   /** Said before anything from Wikipedia, e.g. that nothing in your notes matched. */
   notice?: string,
@@ -445,7 +607,7 @@ async function answerFromContext(
   ctx: RetrievedContext | null,
   meta: MessageMeta,
   history: ChatMessage[],
-  show: (m: ChatMessage) => void,
+  show: (m: ChatMessage, now?: boolean) => Promise<void>,
   signal: AbortSignal,
 ): Promise<void> {
   if (engine.value.kind !== 'ready') {
@@ -464,35 +626,63 @@ async function answerFromContext(
     .join(' ');
   reply.meta = note ? { ...meta, note } : meta;
   show({ ...reply, meta: { ...reply.meta, status: 'Writing an answer from the sources…' } });
-  const turns = toTurns(settings.value.systemPrompt, history);
+  const turns = toTurns(systemPromptFor('chat', { maxChars: systemRoom(budget().prompt) }), history);
   // Answering from sources wants precision more than variety, and must be free to copy from them.
   const sampling = { temperature: Math.min(settings.value.temperature, 0.3), repetitionPenalty: 1 };
-  await answerWithModel(reply, ctx ? withContext(turns, [ctx]) : turns, show, sampling);
+  await answerWithModel(reply, ctx ? withContext(turns, [ctx], sourceChars(budget().prompt)) : turns, show, signal, sampling);
+}
+
+/** Tokens the loaded model's prompt and reply may use on this device (0 when no model is loaded). */
+export function budget(): { prompt: number; reply: number } {
+  const state = engine.value;
+  if (state.kind !== 'ready') return { prompt: 0, reply: 0 };
+  return allowances({
+    contextLimit: state.contextLimit,
+    cap: contextCap(caps.value, state.backend),
+    maxNewTokens: settings.value.maxNewTokens,
+    scale: budgetScale(modelName()),
+  });
+}
+
+/** The loaded model as replies name it, which is also what its prompt size is kept under. */
+function modelName(): string {
+  const state = engine.value;
+  return loadedModel.value?.name ?? (state.kind === 'ready' ? state.modelId : '');
 }
 
 async function answerWithModel(
   reply: ChatMessage,
   turns: ChatTurn[],
-  show: (m: ChatMessage) => void,
+  show: (m: ChatMessage, now?: boolean) => Promise<void>,
+  signal: AbortSignal,
   sampling: { temperature?: number; repetitionPenalty?: number } = {},
 ): Promise<void> {
   const state = engine.value;
   if (state.kind !== 'ready') return;
   const s = settings.value;
-  const model = loadedModel.value?.name ?? state.modelId;
+  const model = modelName();
   const base = { ...reply.meta, model };
   reply.meta = base;
-  const contextTokens = Math.max(512, Math.min(state.contextLimit, 4096) - s.maxNewTokens);
+  const { prompt: contextTokens, reply: maxNewTokens } = budget();
+  // Written to the draft right away, before the prompt is read, the step most likely to run out
+  // of memory, so a crash there counts against this model.
+  // Waits for the write (the reply's lock may still be on its way), since reading the prompt
+  // can crash the page.
+  await show({ ...reply, meta: { ...base, status: streaming.peek()?.message.meta?.status } }, true);
+  // Things may have moved on during that wait: Stop pressed (the request isn't queued yet, so
+  // interrupting can't reach it), or another model picked, which this budget isn't for.
+  if (signal.aborted) throw new Stopped();
+  if (engine.value !== state) throw new Error(MODEL_CHANGED);
   try {
     const result = await generate(
       turns,
       {
-        maxNewTokens: s.maxNewTokens,
+        maxNewTokens,
         temperature: sampling.temperature ?? s.temperature,
         repetitionPenalty: sampling.repetitionPenalty,
         contextTokens,
       },
-      (partial) => show({ ...reply, content: partial, meta: base }),
+      (partial) => void show({ ...reply, content: partial, meta: base }),
     );
     reply.content = result.text.trim();
     reply.meta = { ...base, tokens: result.tokens, seconds: result.seconds, interrupted: result.interrupted };
@@ -511,10 +701,12 @@ export async function regenerate(): Promise<void> {
   const convo = active.value;
   if (!convo || streaming.value) return;
   const msgs = [...convo.messages];
-  if (msgs.at(-1)?.role === 'assistant') msgs.pop();
-  const lastUser = msgs.at(-1);
+  const lastReply = msgs.at(-1)?.role === 'assistant' ? msgs.pop() : undefined;
+  const lastUser = msgs.pop();
   if (lastUser?.role !== 'user') return;
-  msgs.pop();
-  upsert({ ...convo, messages: msgs });
+  const dropped = lastReply ? [lastReply.id, lastUser.id] : [lastUser.id];
+  // Remembered, so merging with a copy that still has them (stored, or another tab's) doesn't bring them back.
+  const removed = [...(convo.removed ?? []), ...dropped].slice(-MAX_REMOVED);
+  upsert({ ...convo, messages: msgs, removed });
   await send(lastUser.content);
 }
