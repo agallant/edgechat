@@ -101,9 +101,19 @@ export interface Request {
   temperature: number;
 }
 
+/** Characters a request's own instructions take, besides the system prompt. */
+const INSTRUCTIONS = 600;
+/** The least document text a suggestion is worth asking for. */
+const MIN_TEXT = 400;
+
 /** How much of the document a prompt of `promptChars` characters can carry, after the instructions. */
 export function textRoom(promptChars: number): number {
-  return Math.max(400, promptChars - 600);
+  return Math.max(MIN_TEXT, promptChars - INSTRUCTIONS);
+}
+
+/** The most system prompt a prompt of `promptChars` characters can carry and still hold the least document text. */
+export function systemFits(promptChars: number): number {
+  return Math.max(0, promptChars - INSTRUCTIONS - MIN_TEXT - 2);
 }
 
 /** Characters the person's system prompt adds in front of the writing rules: the document gets what's left. */

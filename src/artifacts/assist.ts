@@ -1,8 +1,8 @@
 import { allowances, budgetScale, contextCap } from '../llm/budget';
 import { caps, engine, generate, generating, loadedModel, type GenerationResult } from '../llm/engine';
 import type { ChatTurn, GenerationOptions } from '../llm/protocol';
-import { systemPromptFor } from '../chat/active-prompt';
-import { buildRequest, checkOutput, systemChars, cleanOutput, joinContinuation, textRoom, type WriteAction, type WriteContext } from './suggest';
+import { systemPromptFor, systemRoom } from '../chat/active-prompt';
+import { buildRequest, checkOutput, systemChars, systemFits, cleanOutput, joinContinuation, textRoom, type WriteAction, type WriteContext } from './suggest';
 
 export type SuggestResult =
   | { kind: 'ok'; text: string; inline: boolean }
@@ -36,11 +36,10 @@ export async function suggest(action: WriteAction, ctx: WriteContext, run: Gener
   const own = new AbortController();
   current?.abort();
   current = own;
-  const system = systemPromptFor('writing');
   try {
     for (const narrow of [false, true]) {
       // The reply a request wants depends on the whole selection, so size it before any cut.
-      const probe = buildRequest(action, ctx, Infinity, narrow, system);
+      const probe = buildRequest(action, ctx, Infinity, narrow);
       const { prompt, reply } = allowances({
         contextLimit: state.contextLimit,
         cap: contextCap(caps.value, state.backend),
@@ -50,6 +49,8 @@ export async function suggest(action: WriteAction, ctx: WriteContext, run: Gener
       // About three characters a token, as for retrieved passages. A rewrite replaces the whole
       // selection, so the model must read all of it: a selection that doesn't fit isn't sent.
       const chars = prompt * 3;
+      // The person's system prompt, as much of it as leaves the document room (see systemPromptFor).
+      const system = systemPromptFor('writing', { maxChars: Math.min(systemRoom(prompt), systemFits(chars)) });
       if ((action === 'rewrite' || action === 'shorten') && ctx.selected.trim().length > textRoom(chars - systemChars(system))) return { kind: 'too-long' };
       const req = buildRequest(action, ctx, chars, narrow, system);
       const maxNewTokens = Math.min(req.maxNewTokens, reply);

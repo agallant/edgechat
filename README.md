@@ -139,9 +139,12 @@ and open http://localhost:4173/edgechat/.
   in [`docs/artifacts.md`](docs/artifacts.md).
 - The system prompt is a template (`src/chat/system-prompt.ts`) filled in per request. It stays
   under about 200 tokens because it's read with every message; instructions about a source go
-  in the user turn with that source, where small models follow them best. Writing help sends
-  the prompt filled in for writing, then fixed formatting rules its checks depend on, which stay
-  even when the prompt is off; the document gets the room the prompt leaves.
+  in the user turn with that source, where small models follow them best. It may use at most a
+  fifth of the model's prompt on the device: past that it gets the short wording, or is left
+  out of that request (Settings says so), so a cut-down budget or a long custom prompt can't
+  push out the question, its sources or a document. Writing help sends the prompt filled in for
+  writing, then fixed formatting rules its checks depend on, which stay even when the prompt is
+  off; the document gets the room the prompt leaves.
 - Long chats are trimmed to fit the model's context, oldest question-and-answer pairs first. The
   system prompt and your latest message are always kept whole, so a single very long message can
   still exceed a small model's context.

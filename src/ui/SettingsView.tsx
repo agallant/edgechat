@@ -1,8 +1,8 @@
 import { useState } from 'preact/hooks';
 import { exportArtifacts, importBackup } from '../artifacts/artifacts';
 import { reduced, resetBudget } from '../llm/budget';
-import { systemPromptFor } from '../chat/active-prompt';
-import { announceImport, exportChats, loadConversations, removeAllConversations } from '../chat/session';
+import { systemPromptFor, systemRoom } from '../chat/active-prompt';
+import { announceImport, budget, exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
 import { exportNotes, importNotes } from '../notes/notes';
 import { parseNotes } from '../notes/store';
@@ -140,12 +140,7 @@ export function SettingsView() {
           today’s date, whether you’re chatting or writing a document, and the sources and smart answers turned on
           below. Keep it short: small models follow a few plain sentences best, and it’s read with every message.
         </p>
-        {s.systemPromptOn && (
-          <details class="prompt-preview">
-            <summary>What the model reads in a chat</summary>
-            <pre>{systemPromptFor('chat') || '(nothing)'}</pre>
-          </details>
-        )}
+        {s.systemPromptOn && <PromptPreview />}
         {s.systemPrompt !== DEFAULT_SYSTEM_PROMPT && (
           <button type="button" class="link-btn" onClick={() => updateSettings({ systemPrompt: DEFAULT_SYSTEM_PROMPT, systemPromptOn: true })}>
             Reset to default
@@ -286,5 +281,28 @@ function PromptSizes() {
         Back to full size
       </button>
     </div>
+  );
+}
+
+/**
+ * The system prompt as the model reads it in a chat. With a model loaded, it's what fits that
+ * model on this device; when that isn't the whole prompt, say so.
+ */
+function PromptPreview() {
+  const whole = systemPromptFor('chat');
+  const room = budget().prompt;
+  const sent = room ? systemPromptFor('chat', { maxChars: systemRoom(room) }) : whole;
+  return (
+    <details class="prompt-preview">
+      <summary>What the model reads in a chat</summary>
+      {sent !== whole && (
+        <p class="hint" role="status">
+          {sent
+            ? 'The loaded model has room for only a shorter version of this on this device, so it gets the one below.'
+            : 'The loaded model has no room for this on this device, so it gets no system prompt. Shorten it to use one.'}
+        </p>
+      )}
+      <pre>{sent || '(nothing)'}</pre>
+    </details>
   );
 }

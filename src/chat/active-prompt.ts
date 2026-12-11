@@ -3,11 +3,29 @@ import { loadedModel } from '../llm/engine';
 import { settings } from '../settings';
 import { renderSystemPrompt, type PromptTask } from './system-prompt';
 
-/** The system prompt for `task` as the person set it up, for the loaded model; '' when it's off. */
-export function systemPromptFor(task: PromptTask, now = new Date()): string {
+/** The share of a prompt the system prompt may use: the question, sources or document need the rest. */
+const SHARE = 0.2;
+
+/** Characters of system prompt a prompt of `promptTokens` has room for (about three a token). */
+export function systemRoom(promptTokens: number): number {
+  return Math.floor(promptTokens * 3 * SHARE);
+}
+
+/**
+ * The system prompt for `task` as the person set it up, for the loaded model; '' when it's off.
+ * Given `maxChars`, a prompt longer than that gets the short wording, and is left out of this
+ * request when even that doesn't fit: a device whose budget was cut after crashes, or a very
+ * long custom prompt, mustn't push the question or the document out of what the model can read.
+ */
+export function systemPromptFor(task: PromptTask, opts: { maxChars?: number; now?: Date } = {}): string {
   const s = settings.value;
   if (!s.systemPromptOn) return '';
-  return renderSystemPrompt(s.systemPrompt, { task, tools: s.tools, date: now, tiny: isTinyModel(loadedModel.value?.params) });
+  const env = { task, tools: s.tools, date: opts.now ?? new Date(), tiny: isTinyModel(loadedModel.value?.params) };
+  const full = renderSystemPrompt(s.systemPrompt, env);
+  const max = opts.maxChars ?? Infinity;
+  if (full.length <= max) return full;
+  const short = env.tiny ? full : renderSystemPrompt(s.systemPrompt, { ...env, tiny: true });
+  return short.length <= max ? short : '';
 }
 
 /** Under half a billion parameters: the shortest wording. Unknown size counts as not tiny. */

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { buildRequest, WRITING_RULES, type WriteContext } from '../src/artifacts/suggest';
+import { systemPromptFor, systemRoom } from '../src/chat/active-prompt';
 import { DEFAULT_SYSTEM_PROMPT, PREVIOUS_DEFAULTS, renderSystemPrompt, type PromptEnv } from '../src/chat/system-prompt';
 import { DEFAULT_TOOLS } from '../src/onebox/router';
-import { DEFAULTS, parseSettings } from '../src/settings';
+import { DEFAULTS, parseSettings, settings } from '../src/settings';
 
 const date = new Date(2026, 11, 10);
 const env = (over: Partial<PromptEnv> = {}): PromptEnv => ({ task: 'chat', tools: { ...DEFAULT_TOOLS }, date, ...over });
@@ -57,6 +58,27 @@ describe('renderSystemPrompt', () => {
     expect(renderSystemPrompt('Talk like a pirate. {name} {date}', env())).toMatch(/^Talk like a pirate\. \{name\} .*2026/);
     expect(renderSystemPrompt('', env())).toBe('');
     expect(renderSystemPrompt('{resources}', env({ task: 'writing', tiny: true }))).toBe('');
+  });
+});
+
+describe('systemPromptFor', () => {
+  it('fits the room it is given: whole, then the short wording, then nothing', () => {
+    settings.value = { ...DEFAULTS };
+    const full = systemPromptFor('chat', { now: date });
+    expect(full).toContain('The app answers');
+    const short = systemPromptFor('chat', { now: date, maxChars: full.length - 1 });
+    expect(short.length).toBeLessThan(full.length);
+    expect(short).toContain('Answer clearly and briefly.');
+    expect(systemPromptFor('chat', { now: date, maxChars: 100 })).toBe('');
+    // A 2,048-token prompt holds the whole default; the 384-token floor holds none of it.
+    expect(full.length).toBeLessThanOrEqual(systemRoom(2048));
+    expect(systemPromptFor('chat', { now: date, maxChars: systemRoom(384) })).toBe('');
+  });
+
+  it('is empty when turned off', () => {
+    settings.value = { ...DEFAULTS, systemPromptOn: false };
+    expect(systemPromptFor('chat')).toBe('');
+    settings.value = { ...DEFAULTS };
   });
 });
 
