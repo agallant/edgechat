@@ -7,6 +7,7 @@ import { downloaded, refreshLibrary } from '../llm/library';
 import { settings } from '../settings';
 import { tidyCollections } from '../zim/collections';
 import { ArticleView } from './ArticleView';
+import { ArtifactsView } from './ArtifactsView';
 import { ChatView } from './ChatView';
 import { KnowledgeView } from './KnowledgeView';
 import { ModelsView } from './ModelsView';
@@ -54,6 +55,8 @@ export function App() {
           <ArticleView />
         ) : v === 'settings' ? (
           <SettingsView />
+        ) : v === 'artifacts' ? (
+          <ArtifactsView />
         ) : (
           <ChatView />
         )}

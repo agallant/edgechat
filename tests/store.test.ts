@@ -67,6 +67,9 @@ describe('conversation store', () => {
       card: { label: 'L', headline: 'H' },
     });
     expect(out?.messages[1]?.meta).toBeUndefined();
+    const weather = { ...c.messages[0], id: 'm5', role: 'assistant', meta: { tool: 'weather', card: { label: 'W', headline: '5°', note: 'Not this one?' } } };
+    const [noted] = parseExport({ app: 'edgechat', conversations: [{ ...c, messages: [weather] }] });
+    expect(noted?.messages[0]?.meta?.card?.note).toBe('Not this one?');
     const fromNotes = { ...c.messages[0], id: 'm4', role: 'assistant', meta: { tool: 'notes', sources: [{ title: 'Trip', url: '#notes' }] } };
     const [kept] = parseExport({ app: 'edgechat', conversations: [{ ...c, messages: [fromNotes] }] });
     expect(kept?.messages[0]?.meta).toEqual(fromNotes.meta);

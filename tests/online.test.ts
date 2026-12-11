@@ -200,6 +200,149 @@ describe('weather', () => {
     expect((await geocode('Springfield, Tennessee, United States (36.10, -86.80)'))?.latitude).toBe(36.1);
   });
 
+  // Open-Meteo matches a name or a postal code, never "name plus region": "vancouver wa" finds nothing.
+  const us = (name: string, admin1: string, latitude: number, population?: number) => ({
+    name, latitude, longitude: -100, country: 'United States', country_code: 'US', admin1, ...(population ? { population } : {}),
+  });
+  const PLACES: Record<string, unknown[]> = {
+    vancouver: [
+      { name: 'Vancouver', latitude: 49.25, longitude: -123.1, country: 'Canada', country_code: 'CA', admin1: 'British Columbia', population: 662248 },
+      us('Vancouver', 'Washington', 45.64, 196442),
+    ],
+    portland: [us('Portland', 'Oregon', 45.5, 652503), us('Portland', 'Maine', 43.66, 66881), us('Portland', 'Indiana', 40.4, 6186)],
+    '98682': [us('Vancouver', 'Washington', 45.64, 196442)],
+    '20500': [
+      us('Washington D.C.', 'District of Columbia', 38.9, 689545),
+      { name: 'Arrasate', latitude: 43.06, longitude: -2.49, country: 'Spain', country_code: 'ES', admin1: 'Basque Country' },
+    ],
+    sw1a: [{ name: 'Westminster Abbey', latitude: 51.5, longitude: -0.13, country: 'United Kingdom', country_code: 'GB', admin1: 'England' }],
+    '8001': [
+      { name: 'Cape Town', latitude: -33.9, longitude: 18.4, country: 'South Africa', country_code: 'ZA', admin1: 'Western Cape' },
+      { name: 'Zurich', latitude: 47.37, longitude: 8.54, country: 'Switzerland', country_code: 'CH', admin1: 'Zurich' },
+      { name: 'Somewhere', latitude: -33.8, longitude: 18.5, country: 'South Africa', country_code: 'ZA', admin1: 'Western Cape' },
+    ],
+    london: [
+      { name: 'London', latitude: 51.5, longitude: -0.1, country: 'United Kingdom', country_code: 'GB', admin1: 'England', population: 8961989 },
+      { name: 'London', latitude: 42.98, longitude: -81.2, country: 'Canada', country_code: 'CA', admin1: 'Ontario', population: 422324 },
+    ],
+    washington: [us('Washington D.C.', 'District of Columbia', 38.9, 689545), us('Washington', 'Pennsylvania', 40.2, 13497)],
+    'new york': [us('New York', 'New York', 40.7, 8804190)],
+    // The place search matches the start of a name: "East" finds Easton.
+    east: [us('Easton', 'Washington', 47.2), us('Easton', 'Pennsylvania', 40.7, 27000)],
+    'east washington': [us('East Washington', 'Pennsylvania', 40.17)],
+    charlottetown: [{ name: 'Charlottetown', latitude: 46.24, longitude: -63.13, country: 'Canada', country_code: 'CA', admin1: 'Prince Edward Island' }],
+  };
+  const geocoder = () =>
+    mockFetch({
+      'geocoding-api': (url: string) => Response.json({ results: PLACES[new URL(url).searchParams.get('name')?.toLowerCase() ?? ''] }),
+    });
+
+  it('takes a state or region after the name, with or without a comma', async () => {
+    geocoder();
+    for (const asked of ['vancouver wa', 'Vancouver Washington', 'vancouver, wa', 'Vancouver WA.']) {
+      expect((await geocode(asked))?.latitude, asked).toBe(45.64);
+    }
+    expect((await geocode('portland maine'))?.latitude).toBe(43.66);
+    expect((await geocode('portland me'))?.latitude).toBe(43.66);
+    expect((await geocode('washington dc'))?.latitude).toBe(38.9);
+    // A last word that isn't a state is tried as one only when the whole name finds nothing.
+    expect((await geocode('london ontario'))?.latitude).toBe(42.98);
+    expect((await geocode('new york'))?.latitude).toBe(40.7);
+    expect(await geocode('vancouver texas')).toBeNull();
+    // A Canadian province by its abbreviation or name.
+    for (const asked of ['vancouver bc', 'Vancouver, BC', 'vancouver british columbia']) {
+      expect((await geocode(asked))?.latitude, asked).toBe(49.25);
+    }
+    // Three-word region names are taken whole.
+    expect((await geocode('Charlottetown Prince Edward Island'))?.latitude).toBe(46.24);
+  });
+
+  it('searches within the country when a small place ranks past the first results', async () => {
+    const pei = { name: 'Georgetown', latitude: 46.18, longitude: -62.53, country: 'Canada', country_code: 'CA', admin1: 'Prince Edward Island' };
+    const guyana = { name: 'Georgetown', latitude: 6.8, longitude: -58.16, country: 'Guyana', country_code: 'GY', admin1: 'Demerara-Mahaica' };
+    const calls = mockFetch({
+      'geocoding-api': (url: string) =>
+        Response.json({ results: new URL(url).searchParams.get('countryCode') === 'CA' ? [pei] : [guyana] }),
+    });
+    expect((await geocode('Georgetown Prince Edward Island'))?.latitude).toBe(46.18);
+    expect(calls.at(-1)).toContain('countryCode=CA');
+    // No retry when the region names no country.
+    const before = calls.length;
+    expect(await geocode('Georgetown, Narnia')).toBeNull();
+    expect(calls.length - before).toBe(1);
+  });
+
+  it('prefers a place with the whole name to a fuzzy match on the split', async () => {
+    geocoder();
+    expect((await geocode('east washington'))?.latitude).toBe(40.17);
+  });
+
+  it('searches only the US for a ZIP+4', async () => {
+    const calls = mockFetch({
+      'geocoding-api': (url: string) =>
+        Response.json({
+          results: new URL(url).searchParams.get('countryCode') === 'US'
+            ? [us('Floral Park', 'New York', 40.72)]
+            : [{ name: 'Cádiz', latitude: 36.5, longitude: -6.3, country: 'Spain', country_code: 'ES', admin1: 'Andalusia' }],
+        }),
+    });
+    expect((await geocode('11001-1234'))?.latitude).toBe(40.72);
+    expect(calls.at(-1)).toContain('countryCode=US');
+    // Five digits alone may be a postcode anywhere.
+    expect((await geocode('11001'))?.latitude).toBe(36.5);
+    expect(calls.at(-1)).not.toContain('countryCode');
+  });
+
+  it('finds a place by postal code', async () => {
+    geocoder();
+    for (const q of ['weather in 98682', '98682 weather', 'weather 98682', "what's the forecast for 98682 tomorrow?"]) {
+      expect(detectWeather(q)?.place, q).toBe('98682');
+    }
+    expect(detectWeather('weather in sw1a 1aa')?.place).toBe('sw1a 1aa');
+    expect(detectWeather('weather in V6B 1A1')?.place).toBe('v6b 1a1');
+    // Not a postal code: no place, so the device's location is asked for.
+    expect(detectWeather('weather in 3 days')?.place ?? null).toBeNull();
+    expect((await geocode('98682'))?.name).toBe('Vancouver, Washington, United States');
+    // The search knows a ZIP+4 by its five digits, and a full UK code by its first half.
+    const zip4 = await geocode('20500-0001');
+    expect(zip4?.latitude).toBe(38.9);
+    // A ZIP+4 is American; the same five digits alone may be meant elsewhere.
+    expect(zip4?.also).toBeUndefined();
+    expect((await geocode('20500'))?.also).toHaveLength(1);
+    expect((await geocode('sw1a 1aa'))?.latitude).toBe(51.5);
+    expect((await geocode('SW1A1AA'))?.latitude).toBe(51.5);
+    // A number used as a postal code in several countries: the others are named.
+    expect((await geocode('8001'))?.also).toEqual([{ label: 'Zurich, Switzerland', ask: 'Zurich, Switzerland' }]);
+    // Canadian codes aren't in the search: say so rather than "no such place".
+    expect(await geocode('v6b 1a1')).toBeNull();
+    expect((await getWeather({ place: 'v6b 1a1', day: 'now' })).markdown).toContain('Canadian postal codes');
+  });
+
+  it('names other sizeable places with the same name', async () => {
+    geocoder();
+    const portland = await geocode('portland');
+    expect(portland?.latitude).toBe(45.5);
+    // Indiana's Portland is too small to be the one meant.
+    expect(portland?.also).toEqual([{ label: 'Portland, Maine, United States', ask: 'Portland, ME' }]);
+    expect((await geocode('vancouver'))?.also).toEqual([{ label: 'Vancouver, Washington, United States', ask: 'Vancouver, WA' }]);
+    // Asked with a state, or by postal code: no doubt left.
+    expect((await geocode('portland, or'))?.also).toBeUndefined();
+    expect((await geocode('98682'))?.also).toBeUndefined();
+
+    mockFetch({
+      'geocoding-api': (url: string) => Response.json({ results: PLACES[new URL(url).searchParams.get('name') ?? ''] }),
+      'api.open-meteo.com': {
+        current: { temperature_2m: 5, apparent_temperature: 3, relative_humidity_2m: 70, wind_speed_10m: 8, weather_code: 0 },
+        current_units: { temperature_2m: '°C', wind_speed_10m: 'km/h' },
+        daily: { time: ['2026-12-08'], weather_code: [0], temperature_2m_max: [9], temperature_2m_min: [1], precipitation_probability_max: [0] },
+      },
+    });
+    const answer = await getWeather({ place: 'portland', day: 'now' });
+    const note = `Not this one? There's also Portland, Maine, United States: ask for "weather in Portland, ME".`;
+    expect(answer.card?.note).toBe(note);
+    expect(answer.markdown).toContain(note);
+  });
+
   it('says so when a place is unknown', async () => {
     mockFetch({ 'geocoding-api': { results: [] } });
     const a = await getWeather({ place: 'nowhereville', day: 'now' });

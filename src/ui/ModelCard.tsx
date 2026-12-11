@@ -6,7 +6,7 @@ import { downloaded, refreshLibrary, removeModel } from '../llm/library';
 import { settings, updateSettings } from '../settings';
 import { DownloadIcon, TrashIcon } from './icons';
 
-const FIT_LABEL = { good: 'Runs well here', heavy: 'May be slow here', unsupported: "Won't run here" } as const;
+const FIT_LABEL = { good: 'Runs well here', heavy: 'Heavy for this device', unsupported: "Won't run here" } as const;
 
 export async function useModel(id: string): Promise<void> {
   updateSettings({ lastModelId: id });
