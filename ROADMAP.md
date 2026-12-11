@@ -13,10 +13,8 @@ for rather than trying to detect the limit.
 - ~~A prompt budget per device and model~~ (done): the prompt is capped by device and backend,
   source passages are shortened to fit, and a reply cut off by a crash lowers the cap for that
   model on that device.
-- **Free the notes model when it isn't in use**: notes search runs its embedding model in a
-  second worker, separate from the chat model (a question waits at most two seconds for it before
-  searching by keywords). Stop that worker after a minute or so without use, so its runtime and
-  model aren't held in memory next to the chat model.
+- ~~Free the notes model when it isn't in use~~ (done): the notes worker stops after a minute
+  without searching or indexing, and starts again from the cached model when needed.
 
 Checked on real devices by the owner: long chats and Wikipedia answers on iPad and iPhone.
 
