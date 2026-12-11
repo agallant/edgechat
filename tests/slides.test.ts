@@ -17,6 +17,13 @@ describe('slide decks', () => {
     expect(countSlides('Title\n---\n\ntext')).toBe(1);
     expect(countSlides('a\n\n***\n\nb\n\n___\n\nc')).toBe(3);
     expect(countSlides('~~~\n---\n~~~')).toBe(1);
+    // A rule right after a heading or a line of text is a break, except a --- under text.
+    expect(countSlides('# A\n---\n## B')).toBe(2);
+    expect(countSlides('a\n***\nb')).toBe(2);
+    expect(countSlides('- item\n---\nb')).toBe(2);
+    // Rules inside a comment are not breaks.
+    expect(countSlides('<!--\n\n---\n\n-->\nx')).toBe(1);
+    expect(countSlides('a <!-- note -->\n\n---\n\nb')).toBe(2);
   });
 
   it('splits front matter off', () => {
@@ -47,6 +54,14 @@ describe('stripComments', () => {
 });
 
 describe('slides from a document', () => {
+  it('keeps comments inside code blocks and drops them elsewhere', () => {
+    const deck = docToSlides('T', '# One\n\n```html\n<!-- example -->\n```\n\n<!-- _class: invert -->\n\nText <!-- hidden --> here.\n');
+    expect(deck).toContain('```html\n<!-- example -->\n```');
+    expect(deck).not.toContain('invert');
+    expect(deck).not.toContain('hidden');
+    expect(deck).toContain('Text here.');
+  });
+
   const doc = `Intro sentence here. More intro.
 
 # Getting there

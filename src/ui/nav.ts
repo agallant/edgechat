@@ -116,6 +116,17 @@ function stayOnDocument(): void {
 }
 
 /** Open an artifact in the editor; Back returns to the list. */
+/**
+ * Whether nothing has navigated since this was called: work that opens what it made when it's
+ * done checks it first, so a tap elsewhere in the meantime isn't overridden.
+ */
+export function stillHere(): () => boolean {
+  const n = navSeq;
+  const v = view.value;
+  const a = openArtifactId.value;
+  return () => n === navSeq && view.value === v && openArtifactId.value === a;
+}
+
 export function openArtifact(id: string): void {
   sidebarOpen.value = false;
   navSeq++;

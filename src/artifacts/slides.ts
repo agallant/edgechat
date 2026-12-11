@@ -17,26 +17,50 @@ export function splitFrontMatter(md: string): { front: string; body: string } {
 }
 
 /**
- * How many slides a deck has: one more than its slide breaks. A break is a rule (`---`, `***`,
- * `___`) on a line of its own, after a blank line, outside code blocks. (A `---` right under a
- * line of text underlines a heading instead.)
+ * How many slides a deck has, without loading the renderer: one more than its slide breaks.
+ * A break is a rule (`---`, `***`, `___`) on a line of its own, outside code blocks and HTML
+ * comments, unless it's a `---` right under a line of paragraph text, which underlines a heading.
+ * It follows Marpit for decks written the usual way; the slide screens prefer the renderer's
+ * count once it has loaded.
  */
 export function countSlides(deck: string): number {
   const { body } = splitFrontMatter(deck);
   let n = 1;
   let fence = '';
-  let prevBlank = true;
+  let comment = false;
+  /** The line before was paragraph text that a `---` would underline. */
+  let prevText = false;
   for (const line of body.split(/\r?\n/)) {
+    if (comment) {
+      if (line.includes('-->')) comment = false;
+      prevText = false;
+      continue;
+    }
     const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
       const mark = f?.[1];
       if (f && mark && mark[0] === fence[0] && mark.length >= fence.length && !/\S/.test(line.slice(f[0].length))) fence = '';
-    } else if (f?.[1]) {
-      fence = f[1];
-    } else if (prevBlank && /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
-      n++;
+      prevText = false;
+      continue;
     }
-    prevBlank = !line.trim();
+    if (f?.[1]) {
+      fence = f[1];
+      prevText = false;
+      continue;
+    }
+    const open = line.lastIndexOf('<!--');
+    if (open >= 0 && !line.includes('-->', open + 4)) {
+      comment = true;
+      prevText = false;
+      continue;
+    }
+    const rule = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line);
+    if (rule && !(prevText && /^\s{0,3}-+\s*$/.test(line))) n++;
+    prevText =
+      !rule &&
+      /\S/.test(line) &&
+      !/^\s{0,3}(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d{1,9}[.)]\s|<!--)/.test(line) &&
+      !/^\s{4}/.test(line);
   }
   return n;
 }

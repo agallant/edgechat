@@ -80,14 +80,20 @@ export async function exportArtifacts(): Promise<ArtifactExport[] | null> {
   }
 }
 
-/** Add the artifacts in a backup file's `artifacts` field; returns how many were added or updated. */
-export async function importBackup(value: unknown): Promise<number> {
-  const added = await importArtifacts(parseArtifacts(value));
+/**
+ * Add the artifacts in a backup file's `artifacts` field. Returns how many were added or updated,
+ * and how many it couldn't read (damaged, or of a kind this version doesn't know), so the restore
+ * can say so rather than drop them silently.
+ */
+export async function importBackup(value: unknown): Promise<{ added: number; skipped: number }> {
+  const items = parseArtifacts(value);
+  const skipped = Array.isArray(value) ? value.length - items.length : 0;
+  const added = await importArtifacts(items);
   if (added) {
     await loadArtifacts();
     announce();
   }
-  return added;
+  return { added, skipped };
 }
 
 export { getArtifact };

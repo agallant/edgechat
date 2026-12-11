@@ -1823,6 +1823,17 @@ a {
 .presenter-bar .btn {
   min-width: 44px;
   min-height: 44px;
+  /* Light text on the black presenter, which the page's light buttons would hide. */
+  background: #222;
+  border-color: #555;
+  color: #fff;
+}
+.presenter-bar .btn[aria-pressed='true'] {
+  background: #fff;
+  color: #000;
+}
+.presenter-bar .btn:disabled {
+  color: #999;
 }
 .artifact-link .note-title {
   display: flex;
@@ -1832,6 +1843,7 @@ a {
 .artifact-link .note-title svg {
   flex: none;
   color: var(--text-soft);
+}
 
 /* Settings: the system prompt as the model reads it. */
 .prompt-preview {

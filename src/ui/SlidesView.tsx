@@ -17,7 +17,8 @@ export function SlidesView({ id }: { id: string }) {
   const [pane, setPane] = useState<'edit' | 'preview'>('edit');
   const [marp, setMarp] = useState<Marp | null>(null);
   const [deck, setDeck] = useState<RenderedDeck | null>(null);
-  const [presenting, setPresenting] = useState<number | null>(null);
+  /** The deck being presented, rendered when Present was pressed, and the slide to start on. */
+  const [presenting, setPresenting] = useState<{ deck: RenderedDeck; start: number } | null>(null);
   const preview = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLTextAreaElement>(null);
 
@@ -63,7 +64,8 @@ export function SlidesView({ id }: { id: string }) {
   }
 
   const current = () => latest.current ?? doc;
-  const count = countSlides(current().content);
+  // The renderer's own count once it has drawn the deck; until then, the same rules read from the text.
+  const count = deck ? Math.max(1, deck.notes.length) : countSlides(current().content);
 
   const exportAs = (kind: 'md' | 'html' | 'pdf') => {
     const a = current();
@@ -75,14 +77,28 @@ export function SlidesView({ id }: { id: string }) {
   };
 
   const present = () => {
+    if (!marp) return;
+    // What's in the editor now, not the last render, which can be a moment behind.
+    let shown: RenderedDeck;
+    try {
+      shown = marp.renderDeck(current().content);
+    } catch {
+      if (!deck) return;
+      shown = deck;
+    }
+    const total = Math.max(1, shown.notes.length);
     // From the slide the cursor is on, when editing.
     const t = text.current;
     let from = 0;
     if (t && pane === 'edit') {
       const before = t.value.slice(0, t.selectionStart);
-      from = Math.max(0, countSlides(before) - 1);
+      try {
+        from = marp.renderDeck(before).notes.length - 1;
+      } catch {
+        from = countSlides(before) - 1;
+      }
     }
-    setPresenting(Math.min(from, count - 1));
+    setPresenting({ deck: shown, start: Math.min(Math.max(0, from), total - 1) });
   };
 
   return (
@@ -146,8 +162,8 @@ export function SlidesView({ id }: { id: string }) {
         </div>
         <div class="slides-preview" ref={preview} aria-label="Slides preview" role="region" />
       </div>
-      {presenting !== null && marp && deck && (
-        <Presenter marp={marp} deck={deck} start={presenting} onClose={() => setPresenting(null)} />
+      {presenting && marp && (
+        <Presenter marp={marp} deck={presenting.deck} start={presenting.start} onClose={() => setPresenting(null)} />
       )}
     </div>
   );
@@ -164,6 +180,7 @@ function Presenter({ marp, deck, start, onClose }: { marp: Marp; deck: RenderedD
 
   useEffect(() => {
     if (!host.current) return;
+    host.current.classList.add('present');
     slides.current = marp.mountDeck(host.current, deck);
     const off = marp.guardLinks(host.current);
     box.current?.focus();
@@ -197,6 +214,8 @@ function Presenter({ marp, deck, start, onClose }: { marp: Marp; deck: RenderedD
       aria-modal="true"
       aria-label={`Slide ${i + 1} of ${total}`}
       onKeyDown={(e) => {
+        // Enter and Space on a control press that control.
+        if ((e.key === 'Enter' || e.key === ' ') && (e.target as Element).closest('button')) return;
         if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) go(1);
         else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) go(-1);
         else if (e.key === 'Home') setI(0);

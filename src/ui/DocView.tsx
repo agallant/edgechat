@@ -4,7 +4,7 @@ import { downloadText, fileName, htmlPage, safeHref } from '../artifacts/export'
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
-import { closeArtifact, openArtifact } from './nav';
+import { closeArtifact, openArtifact, stillHere } from './nav';
 import type { Anchor, DocEditor, Format } from './artifacts/milkdown';
 import { WriteHelp, type WriteTarget } from './WriteHelp';
 
@@ -168,12 +168,14 @@ export function DocView({ id }: { id: string }) {
   /** A new deck from this document's headings, built by code; the document stays as it is. */
   const makeSlides = async () => {
     // Only from a saved document: a failed save keeps it open with its draft.
+    const here = stillHere();
     if (!(await flush())) return;
     const a = current();
     try {
       const { docToSlides } = await import('../artifacts/slides-from-doc');
       const deck = await createDoc(a.title, docToSlides(a.title, a.content), 'slides');
-      openArtifact(deck.id);
+      // Left for somewhere else meanwhile: the deck is in the list, and that move stands.
+      if (here()) openArtifact(deck.id);
     } catch {
       setMessage("Couldn't make slides on this device.");
     }

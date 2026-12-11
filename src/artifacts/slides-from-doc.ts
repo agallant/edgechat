@@ -6,7 +6,8 @@ import MarkdownIt from 'markdown-it';
 import type Token from 'markdown-it/lib/token.mjs';
 import { FRONT_MATTER, oneLine, stripComments } from './slides';
 
-const md = new MarkdownIt({ html: false });
+// With HTML on, a comment is its own token, so it can be dropped without touching code blocks.
+const md = new MarkdownIt({ html: true });
 
 const MAX_BULLETS = 6;
 const MAX_BULLET_CHARS = 140;
@@ -34,19 +35,19 @@ function source(lines: string[], open: Token): string {
 
 /** Inline Markdown of an inline token, with links and emphasis kept but line breaks flattened. */
 function inlineText(t: Token | undefined): string {
-  return oneLine(t?.content ?? '');
+  return oneLine(stripComments(t?.content ?? ''));
 }
 
 /**
  * Slides from a document, built by code, not the model: a title slide, then one slide per
  * section heading (levels 1 and 2), each with up to six bullets taken from its lists (top level)
  * and the first sentence of each paragraph, plus short code blocks, tables and images. Rules and
- * HTML comments in the document are dropped, since in Marp they'd split slides or set directives.
+ * HTML comments in the document are dropped, since in Marp they'd split slides or set directives;
+ * code blocks are copied as they are, since Marp reads no directives there.
  */
 export function docToSlides(title: string, markdown: string): string {
-  const src = stripComments(markdown);
-  const lines = src.split('\n');
-  const tokens = md.parse(src, {});
+  const lines = markdown.split('\n');
+  const tokens = md.parse(markdown, {});
   const intro: Section = { heading: '', bullets: [], blocks: [] };
   const sections: Section[] = [];
   let cur = intro;
@@ -69,7 +70,7 @@ export function docToSlides(title: string, markdown: string): string {
     if (t.type === 'paragraph_open') {
       const inline = tokens[i + 1];
       const image = inline?.children?.length === 1 && inline.children[0]?.type === 'image';
-      if (image) cur.blocks.push(source(lines, t));
+      if (image) cur.blocks.push(stripComments(source(lines, t)));
       else if (depth === 1) {
         // The first paragraph of a top-level list item.
         if (tokens[i - 1]?.type === 'list_item_open') cur.bullets.push(firstSentence(inlineText(inline)));
@@ -80,12 +81,18 @@ export function docToSlides(title: string, markdown: string): string {
       i += 2;
       continue;
     }
+    if (t.type === 'html_block') {
+      // Comments are dropped; other raw HTML counts as text, as the document shows it.
+      const text = firstSentence(stripComments(t.content));
+      if (depth === 0 && text) cur.bullets.push(text);
+      continue;
+    }
     if (depth === 0 && (t.type === 'fence' || t.type === 'code_block')) {
       if (t.content.split('\n').length - 1 <= MAX_CODE_LINES) cur.blocks.push(source(lines, t));
       continue;
     }
     if (depth === 0 && t.type === 'table_open') {
-      const block = source(lines, t);
+      const block = stripComments(source(lines, t));
       if (block.split('\n').length <= 8) cur.blocks.push(block);
     }
   }

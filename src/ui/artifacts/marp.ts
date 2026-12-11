@@ -84,8 +84,10 @@ const HOST_CSS = `
 :host { display: block; }
 .marpit { display: flex; flex-direction: column; gap: 16px; }
 .marpit > svg { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
-:host(.present) .marpit { height: 100%; align-items: center; justify-content: center; }
-:host(.present) .marpit > svg { width: min(100%, calc(100dvh * 16 / 9)); max-height: 100%; border-radius: 0; box-shadow: none; }
+:host(.present) { height: 100%; }
+:host(.present) .marpit { height: 100%; }
+/* The slide fills the space above the controls; its viewBox keeps the shape, letterboxed. */
+:host(.present) .marpit > svg { width: 100%; height: 100%; border-radius: 0; box-shadow: none; }
 `;
 
 function sheet(css: string): CSSStyleSheet | null {

@@ -5,7 +5,7 @@ import { excerpt, type Artifact, type ArtifactKind } from '../artifacts/store';
 import { DocView } from './DocView';
 import { DocIcon, PlusIcon, SlidesIcon } from './icons';
 import { SlidesView } from './SlidesView';
-import { openArtifact, openArtifactId } from './nav';
+import { openArtifact, openArtifactId, stillHere } from './nav';
 import { Page } from './Page';
 
 function when(t: number): string {
@@ -57,9 +57,10 @@ function ArtifactList() {
 
   const create = async (kind: ArtifactKind) => {
     setError('');
+    const here = stillHere();
     try {
       const a = kind === 'slides' ? await createDoc('Untitled slides', newSlidesContent('Title'), 'slides') : await createDoc();
-      openArtifact(a.id);
+      if (here()) openArtifact(a.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create it.');
     }
