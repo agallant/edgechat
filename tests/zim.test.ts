@@ -208,6 +208,17 @@ describe('layouts libzim writes today', () => {
     await expect(ZimArchive.open(memorySource(bytes))).rejects.toThrow(/damaged/);
   });
 
+  it('takes a MIME type of 4096 bytes and rejects one of 4097, wherever the chunks fall', async () => {
+    // The list starts at byte 80 and is read in 4 KB chunks; a short type first moves the
+    // long one's end across a chunk boundary.
+    for (const lead of [[], ['a/b'], ['a/'.padEnd(4093, 'x')]]) {
+      const ok = buildZim(library(true), { mimesBefore: [...lead, 'y'.repeat(4096)] });
+      expect((await (await ZimArchive.open(memorySource(ok))).findByPath('Water'))?.mime).toBe('text/html');
+      const bad = buildZim(library(true), { mimesBefore: [...lead, 'y'.repeat(4097)] });
+      await expect(ZimArchive.open(memorySource(bad))).rejects.toThrow(/damaged/);
+    }
+  });
+
   it('rejects a MIME type too long to be real, without reading on', async () => {
     const bytes = buildZim(library(true), { mimesBefore: ['x'.repeat(200_000)] });
     let reads = 0;

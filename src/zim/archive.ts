@@ -441,6 +441,7 @@ async function readMimeList(source: ByteSource, pos: number, limit: number): Pro
     let start = 0;
     for (let i = chunk.indexOf(0); i >= 0; i = chunk.indexOf(0, start)) {
       if (i === start && partLength === 0) return mimes;
+      if (partLength + i - start > MAX_MIME) throw new ZimError('This ZIM file is damaged.');
       parts.push(chunk.subarray(start, i));
       mimes.push(utf8.decode(parts.length === 1 ? parts[0] : concat(parts)));
       parts = [];
@@ -450,7 +451,7 @@ async function readMimeList(source: ByteSource, pos: number, limit: number): Pro
     if (start < chunk.length) {
       parts.push(chunk.subarray(start));
       partLength += chunk.length - start;
-      if (partLength > MAX_MIME) break;
+      if (partLength > MAX_MIME) throw new ZimError('This ZIM file is damaged.');
     }
   }
   throw new ZimError('This ZIM file is damaged.');
