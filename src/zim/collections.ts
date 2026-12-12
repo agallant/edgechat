@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals';
+import { formatBytes } from '../llm/cache';
 import { blobSource, ZimArchive, ZimError } from './archive';
 import { checkedDownloadUrl, downloadUrl, entryKey, type CatalogEntry, type LiveFile } from './catalog';
 import { searchCollections, type SearchTarget } from './search';
@@ -298,23 +299,42 @@ function savedDownloads(): PendingDownload[] {
   return s ? parseDownloads(s.getItem(DOWNLOADS_KEY)) : downloads.value;
 }
 
-/** Change the downloads as saved (by any tab) and save them; kept for this visit if that fails. */
+/**
+ * Change the downloads as saved (by any tab) and save them. Throws when they can't be saved,
+ * with this tab's list left as it was; with no storage at all they're kept for this visit.
+ */
 function updateDownloads(change: (list: PendingDownload[]) => PendingDownload[]): void {
   const next = change(savedDownloads());
+  storage()?.setItem(DOWNLOADS_KEY, JSON.stringify(next));
   downloads.value = next;
+}
+
+/** Note how a download got on. Not saving it only costs a little progress shown after a reload. */
+function updateDownload(id: string, patch: Partial<PendingDownload>): void {
   try {
-    storage()?.setItem(DOWNLOADS_KEY, JSON.stringify(next));
+    updateDownloads((list) => list.map((d) => (d.id === id ? { ...d, ...patch } : d)));
   } catch {
-    // Kept for this visit.
+    downloads.value = downloads.value.map((d) => (d.id === id ? { ...d, ...patch } : d));
   }
 }
 
-function updateDownload(id: string, patch: Partial<PendingDownload>): void {
-  updateDownloads((list) => list.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+/** Forget a download. Not saved, it's dropped by tidying once its file is gone or listed. */
+function dropDownload(id: string): void {
+  try {
+    updateDownloads((list) => list.filter((d) => d.id !== id));
+  } catch {
+    downloads.value = downloads.value.filter((d) => d.id !== id);
+  }
 }
 
-function dropDownload(id: string): void {
-  updateDownloads((list) => list.filter((d) => d.id !== id));
+/** Free space the browser will give EdgeChat, or null when it doesn't say. */
+async function freeSpace(): Promise<number | null> {
+  try {
+    const e = await navigator.storage.estimate?.();
+    return e?.quota === undefined ? null : Math.max(0, e.quota - (e.usage ?? 0));
+  } catch {
+    return null;
+  }
 }
 
 /** Download a collection from Kiwix's catalog into EdgeChat. */
@@ -325,10 +345,15 @@ export async function startDownload(entry: CatalogEntry, live: LiveFile): Promis
   const existing = savedDownloads().find((d) => d.key === key);
   if (existing) return resumeDownload(existing.id);
   const id = crypto.randomUUID();
-  updateDownloads((list) => [
-    ...list,
-    { id, file: `${id}.zim`, key, title: entry.title, url: downloadUrl(live), size: live.bytes, done: 0 },
-  ]);
+  try {
+    updateDownloads((list) => [
+      ...list,
+      { id, file: `${id}.zim`, key, title: entry.title, url: downloadUrl(live), size: live.bytes, done: 0 },
+    ]);
+  } catch {
+    // Not saved, it couldn't be resumed or tidied: don't start what can't be kept track of.
+    throw new ZimError('The download couldn’t be saved to the list. The device may be out of space.');
+  }
   return resumeDownload(id);
 }
 
@@ -337,17 +362,28 @@ export async function startDownload(entry: CatalogEntry, live: LiveFile): Promis
  * was paused or cut off (it stays in `downloads`, with what's done, to resume).
  */
 export async function resumeDownload(id: string): Promise<Collection | null> {
-  const d = savedDownloads().find((x) => x.id === id);
-  if (!d) return null;
+  const first = savedDownloads().find((x) => x.id === id);
+  if (!first) return null;
   if (adding.value) throw new ZimError('Another collection is being added. Wait for it to finish.');
   // Taken before anything is awaited, so nothing else can start alongside this one.
-  adding.value = { id, title: d.title, done: d.done, total: d.size, download: true };
+  adding.value = { id, title: first.title, done: first.done, total: first.size, download: true };
   try {
     await requestPersistence();
     updateDownload(id, { error: undefined });
     // Held while downloading and saving the lists, so another tab tidying up doesn't take the
     // file for a leftover, and its own changes to the lists aren't lost.
     return await withLock(async () => {
+      // Read again now: another tab may have finished or deleted it while this one waited.
+      const d = savedDownloads().find((x) => x.id === id);
+      if (!d || savedCollections().some((c) => c.id === id || c.file === d.file)) {
+        if (d) dropDownload(id);
+        return null;
+      }
+      // Only what's left to fetch has to fit; turned away here, what's downloaded is kept.
+      const free = await freeSpace();
+      if (free !== null && d.size - d.done > free) {
+        throw new ZimError(`Not enough space to finish: ${formatBytes(d.size - d.done)} more is needed, and this browser offers EdgeChat ${formatBytes(free)}.`);
+      }
       try {
         await runJob({ type: 'download', id, name: d.file, url: d.url, size: d.size });
       } catch (err) {
@@ -402,6 +438,8 @@ export async function discardDownload(id: string): Promise<void> {
     const d = savedDownloads().find((x) => x.id === id) ?? shown;
     if (!d) return;
     dropDownload(id);
+    // Another tab may have finished it while this one waited: the file is a collection now.
+    if (savedCollections().some((c) => c.file === d.file)) return;
     await (await opfs())?.removeEntry(d.file).catch(() => undefined);
   });
 }
@@ -465,7 +503,11 @@ async function tidy(): Promise<void> {
     sizes.set(d.file, size);
   }
   if (pending.some((d) => (sizes.get(d.file) ?? 0) !== d.done)) {
-    updateDownloads((list) => list.map((d) => ({ ...d, done: sizes.get(d.file) ?? 0 })));
+    try {
+      updateDownloads((list) => list.map((d) => ({ ...d, done: sizes.get(d.file) ?? 0 })));
+    } catch {
+      // Shown from what's on disk next time.
+    }
   }
   const keep = new Set([...saved.map((c) => c.file), ...pending.map((d) => d.file)]);
   for (const name of files) if (!keep.has(name) && !adding.value) await dir.removeEntry(name).catch(() => undefined);

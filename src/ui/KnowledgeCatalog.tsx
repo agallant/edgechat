@@ -16,17 +16,32 @@ import { DownloadIcon, TrashIcon } from './icons';
 
 /** The latest file of each suggested collection, from Kiwix's catalog, once asked for. */
 const live = signal<ReadonlyMap<string, LiveFile | 'error'>>(new Map());
-let asked = false;
+/** Lookups under way, so opening the screen again doesn't ask twice. */
+const asking = new Set<string>();
 
+/** Ask Kiwix's catalog for every entry not already known; one that failed is asked again. */
 function askCatalog(): void {
-  if (asked) return;
-  asked = true;
   for (const e of CATALOG) {
-    fetchLiveFile(e).then(
-      (f) => (live.value = new Map(live.value).set(entryKey(e), f ?? 'error')),
-      () => (live.value = new Map(live.value).set(entryKey(e), 'error')),
-    );
+    const key = entryKey(e);
+    const known = live.value.get(key);
+    if ((known && known !== 'error') || asking.has(key)) continue;
+    asking.add(key);
+    fetchLiveFile(e)
+      .then(
+        (f) => (live.value = new Map(live.value).set(key, f ?? 'error')),
+        () => (live.value = new Map(live.value).set(key, 'error')),
+      )
+      .finally(() => asking.delete(key));
   }
+}
+
+/** Ask the catalog on opening the screen, and again when the device comes back online. */
+function useCatalog(): void {
+  useEffect(() => {
+    askCatalog();
+    window.addEventListener('online', askCatalog);
+    return () => window.removeEventListener('online', askCatalog);
+  }, []);
 }
 
 /** Free space the browser will give EdgeChat, if it says. */
@@ -49,11 +64,16 @@ function Entry({ entry, free, onError }: { entry: CatalogEntry; free: number | n
   const active = pending && adding.value?.id === pending.id ? adding.value : null;
   const installed = collections.value.some((c) => (c.name && c.flavour ? `${c.name}_${c.flavour}` : c.name) === key);
   const bytes = info?.bytes ?? entry.approxBytes;
-  const tooBig = free !== null && !pending && bytes > free;
+  // For an unfinished download, only what's left has to fit.
+  const needed = pending ? pending.size - pending.done : bytes;
+  const tooBig = free !== null && !active && needed > free;
   const busy = !!adding.value;
 
-  const run = (p: Promise<unknown>) =>
-    p.catch((err: unknown) => onError(`${entry.title}: ${err instanceof Error ? err.message : String(err)}`));
+  const run = (action: () => Promise<unknown>) => {
+    // A new try clears the last one's failure.
+    onError('');
+    void action().catch((err: unknown) => onError(`${entry.title}: ${err instanceof Error ? err.message : String(err)}`));
+  };
 
   let action;
   if (installed) action = <span class="badge">On this device</span>;
@@ -66,14 +86,14 @@ function Entry({ entry, free, onError }: { entry: CatalogEntry; free: number | n
   } else if (pending) {
     action = (
       <>
-        <button type="button" class="btn primary" disabled={busy} onClick={() => void run(resumeDownload(pending.id))}>
+        <button type="button" class="btn primary" disabled={busy || tooBig} onClick={() => run(() => resumeDownload(pending.id))}>
           <DownloadIcon size={18} /> Resume
         </button>
         <button
           type="button"
           class="icon-btn small"
           aria-label={`Delete the unfinished download of ${entry.title}`}
-          onClick={() => void run(discardDownload(pending.id))}
+          onClick={() => run(() => discardDownload(pending.id))}
         >
           <TrashIcon size={16} />
         </button>
@@ -85,7 +105,7 @@ function Entry({ entry, free, onError }: { entry: CatalogEntry; free: number | n
         type="button"
         class="btn primary"
         disabled={busy || !info || tooBig}
-        onClick={() => info && void run(startDownload(entry, info))}
+        onClick={() => info && run(() => startDownload(entry, info))}
       >
         <DownloadIcon size={18} /> Download
       </button>
@@ -109,7 +129,12 @@ function Entry({ entry, free, onError }: { entry: CatalogEntry; free: number | n
         </span>
         <span class="note-meta">{entry.about}</span>
         {file === 'error' && <span class="note-meta">Kiwix’s catalog didn’t answer. Try again when you’re online.</span>}
-        {tooBig && !installed && <span class="note-meta">Not enough space: this browser offers EdgeChat {formatBytes(free!)}.</span>}
+        {tooBig && !installed && (
+          <span class="note-meta">
+            Not enough space: {pending ? `${formatBytes(needed)} more is needed, and ` : ''}this browser offers EdgeChat{' '}
+            {formatBytes(free!)}.
+          </span>
+        )}
         {pending && (
           <div
             class="progress"
@@ -141,7 +166,7 @@ function Entry({ entry, free, onError }: { entry: CatalogEntry; free: number | n
 export function KnowledgeCatalog() {
   const free = useFreeSpace();
   const [error, setError] = useState('');
-  useEffect(askCatalog, []);
+  useCatalog();
   if (!canStoreCollections()) return null;
   return (
     <section class="panel" aria-labelledby="zim-catalog">

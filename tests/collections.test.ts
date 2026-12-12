@@ -293,6 +293,55 @@ describe('downloading from Kiwix', () => {
     expect(saved()).toEqual([{ ...d, done: 400 }]);
   });
 
+  const paused = { id: 'd', file: 'd.zim', key: 'tiny', title: 'Tiny', url: 'https://mirror.download.kiwix.org/zim/tiny.zim', size: 1000, done: 400 };
+
+  it('doesn’t start a download that can’t be saved to the list', async () => {
+    const k = await load();
+    failWrites = true;
+    await expect(k.startDownload(entry, live)).rejects.toThrow('couldn’t be saved');
+    expect(downloadsRun).toEqual([]);
+    expect(k.downloads.value).toEqual([]);
+  });
+
+  it('resumes only when what’s left fits, keeping what’s downloaded otherwise', async () => {
+    const k = await load();
+    store.set(DOWNLOADS, JSON.stringify([paused]));
+    let quota = 500;
+    Object.assign(navigator.storage, { estimate: async () => ({ quota, usage: 0 }) });
+    await expect(k.resumeDownload('d')).rejects.toThrow('Not enough space');
+    expect(downloadsRun).toEqual([]);
+    expect(saved()).toEqual([paused]);
+    // 600 bytes left, not the whole 1000, have to fit.
+    quota = 700;
+    expect((await k.resumeDownload('d'))?.id).toBe('d');
+    expect(downloadsRun).toEqual(['d.zim']);
+  });
+
+  it('doesn’t fetch again what another tab finished while this one waited', async () => {
+    const k = await load();
+    store.set(DOWNLOADS, JSON.stringify([paused]));
+    let release!: () => void;
+    held = new Promise((r) => (release = r));
+    const resumed = k.resumeDownload('d');
+    await tick();
+    store.set(DOWNLOADS, '[]');
+    store.set(KEY, JSON.stringify([{ id: 'd', file: 'd.zim', title: 'Tiny', size: 1000, addedAt: 1 }]));
+    release();
+    expect(await resumed).toBeNull();
+    expect(downloadsRun).toEqual([]);
+    expect(JSON.parse(store.get(KEY)!)).toHaveLength(1);
+  });
+
+  it('keeps the file when another tab finished the download being deleted', async () => {
+    const k = await load();
+    k.downloads.value = [paused];
+    store.set(KEY, JSON.stringify([{ id: 'd', file: 'd.zim', title: 'Tiny', size: 1000, addedAt: 1 }]));
+    files.add('d.zim');
+    await k.discardDownload('d');
+    expect(files).toEqual(new Set(['d.zim']));
+    expect(k.downloads.value).toEqual([]);
+  });
+
   it('deletes a paused download from the saved list, keeping another tab’s', async () => {
     const k = await load();
     const d = { id: 'd', file: 'd.zim', key: 'tiny', title: 'Tiny', url: 'https://mirror.download.kiwix.org/zim/tiny.zim', size: 1000, done: 10 };

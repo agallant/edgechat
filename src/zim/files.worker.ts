@@ -12,6 +12,8 @@ import { CHUNK_BYTES, KNOWLEDGE_DIR, type FilesEvent, type FilesRequest } from '
 
 const stopping = new Map<string, 'cancel' | 'pause'>();
 const aborts = new Map<string, AbortController>();
+/** Jobs under way: a stop for anything else (one the page stopped before sending) is ignored. */
+const active = new Set<string>();
 
 function post(ev: FilesEvent): void {
   postMessage(ev);
@@ -106,6 +108,9 @@ async function download(id: string, name: string, url: string, estimate: number)
       access.truncate(0);
       at = 0;
       total = Number(res.headers.get('Content-Length'));
+    } else if (res.status === 408 || res.status === 429 || res.status >= 500) {
+      // Busy or briefly down: worth trying again, so what's written is kept.
+      throw lost(`Kiwix’s server is busy (it answered ${res.status}). Resume the download in a while.`);
     } else {
       throw new Error(`Kiwix’s server answered ${res.status}.`);
     }
@@ -154,10 +159,12 @@ self.addEventListener('message', (e: MessageEvent<FilesRequest>) => {
   if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'cancel' || req.type === 'pause') {
+    if (!active.has(req.id)) return;
     stopping.set(req.id, req.type);
     aborts.get(req.id)?.abort();
     return;
   }
+  active.add(req.id);
   const job = req.type === 'copy' ? copy(req.id, req.name, req.file) : download(req.id, req.name, req.url, req.size);
   job
     .then(
@@ -177,5 +184,6 @@ self.addEventListener('message', (e: MessageEvent<FilesRequest>) => {
     .finally(() => {
       stopping.delete(req.id);
       aborts.delete(req.id);
+      active.delete(req.id);
     });
 });
