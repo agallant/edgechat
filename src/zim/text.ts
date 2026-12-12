@@ -36,25 +36,41 @@ interface Span {
 
 /**
  * Each `<name …>…</name>` in `html`, in order, each ending at the first closing tag of its own
- * kind after it opens; `names` may list several kinds (`script|style`). A forward scan that
- * never goes back over text it has passed, so broken markup (many tags never closed) costs no
- * more than good markup. An element never closed ends the scan, keeping the rest as it is.
+ * kind after it opens; `names` may list several kinds (`script|style`). HTML comments are
+ * passed over whole, so a tag written inside one starts nothing. A forward scan that never
+ * goes back over text it has passed, so broken markup (many tags never closed) costs no more
+ * than good markup: once a kind's closing tag isn't found, no later one of that kind is
+ * looked for, and its openers are passed over (left as they are) while the scan goes on.
  */
 function* elements(html: string, names: string): Generator<Span> {
-  const open = new RegExp(`<(${names})(?=[\\s/>])`, 'gi');
+  const open = new RegExp(`<!--|<(${names})(?=[\\s/>])`, 'gi');
   const closers = new Map<string, RegExp>();
+  /** Kinds with no closing tag left in the rest of the page. */
+  const unclosed = new Set<string>();
   for (let from = 0; ; ) {
     open.lastIndex = from;
     const o = open.exec(html);
     if (!o) return;
+    if (!o[1]) {
+      // A comment: everything to its end is passed over; one never ended runs to the end.
+      const endOfComment = html.indexOf('-->', o.index + 4);
+      if (endOfComment < 0) return;
+      from = endOfComment + 3;
+      continue;
+    }
     const gt = html.indexOf('>', o.index);
     if (gt < 0) return;
-    const name = o[1]!.toLowerCase();
+    const name = o[1].toLowerCase();
+    from = gt + 1;
+    if (unclosed.has(name)) continue;
     let close = closers.get(name);
     if (!close) closers.set(name, (close = new RegExp(`</${name}\\s*>`, 'gi')));
     close.lastIndex = gt + 1;
     const c = close.exec(html);
-    if (!c) return;
+    if (!c) {
+      unclosed.add(name);
+      continue;
+    }
     from = c.index + c[0].length;
     yield { start: o.index, inner: gt + 1, innerEnd: c.index, end: from };
   }

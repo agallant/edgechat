@@ -149,11 +149,15 @@ describe('article text', () => {
     expect(articleText('<p>One.</p><script>x()<p>Two.</p>')).toBe('One.\n\nTwo.');
     expect(articleText('<script>a("</style>")</script><style>p{}</style><p>Body.</p>')).toBe('Body.');
     expect(articleText('<style>p::after{content:"<script>"}</style><p>Article prose.</p><script>x()</script>')).toBe('Article prose.');
+    // A tag inside a comment starts nothing, and one never closed doesn't stop the rest.
+    expect(articleText('<!-- <template> --><p>Article <script>code()</script> prose.</p>')).toBe('Article prose.');
+    expect(articleText('<template><p>Article <script>code()</script> prose.</p>')).toBe('Article prose.');
+    expect(articleText('<!-- <p>Hidden.</p> --><p>Shown.</p>')).toBe('Shown.');
     expect(articleText('<P CLASS="x">Upper.</P ><pre>not a paragraph</pre>')).toBe('Upper.');
   });
 
   it('stays linear on markup that never closes', () => {
-    for (const open of ['<p>', '<sup>', '<script>', '<style ', '<p ', '<head>', '<table ', '<table>']) {
+    for (const open of ['<p>', '<sup>', '<script>', '<style ', '<p ', '<head>', '<table ', '<table>', '<!-- --> <script>', '<template> <p>']) {
       const bad = `${open}x `.repeat(100_000);
       const t0 = performance.now();
       articleText(bad);
