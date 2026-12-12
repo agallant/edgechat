@@ -35,7 +35,8 @@ export function detectText(message: string): TextIntent | null {
     // with the text set apart: after a colon, or in quotes or a code block.
     if (strict && !/^\s*:/.test(m.groups?.sep ?? '') && !isWrapped(payload) && !strict.test(payload)) continue;
     const text = unwrap(payload);
-    if (!text) return null;
+    // Empty text only counts when it was typed as such: `sha256: ""` is the hash of nothing.
+    if (text === null || (!text && !isWrapped(payload))) return null;
     return make(m, text);
   }
   return null;
@@ -68,9 +69,15 @@ const JSONISH = /^\s*[[{]/;
  */
 const PATTERNS: [RegExp, Make, RegExp | false][] = [
   [
-    new RegExp(String.raw`^(?:(?:word|character|char|letter) count(?: of| for)?|count(?: the)? (?:words|characters|chars|letters)(?: in| of)?)${SEP}(?<text>[\s\S]+)$`, 'i'),
+    new RegExp(String.raw`^(?:(?:word|character|char|letter) count|count(?: the)? (?:words|characters|chars|letters))(?!\s+(?:of|for|in)\b)${SEP}(?<text>[\s\S]+)$`, 'i'),
     (_m, text) => ({ kind: 'count', text }),
     false,
+  ],
+  // "the word count of War and Peace" asks about a book, so the text must be set apart.
+  [
+    new RegExp(String.raw`^(?:(?:word|character|char|letter) count (?:of|for)|count(?: the)? (?:words|characters|chars|letters) (?:in|of))${SEP}(?<text>[\s\S]+)$`, 'i'),
+    (_m, text) => ({ kind: 'count', text }),
+    NEVER,
   ],
   [
     new RegExp(String.raw`^how many (?:words|characters|chars|letters) (?:are )?in(?: this)?${SEP}(?<text>[\s\S]+)$`, 'i'),
@@ -115,8 +122,8 @@ function isWrapped(text: string): boolean {
   return /^```[\s\S]*```$/.test(t) || QUOTES.some(([a, b]) => t.length >= 2 && t.startsWith(a) && t.endsWith(b));
 }
 
-/** Strip one layer of quotes, backticks or a code fence around the payload. */
-function unwrap(text: string): string {
+/** Strip one layer of quotes, backticks or a code fence around the payload; null if too long. */
+function unwrap(text: string): string | null {
   let t = text.trim();
   const fence = /^```[\w-]*\n([\s\S]*?)\n?```$/.exec(t);
   if (fence) return fence[1] ?? '';
@@ -126,7 +133,7 @@ function unwrap(text: string): string {
       break;
     }
   }
-  return t.length > MAX_TEXT ? '' : t;
+  return t.length > MAX_TEXT ? null : t;
 }
 
 // ---- The tools ----
@@ -216,15 +223,79 @@ export async function hashText(text: string, algorithm: Hash): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export type JsonResult = { ok: true; pretty: string } | { ok: false; error: string };
+/** pretty is null when the JSON is valid but too big or too deeply nested to show formatted. */
+export type JsonResult = { ok: true; pretty: string | null } | { ok: false; error: string };
+
+/** Most characters of formatted JSON to show, and deepest nesting to indent. */
+export const MAX_PRETTY = 100_000;
+const MAX_DEPTH = 64;
 
 export function checkJson(text: string): JsonResult {
   try {
-    return { ok: true, pretty: JSON.stringify(JSON.parse(text), null, 2) };
+    JSON.parse(text);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, error: msg.replace(/^JSON\.parse: /, '') };
   }
+  return { ok: true, pretty: prettyJson(text) };
+}
+
+const JSON_SPACE = new Set([' ', '\t', '\n', '\r']);
+const TOKEN_END = /[\s,:\]}]/;
+
+/**
+ * Re-indent JSON that already parsed, copying every token as typed: numbers keep all their digits
+ * (JSON.parse would round 9007199254740993) and string escapes stay as they were. Stops as soon as
+ * the output passes MAX_PRETTY or the nesting passes MAX_DEPTH, so the work stays small.
+ */
+function prettyJson(text: string): string | null {
+  let out = '';
+  let depth = 0;
+  let i = 0;
+  const n = text.length;
+  const newline = () => '\n' + '  '.repeat(depth);
+  while (i < n) {
+    const c = text[i]!;
+    if (JSON_SPACE.has(c)) {
+      i++;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      while (j < n && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === '{' || c === '[') {
+      const close = c === '{' ? '}' : ']';
+      let j = i + 1;
+      while (j < n && JSON_SPACE.has(text[j]!)) j++;
+      if (text[j] === close) {
+        out += c + close;
+        i = j + 1;
+      } else {
+        if (++depth > MAX_DEPTH) return null;
+        out += c + newline();
+        i++;
+      }
+    } else if (c === '}' || c === ']') {
+      depth--;
+      out += newline() + c;
+      i++;
+    } else if (c === ',') {
+      out += ',' + newline();
+      i++;
+    } else if (c === ':') {
+      out += ': ';
+      i++;
+    } else {
+      let j = i + 1;
+      while (j < n && !TOKEN_END.test(text[j]!)) j++;
+      out += text.slice(i, j);
+      i = j;
+    }
+    if (out.length > MAX_PRETTY) return null;
+  }
+  return out;
 }
 
 // ---- Answers ----
@@ -281,9 +352,10 @@ export async function answerText(intent: TextIntent): Promise<ToolAnswer> {
     }
     case 'json': {
       const r = checkJson(intent.text);
-      return r.ok
-        ? { tool: 'text', markdown: `Valid JSON:\n\n${codeBlock(r.pretty, 'json')}` }
-        : { tool: 'text', markdown: `**Not valid JSON**: ${r.error}` };
+      if (!r.ok) return { tool: 'text', markdown: `**Not valid JSON**: ${r.error}` };
+      return r.pretty === null
+        ? { tool: 'text', markdown: 'Valid JSON. It’s too large or too deeply nested to show formatted here.' }
+        : { tool: 'text', markdown: `Valid JSON:\n\n${codeBlock(r.pretty, 'json')}` };
     }
   }
 }
