@@ -393,7 +393,11 @@ function checkAnswer(scheme: 'card' | 'isbn' | 'iban', input: string): ToolAnswe
     sub = valid ? 'passes the Luhn check (it may still not be a real card)' : 'fails the Luhn check, so it has a typo';
   } else if (scheme === 'isbn') {
     valid = isbnValid(input);
-    sub = valid ? `a well-formed ISBN-${input.length}` : `the ISBN-${input.length} check digit doesn’t match`;
+    sub = valid
+      ? `a well-formed ISBN-${input.length}`
+      : input.length === 13 && !/^97[89]/.test(input)
+        ? 'ISBN-13s start with 978 or 979'
+        : `the ISBN-${input.length} check digit doesn’t match`;
   } else {
     const r = checkIban(input);
     valid = r.valid;

@@ -151,6 +151,8 @@ describe('check digits', () => {
     expect(isbnValid('0X0442957X')).toBe(false);
     // A valid EAN-13 checksum, but not in the 978/979 ranges books use.
     expect(isbnValid('4006381333931')).toBe(false);
+    expect(answer('check isbn 4006381333931').card?.sub).toBe('ISBN-13s start with 978 or 979');
+    expect(answer('check isbn 9780306406158').card?.sub).toBe('the ISBN-13 check digit doesn’t match');
     expect(answer('is 978-0-306-40615-7 a valid ISBN').card?.headline).toBe('Valid');
     expect(answer('check isbn 0-8044-2957-X').card?.sub).toBe('a well-formed ISBN-10');
     expect(detectNumbers('is 12345 a valid isbn')).toBeNull();
