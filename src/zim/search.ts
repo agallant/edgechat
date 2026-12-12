@@ -116,65 +116,85 @@ export function parseArticleHash(hash: string): ArticleRef | null {
 
 /**
  * Up to `limit` articles for `query` across the collections, as passages for the model, each
- * with a link that opens the article inside EdgeChat.
+ * with a link that opens the article inside EdgeChat. `skipped` names the collections that
+ * couldn't be read, so a reply can say so rather than that nothing was there.
  */
-async function readHtml(target: SearchTarget, entry: DirEntry): Promise<string> {
-  return new TextDecoder().decode((await target.archive.read(entry)).data);
-}
-
 export async function searchCollections(
   targets: SearchTarget[],
   query: string,
   { limit = 3, chars = 1200, signal }: { limit?: number; chars?: number; signal?: AbortSignal } = {},
-): Promise<RetrievedContext & { from: string[] }> {
-  const found: { target: SearchTarget; entry: DirEntry }[] = [];
+): Promise<RetrievedContext & { from: string[]; skipped: string[] }> {
+  // A collection that can't be read (damaged, or cut short) is left out, and the others still
+  // answer. Only when every one fails, with nothing found, is that an error.
+  const broken = new Map<string, unknown>();
+  const healthy = () => targets.filter((t) => !broken.has(t.id));
+  const attempt = async <T>(target: SearchTarget, fn: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await fn();
+    } catch (err) {
+      broken.set(target.id, err);
+      return null;
+    }
+  };
+  const passages: RetrievedContext['passages'] = [];
+  /** Which collection each passage came from, by title. */
+  const from: string[] = [];
   const seen = new Set<string>();
-  const add = (target: SearchTarget, entry: DirEntry) => {
+  const full = () => !!signal?.aborted || passages.length >= limit;
+  /** Disambiguation pages found on the way: used only if nothing better turns up. */
+  const lists: { target: SearchTarget; entry: DirEntry; html: string }[] = [];
+  const keep = (target: SearchTarget, entry: DirEntry, html: string): boolean => {
+    const text = articleText(html, chars);
+    if (!text) return false;
+    passages.push({ title: entry.title, text, url: articleUrl(target.id, entry.path) });
+    from.push(target.title);
+    return true;
+  };
+  /**
+   * Read a match into a passage at once, so only articles that read count: one that fails
+   * doesn't take a place, or stop a shorter title elsewhere from answering. With `exact`, a
+   * disambiguation page is set aside instead, in case a real article turns up.
+   */
+  const take = async (target: SearchTarget, entry: DirEntry, exact = false): Promise<boolean> => {
     const key = `${target.id}/${entry.index}`;
-    if (seen.has(key) || found.length >= limit) return;
+    if (seen.has(key) || full()) return false;
     seen.add(key);
-    found.push({ target, entry });
+    const article = await attempt(target, () => target.archive.read(entry));
+    if (!article) return false;
+    const html = new TextDecoder().decode(article.data);
+    if (exact && isDisambiguation(html)) {
+      lists.push({ target, entry, html });
+      return false;
+    }
+    const kept = keep(target, entry, html);
+    // Let the page draw between articles: reading one can take a moment on a phone.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return kept;
   };
   const candidates = titleCandidates(query);
   const words = (s: string) => s.split(' ').length;
   let best = 0;
-  /** Disambiguation pages found on the way: used only if nothing better turns up. */
-  const lists: { target: SearchTarget; entry: DirEntry }[] = [];
   for (const phrase of candidates) {
     // The longest runs that name articles are the answer; shorter ones are parts of them
     // ("Graham Bell" inside "Alexander Graham Bell").
     if (best && words(phrase) < best) break;
-    for (const target of targets) {
-      if (signal?.aborted || found.length >= limit) break;
-      const e = await findArticle(target.archive, phrase);
-      if (!e) continue;
-      if (isDisambiguation(await readHtml(target, e))) {
-        lists.push({ target, entry: e });
-        continue;
-      }
-      add(target, e);
-      best ||= words(phrase);
+    for (const target of healthy()) {
+      if (full()) break;
+      const e = await attempt(target, () => findArticle(target.archive, phrase));
+      if (e && (await take(target, e, true))) best ||= words(phrase);
     }
   }
-  if (!found.length && candidates[0]) {
-    for (const target of targets) {
+  if (!passages.length && candidates[0]) {
+    for (const target of healthy()) {
       for (const variant of capitalisations(candidates[0])) {
-        if (signal?.aborted) break;
-        for (const e of await target.archive.titlesStartingWith(variant, limit)) if (e.mime === 'text/html') add(target, e);
+        if (full() || broken.has(target.id)) break;
+        const entries = await attempt(target, () => target.archive.titlesStartingWith(variant, limit));
+        for (const e of entries ?? []) if (e.mime === 'text/html') await take(target, e);
       }
     }
   }
-  if (!found.length) for (const l of lists) add(l.target, l.entry);
-  const passages = [];
-  /** Which collection each passage came from, by title. */
-  const from: string[] = [];
-  for (const { target, entry } of found) {
-    if (signal?.aborted) break;
-    const html = await readHtml(target, entry);
-    const text = articleText(html, chars);
-    if (!text) continue;
-    passages.push({ title: entry.title, text, url: articleUrl(target.id, entry.path) });
-    from.push(target.title);
-  }
-  return { tool: 'knowledge', query, passages, from };
+  if (!passages.length) for (const l of lists) if (!full()) keep(l.target, l.entry, l.html);
+  if (!passages.length && targets.length && broken.size === targets.length) throw broken.values().next().value;
+  const skipped = targets.filter((t) => broken.has(t.id)).map((t) => t.title);
+  return { tool: 'knowledge', query, passages, from, skipped };
 }

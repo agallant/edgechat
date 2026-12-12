@@ -46,8 +46,8 @@ Steps, each its own PR:
    allow downloads from the browser, with resuming. Findings in
    [`docs/offline-knowledge.md`](docs/offline-knowledge.md).
 2. ~~Answer from a collection~~ (done): a Knowledge screen to add a ZIM file from the device
-   (copied into the Origin Private File System), factual questions looked up there first by
-   title, and sources that open the article inside EdgeChat.
+   (copied into the Origin Private File System), questions recognized as lookups searched there
+   first by title, and sources that open the article inside EdgeChat.
 3. ~~The Knowledge list~~ (done): the curated list with live sizes and dates from Kiwix's
    catalog, a free-space check, download from Kiwix's own server with pause and resume (also
    across reloads), and delete. The Content-Security-Policy gains Kiwix's catalog and download

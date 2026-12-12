@@ -157,6 +157,8 @@ export function parseCatalogFeed(xml: string, wanted: Pick<CatalogEntry, 'name' 
       articles: Number.isFinite(articles) && articles > 0 ? articles : undefined,
       page,
     };
+    // The same check the download itself makes, so nothing offered here is turned away there.
+    if (!checkedDownloadUrl(downloadUrl(file))) continue;
     if (!best || (file.date ?? '') > (best.date ?? '')) best = file;
   }
   return best;
@@ -168,6 +170,24 @@ export function catalogUrl(e: Pick<CatalogEntry, 'name'>): string {
 
 export function downloadUrl(f: LiveFile): string {
   return `${DOWNLOAD_HOST}/zim/${f.file}`;
+}
+
+/** A ZIM file's path under `/zim/` on Kiwix's server: an optional folder, then a plain name. */
+const ZIM_PATH = /^\/zim\/(?:[a-z0-9][a-z0-9_-]*\/)?[A-Za-z0-9][A-Za-z0-9_.-]*\.zim$/;
+
+/**
+ * The download address for `url` if it's a ZIM file on Kiwix's download server, rebuilt from
+ * that server's own address; null for anything else (another host, a query, an odd path).
+ */
+export function checkedDownloadUrl(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.origin !== DOWNLOAD_HOST || u.search || u.hash || u.username || u.password) return null;
+  return ZIM_PATH.test(u.pathname) && !u.pathname.includes('..') ? `${DOWNLOAD_HOST}${u.pathname}` : null;
 }
 
 /** Ask Kiwix's catalog for the latest file of an entry. */

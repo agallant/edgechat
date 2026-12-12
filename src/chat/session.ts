@@ -560,21 +560,30 @@ async function answerWithLookup(
   let ctx: RetrievedContext | null = null;
   let sources: { title: string; url: string }[] | undefined;
   const notes: string[] = [];
-  reply.meta = { tool: 'wikipedia' };
+  // Searched only when the lookup choice includes them (read once, so the reply is consistent).
+  const offline = offlineOn();
+  /** Whether Wikipedia was asked: the setting is read again just before, as it can change meanwhile. */
+  let askedOnline = false;
+  // Named for where the answer can come from: a collection, or Wikipedia when that's on.
+  reply.meta = { tool: offline && !settings.value.tools.wikipedia ? 'knowledge' : 'wikipedia' };
   // Offline collections first: when they have the answer, nothing leaves the device.
-  if (offlineOn()) {
+  if (offline) {
     try {
       const found = await unlessStopped(searchOffline(query, signal), signal);
       if (found.passages.length) {
         ctx = found;
         sources = found.passages.map((p, i) => ({ title: `${p.title} — ${found.from[i]}`, url: p.url }));
+      } else if (found.skipped?.length) {
+        notes.push(`Nothing in your offline collections for “${query}”, but some couldn’t be read: ${found.skipped.join(', ')}.`);
       } else notes.push(`Nothing in your offline collections for “${query}”.`);
     } catch (err) {
       if (err instanceof Stopped) throw err;
       notes.push(`Offline collections skipped: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  // Read now, not before the offline search: Wikipedia may have been switched off meanwhile.
   if (!ctx && settings.value.tools.wikipedia) {
+    askedOnline = true;
     try {
       ctx = await unlessStopped(searchWikipedia(query), signal);
       if (!ctx.passages.length) notes.push(`Nothing relevant on Wikipedia for “${query}”.`);
@@ -587,7 +596,10 @@ async function answerWithLookup(
   }
   const note = notes.join(' ') || undefined;
   const combined = [notice, note].filter(Boolean).join(' ') || undefined;
-  const meta = { tool: ctx?.tool === 'knowledge' ? ('knowledge' as const) : ('wikipedia' as const), sources: sources?.length ? sources : undefined, note: combined };
+  // Credited to the lookup that answered, else to the last one tried: an offline-only miss
+  // never says it asked Wikipedia.
+  const tool = ctx?.tool === 'knowledge' || (!ctx && offline && !askedOnline) ? ('knowledge' as const) : ('wikipedia' as const);
+  const meta = { tool, sources: sources?.length ? sources : undefined, note: combined };
   await answerFromContext(reply, ctx, meta, history, show, signal);
 }
 

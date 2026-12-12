@@ -31,7 +31,7 @@ export function modePatch(mode: LookupMode, s: Switches): Switches {
 
 export const MODE_CHOICES: { mode: LookupMode; label: string; hint: string }[] = [
   { mode: 'offline-first', label: 'Offline first, then Wikipedia', hint: 'Live Wikipedia is asked only when your collections have nothing.' },
-  { mode: 'offline', label: 'Offline collections only', hint: 'Nothing is looked up online, so no question leaves this device.' },
+  { mode: 'offline', label: 'Offline collections only', hint: 'Factual questions never fall back to Wikipedia: only your collections are searched. Other tools, like weather, still go online when they’re on.' },
   { mode: 'wikipedia', label: 'Live Wikipedia only', hint: 'Your collections stay on the device but aren’t searched.' },
   { mode: 'off', label: 'Don’t look things up', hint: 'The model answers from what it knows, which may be out of date or wrong.' },
 ];
