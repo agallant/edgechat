@@ -123,6 +123,15 @@ describe('adding a collection', () => {
     expect(k.adding.value).toBeNull();
   });
 
+  it('fails, and frees the space, when there’s no storage to save the list in', async () => {
+    vi.stubGlobal('localStorage', undefined);
+    const k = await load();
+    await expect(k.addFromFile(zimFile())).rejects.toThrow('couldn’t be saved');
+    expect(copies).toHaveLength(1);
+    expect(files.size).toBe(0);
+    expect(k.collections.value).toEqual([]);
+  });
+
   it('turns away a file whose metadata can’t be read', async () => {
     const k = await load();
     vi.spyOn(k.ZimArchive.prototype, 'metadata').mockRejectedValue(new k.ZimError('This file uses xz compression.'));

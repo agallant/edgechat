@@ -73,11 +73,15 @@ function savedCollections(): Collection[] {
 /**
  * Change the list: read it as saved, change that, and save it. Called while holding the files
  * lock (where the browser has Web Locks), so changes from two tabs can't overwrite each other.
- * Throws when the list can't be saved, with this tab's list left as it was.
+ * Throws when the list can't be saved (or there's no storage), with this tab's list left as it was.
  */
 function updateCollections(change: (list: Collection[]) => Collection[]): void {
-  const next = change(savedCollections());
-  storage()?.setItem(KEY, JSON.stringify(next));
+  const s = storage();
+  // No storage at all is a failed save too: the list would be gone after a reload, and the
+  // startup tidy would then delete the files it no longer lists.
+  if (!s) throw new ZimError('This browser can’t save the list of collections.');
+  const next = change(parseCollections(s.getItem(KEY)));
+  s.setItem(KEY, JSON.stringify(next));
   collections.value = next;
 }
 
