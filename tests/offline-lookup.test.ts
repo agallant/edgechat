@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   collections: null as unknown as { value: unknown[] },
   offline: [] as { title: string; text: string; url: string }[],
   offlineCalls: [] as string[],
+  skipped: [] as string[],
+  duringOffline: null as null | (() => void),
   liveCalls: [] as string[],
 }));
 
@@ -24,7 +26,8 @@ vi.mock('../src/zim/collections', async () => {
     collections: mocks.collections,
     searchOffline: (query: string) => {
       mocks.offlineCalls.push(query);
-      return Promise.resolve({ tool: 'knowledge', query, passages: mocks.offline, from: mocks.offline.map(() => 'Tiny Wikipedia') });
+      mocks.duringOffline?.();
+      return Promise.resolve({ tool: 'knowledge', query, passages: mocks.offline, from: mocks.offline.map(() => 'Tiny Wikipedia'), skipped: mocks.skipped });
     },
   };
 });
@@ -50,6 +53,8 @@ beforeEach(() => {
   mocks.collections.value = [];
   mocks.offline = [];
   mocks.offlineCalls = [];
+  mocks.skipped = [];
+  mocks.duringOffline = null;
   mocks.liveCalls = [];
   updateSettings({ tools: { ...settings.value.tools, wikipedia: true } });
   session.newChat();
@@ -87,6 +92,26 @@ describe('factual questions with offline collections', () => {
     mocks.offline = [];
     await session.send('who was ada lovelace?');
     expect(mocks.liveCalls).toEqual([]);
+    // The miss is the collections', not Wikipedia's: nothing was asked online.
+    const miss = session.active.value?.messages.at(-1);
+    expect(miss?.meta?.tool).toBe('knowledge');
+    expect(miss?.content).toContain('Nothing in your offline collections');
+  });
+
+  it('doesn’t go online when Wikipedia is switched off during the offline search', async () => {
+    mocks.collections.value = [{ id: 'w1' }];
+    mocks.duringOffline = () => updateSettings({ tools: { ...settings.value.tools, wikipedia: false } });
+    await session.send('who invented the telephone?');
+    expect(mocks.liveCalls).toEqual([]);
+    expect(session.active.value?.messages.at(-1)?.meta?.tool).toBe('knowledge');
+  });
+
+  it('says when a collection couldn’t be read rather than that nothing was there', async () => {
+    updateSettings({ tools: { ...settings.value.tools, wikipedia: false } });
+    mocks.collections.value = [{ id: 'w1' }, { id: 'w2' }];
+    mocks.skipped = ['Broken Wiki'];
+    await session.send('who invented the telephone?');
+    expect(session.active.value?.messages.at(-1)?.content).toContain('some couldn’t be read: Broken Wiki');
   });
 
   it('works as before with no collections', async () => {

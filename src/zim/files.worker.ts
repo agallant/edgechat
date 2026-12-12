@@ -34,6 +34,8 @@ async function withFile(id: string, name: string, job: (access: FileSystemSyncAc
   try {
     await job(access);
     access.flush();
+    // A cancel asked for while the last of it was written still wins.
+    if (stopping.get(id) === 'cancel') throw new Error('Cancelled');
     keep = true;
   } catch (err) {
     keep = stopping.get(id) === 'pause' || (err instanceof Error && err.name === 'NetworkLost');
@@ -56,6 +58,8 @@ async function copy(id: string, name: string, file: Blob): Promise<void> {
     for (let at = 0; at < file.size; ) {
       checkStop(id);
       const chunk = new Uint8Array(await file.slice(at, at + CHUNK_BYTES).arrayBuffer());
+      // Reading can take a while: a stop asked for meanwhile wins over writing it.
+      checkStop(id);
       writeAll(access, chunk, at);
       at += chunk.length;
       post({ type: 'progress', id, done: at, total: file.size });
@@ -142,6 +146,8 @@ function lost(message: string): Error {
 }
 
 self.addEventListener('message', (e: MessageEvent<FilesRequest>) => {
+  // Only the page that started this worker can talk to it.
+  if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'cancel' || req.type === 'pause') {
     stopping.set(req.id, req.type);

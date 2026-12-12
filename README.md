@@ -41,9 +41,12 @@ on it runs on your own device, even offline. Your chats never leave it.
   collections, from Chemistry by Wikipedia (23 MB, to try it) and Best of Wikipedia (about
   300 MB, for phones) to all of Wikipedia (14 GB of introductions, 53 GB in full), with live
   sizes from Kiwix's catalog. Download one into EdgeChat with pause and resume, or add a ZIM file
-  you already have. Factual questions are then answered from it first, with no lookup leaving the
-  device, and sources open the article inside EdgeChat. Live Wikipedia is asked only when the
-  collection has nothing and the Wikipedia tool is on.
+  you already have. Questions EdgeChat recognizes as lookups ("who invented the telephone?",
+  "what is photosynthesis?") are then answered from it first, with no lookup leaving the device;
+  other messages go to the model as usual. Sources open the article inside EdgeChat. Live
+  Wikipedia is asked only when the Wikipedia tool is on and the collections have nothing, or
+  can't be read (a damaged file); the reply says which collections, if any, couldn't be read.
+  With the Wikipedia tool off, nothing is ever looked up online.
 - **Documents**: write Markdown documents under Artifacts, in a formatted editor (bold, headings,
   lists, links, tables, code) or as plain Markdown, switching any time. Each saves as you type.
   Export one as Markdown, as a standalone web page, or as a PDF through the print dialog.
