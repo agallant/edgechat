@@ -38,6 +38,58 @@ for (const modern of [true, false]) {
   });
 }
 
+describe('layouts libzim writes today', () => {
+  it('reads a zstd cluster that comes last, with directory entries after it', async () => {
+    for (const modern of [true, false]) {
+      const bytes = buildZim(library(modern), { modern, contentLast: true, gap: 300 });
+      const z = await ZimArchive.open(memorySource(bytes));
+      const e = await z.findByPath('Water');
+      expect(new TextDecoder().decode((await z.read(e!)).data)).toContain('Water is H');
+      expect((await z.findByTitle('Telephone'))?.path).toBe('Telephone');
+    }
+  });
+
+  it('reads a MIME list longer than 4 KB to its end', async () => {
+    const mimesBefore = Array.from({ length: 200 }, (_, i) => `application/x-padding-${i}-${'x'.repeat(30)}`);
+    const z = await ZimArchive.open(memorySource(buildZim(library(true), { mimesBefore })));
+    expect((await z.read((await z.findByPath('Telephone'))!)).mime).toBe('text/html');
+  });
+
+  it('rejects a MIME list with no end', async () => {
+    const bytes = buildZim(library(true));
+    const pathPtrPos = Number(new DataView(bytes.buffer).getBigUint64(32, true));
+    bytes[pathPtrPos - 1] = 0x78;
+    await expect(ZimArchive.open(memorySource(bytes))).rejects.toThrow(/damaged/);
+  });
+
+  it('takes a MIME type of 4096 bytes and rejects one of 4097, wherever the chunks fall', async () => {
+    // The list starts at byte 80 and is read in 4 KB chunks; a short type first moves the
+    // long one's end across a chunk boundary.
+    for (const lead of [[], ['a/b'], ['a/'.padEnd(4093, 'x')]]) {
+      const ok = buildZim(library(true), { mimesBefore: [...lead, 'y'.repeat(4096)] });
+      expect((await (await ZimArchive.open(memorySource(ok))).findByPath('Water'))?.mime).toBe('text/html');
+      const bad = buildZim(library(true), { mimesBefore: [...lead, 'y'.repeat(4097)] });
+      await expect(ZimArchive.open(memorySource(bad))).rejects.toThrow(/damaged/);
+    }
+  });
+
+  it('rejects a MIME type too long to be real, without reading on', async () => {
+    const bytes = buildZim(library(true), { mimesBefore: ['x'.repeat(200_000)] });
+    let reads = 0;
+    const source = memorySource(bytes);
+    const counted = { size: source.size, read: (at: number, n: number) => (reads++, source.read(at, n)) };
+    await expect(ZimArchive.open(counted)).rejects.toThrow(/damaged/);
+    expect(reads).toBeLessThan(5);
+  });
+
+  it('steps over deleted entries, which have no cluster fields', async () => {
+    const items = [...library(true), { ns: 'C', path: 'Middle_marker', deleted: true }, { ns: 'C', path: 'Mz', deleted: true }];
+    const z = await ZimArchive.open(memorySource(buildZim(items)));
+    for (const path of ['Main_Page', 'Telegraph', 'Telephone', 'Water']) expect((await z.findByPath(path))?.path).toBe(path);
+    expect(await z.findByPath('Middle_marker')).toBeNull();
+  });
+});
+
 describe('files EdgeChat cannot read', () => {
   it('says so for something that is not a ZIM file', async () => {
     await expect(ZimArchive.open(memorySource(enc.encode('<html>not a zim</html>'.repeat(10))))).rejects.toThrow(ZimError);
@@ -74,7 +126,26 @@ describe('article text', () => {
     expect(articleText('<html><head><title>x</title></head><body><div>Just <i>text</i></div></body></html>')).toBe('Just text');
   });
 
+  it('leaves no tag behind, even from nested or cut-off ones', () => {
+    for (const bad of ['<p>a <scr<script>ipt>alert(1)</script> b <img src=x</p>', '<p>x <<b>script>y</p>', '<div>z <scr<b>ipt</div>']) {
+      expect(articleText(bad)).not.toContain('<');
+    }
+    expect(articleText('<p>1 &lt; 2 and 3 &gt; 2</p>')).toBe('1 < 2 and 3 > 2');
+  });
+
+  it('drops a whole table, nested ones and all, and keeps an unclosed one', () => {
+    const nested = '<table><tr><td><table><tr><td>x</td></tr></table><p>Infobox note</p></td></tr></table><p>Article prose.</p>';
+    expect(articleText(nested)).toBe('Article prose.');
+    expect(articleText('<p>Before.</p><table><tr><td><p>Cell.</p>')).toBe('Before.\n\nCell.');
+  });
+
+  it('keeps the ellipsis within the limit', () => {
+    expect(articleText('<p>abcdefghijk</p>', 10)).toBe('abcdefghi…');
+    expect(articleText('<p>abcdefghijk</p>', 0)).toBe('');
+  });
+
   it('decodes entities', () => {
+    expect(decodeEntities('&constructor; &toString; &AMP;')).toBe('&constructor; &toString; &');
     expect(decodeEntities('H&#8322;O &amp; &lt;b&gt; &#x2014; &nbsp;&bogus;')).toBe('H₂O & <b> —  &bogus;');
   });
 });
