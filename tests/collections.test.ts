@@ -306,6 +306,8 @@ describe('downloading from Kiwix', () => {
   it('resumes only when what’s left fits, keeping what’s downloaded otherwise', async () => {
     const k = await load();
     store.set(DOWNLOADS, JSON.stringify([paused]));
+    files.add('d.zim');
+    contents.set('d.zim', new Blob([new Uint8Array(400)]));
     let quota = 500;
     Object.assign(navigator.storage, { estimate: async () => ({ quota, usage: 0 }) });
     await expect(k.resumeDownload('d')).rejects.toThrow('Not enough space');
@@ -313,6 +315,16 @@ describe('downloading from Kiwix', () => {
     expect(saved()).toEqual([paused]);
     // 600 bytes left, not the whole 1000, have to fit.
     quota = 700;
+    expect((await k.resumeDownload('d'))?.id).toBe('d');
+    expect(downloadsRun).toEqual(['d.zim']);
+  });
+
+  it('checks the space against the file on disk, which may be ahead of the saved progress', async () => {
+    const k = await load();
+    store.set(DOWNLOADS, JSON.stringify([{ ...paused, done: 0 }]));
+    files.add('d.zim');
+    contents.set('d.zim', new Blob([new Uint8Array(800)]));
+    Object.assign(navigator.storage, { estimate: async () => ({ quota: 300, usage: 0 }) });
     expect((await k.resumeDownload('d'))?.id).toBe('d');
     expect(downloadsRun).toEqual(['d.zim']);
   });

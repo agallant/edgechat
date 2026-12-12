@@ -379,10 +379,18 @@ export async function resumeDownload(id: string): Promise<Collection | null> {
         if (d) dropDownload(id);
         return null;
       }
-      // Only what's left to fetch has to fit; turned away here, what's downloaded is kept.
+      // Only what's left to fetch has to fit, going by the file itself: the saved progress can
+      // lag behind it (the page closed mid-download). Turned away here, what's downloaded is kept.
+      const onDisk = await opfs()
+        ?.then((dir) => dir.getFileHandle(d.file))
+        .then((h) => h.getFile())
+        .then((f) => f.size)
+        .catch(() => 0);
+      if (onDisk !== undefined && onDisk !== d.done) updateDownload(id, { done: onDisk });
+      const left = d.size - (onDisk ?? d.done);
       const free = await freeSpace();
-      if (free !== null && d.size - d.done > free) {
-        throw new ZimError(`Not enough space to finish: ${formatBytes(d.size - d.done)} more is needed, and this browser offers EdgeChat ${formatBytes(free)}.`);
+      if (free !== null && left > free) {
+        throw new ZimError(`Not enough space to finish: ${formatBytes(left)} more is needed, and this browser offers EdgeChat ${formatBytes(free)}.`);
       }
       try {
         await runJob({ type: 'download', id, name: d.file, url: d.url, size: d.size });

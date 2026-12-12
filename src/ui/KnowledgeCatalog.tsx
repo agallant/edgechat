@@ -64,7 +64,8 @@ function Entry({ entry, free, onError }: { entry: CatalogEntry; free: number | n
   const active = pending && adding.value?.id === pending.id ? adding.value : null;
   const installed = collections.value.some((c) => (c.name && c.flavour ? `${c.name}_${c.flavour}` : c.name) === key);
   const bytes = info?.bytes ?? entry.approxBytes;
-  // For an unfinished download, only what's left has to fit.
+  // For an unfinished download, only what's left has to fit. Resume stays on: it checks again
+  // against the file itself, which may hold more than the saved progress says.
   const needed = pending ? pending.size - pending.done : bytes;
   const tooBig = free !== null && !active && needed > free;
   const busy = !!adding.value;
@@ -86,7 +87,7 @@ function Entry({ entry, free, onError }: { entry: CatalogEntry; free: number | n
   } else if (pending) {
     action = (
       <>
-        <button type="button" class="btn primary" disabled={busy || tooBig} onClick={() => run(() => resumeDownload(pending.id))}>
+        <button type="button" class="btn primary" disabled={busy} onClick={() => run(() => resumeDownload(pending.id))}>
           <DownloadIcon size={18} /> Resume
         </button>
         <button
