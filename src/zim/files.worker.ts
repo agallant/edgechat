@@ -28,12 +28,15 @@ async function copy(id: string, name: string, file: Blob): Promise<void> {
     for (let at = 0; at < file.size; ) {
       if (cancelled.has(id)) throw new Error('Cancelled');
       const chunk = new Uint8Array(await file.slice(at, at + CHUNK_BYTES).arrayBuffer());
+      // Reading can take a while: a stop asked for meanwhile wins over writing it.
+      if (cancelled.has(id)) throw new Error('Cancelled');
       let written = 0;
       while (written < chunk.length) written += access.write(chunk.subarray(written), { at: at + written });
       at += chunk.length;
       post({ type: 'progress', id, done: at, total: file.size });
     }
     access.flush();
+    if (cancelled.has(id)) throw new Error('Cancelled');
     ok = true;
   } finally {
     access.close();

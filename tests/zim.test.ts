@@ -144,6 +144,23 @@ describe('article text', () => {
     expect(articleText('<p>abcdefghijk</p>', 0)).toBe('');
   });
 
+  it('keeps the rest of the page after an element left open', () => {
+    expect(articleText('<p>One.</p><sup>[1]<p>Two.</p>')).toBe('One.\n\nTwo.');
+    expect(articleText('<p>One.</p><script>x()<p>Two.</p>')).toBe('One.\n\nTwo.');
+    expect(articleText('<script>a("</style>")</script><style>p{}</style><p>Body.</p>')).toBe('Body.');
+    expect(articleText('<P CLASS="x">Upper.</P ><pre>not a paragraph</pre>')).toBe('Upper.');
+  });
+
+  it('stays linear on markup that never closes', () => {
+    for (const open of ['<p>', '<sup>', '<script>', '<style ', '<p ', '<head>']) {
+      const bad = `${open}x `.repeat(100_000);
+      const t0 = performance.now();
+      articleText(bad);
+      // Quadratic scanning takes many seconds on this; a linear scan, milliseconds.
+      expect(performance.now() - t0).toBeLessThan(1000);
+    }
+  });
+
   it('decodes entities', () => {
     expect(decodeEntities('&constructor; &toString; &AMP;')).toBe('&constructor; &toString; &');
     expect(decodeEntities('H&#8322;O &amp; &lt;b&gt; &#x2014; &nbsp;&bogus;')).toBe('H₂O & <b> —  &bogus;');

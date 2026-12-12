@@ -5,24 +5,67 @@
  * anything in the page.
  */
 export function articleText(html: string, maxChars = 4000): string {
-  const body = html
-    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-    // Reference marks ([1], [a], [citation needed]) and their notes.
-    .replace(/<sup\b[\s\S]*?<\/sup\s*>/gi, '');
+  let body = html;
+  // Scripts first, so a `</style>` written inside one can't end anything early.
+  for (const name of ['script', 'style', 'noscript', 'template']) body = withoutElements(body, name, ' ');
+  // Reference marks ([1], [a], [citation needed]) and their notes.
+  body = withoutElements(body, 'sup', '');
   // Infoboxes, navigation boxes and other tables aren't prose.
   const prose = withoutTables(body);
   const paragraphs: string[] = [];
   let used = 0;
-  for (const m of prose.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p\s*>/gi)) {
-    const text = plain(m[1]!);
+  for (const p of elements(prose, 'p')) {
+    const text = plain(prose.slice(p.inner, p.innerEnd));
     if (text.length < 2) continue;
     paragraphs.push(text);
     used += text.length + 2;
     if (used >= maxChars) break;
   }
   // Pages that aren't made of paragraphs (some non-Wikipedia collections): all of the text.
-  const text = paragraphs.length ? paragraphs.join('\n\n') : plain(prose.replace(/<head\b[\s\S]*?<\/head\s*>/i, ' '));
+  const text = paragraphs.length ? paragraphs.join('\n\n') : plain(withoutElements(prose, 'head', ' '));
   return clipText(text, maxChars);
+}
+
+interface Span {
+  start: number;
+  /** Where the element's content starts and ends. */
+  inner: number;
+  innerEnd: number;
+  end: number;
+}
+
+/**
+ * Each `<name …>…</name>` in `html`, in order, each ending at the first closing tag after it
+ * opens. A forward scan that never goes back over text it has passed, so broken markup (many
+ * tags never closed) costs no more than good markup. An element never closed ends the scan:
+ * there is no closing tag after it for any later one either.
+ */
+function* elements(html: string, name: string): Generator<Span> {
+  const open = new RegExp(`<${name}(?=[\\s/>])`, 'gi');
+  const close = new RegExp(`</${name}\\s*>`, 'gi');
+  for (let from = 0; ; ) {
+    open.lastIndex = from;
+    const o = open.exec(html);
+    if (!o) return;
+    const gt = html.indexOf('>', o.index);
+    if (gt < 0) return;
+    close.lastIndex = gt + 1;
+    const c = close.exec(html);
+    if (!c) return;
+    from = c.index + c[0].length;
+    yield { start: o.index, inner: gt + 1, innerEnd: c.index, end: from };
+  }
+}
+
+/** `html` with each `name` element, content and all, replaced by `instead`. One left open stays, with the rest of the page. */
+function withoutElements(html: string, name: string, instead: string): string {
+  let out = '';
+  let from = 0;
+  for (const e of elements(html, name)) {
+    out += html.slice(from, e.start) + instead;
+    from = e.end;
+  }
+  return out + html.slice(from);
 }
 
 /** `html` without its tables, nested ones and all: each outermost table goes as a whole. */

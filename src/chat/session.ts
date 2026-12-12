@@ -559,9 +559,12 @@ async function answerWithLookup(
   let ctx: RetrievedContext | null = null;
   let sources: { title: string; url: string }[] | undefined;
   const notes: string[] = [];
-  reply.meta = { tool: 'wikipedia' };
+  const offline = collections.value.length > 0;
+  const online = settings.value.tools.wikipedia;
+  // Named for where the answer can come from: a collection, or Wikipedia when that's on.
+  reply.meta = { tool: offline && !online ? 'knowledge' : 'wikipedia' };
   // Offline collections first: when they have the answer, nothing leaves the device.
-  if (collections.value.length) {
+  if (offline) {
     try {
       const found = await unlessStopped(searchOffline(query, signal), signal);
       if (found.passages.length) {
@@ -573,7 +576,7 @@ async function answerWithLookup(
       notes.push(`Offline collections skipped: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  if (!ctx && settings.value.tools.wikipedia) {
+  if (!ctx && online) {
     try {
       ctx = await unlessStopped(searchWikipedia(query), signal);
       if (!ctx.passages.length) notes.push(`Nothing relevant on Wikipedia for “${query}”.`);
@@ -586,7 +589,10 @@ async function answerWithLookup(
   }
   const note = notes.join(' ') || undefined;
   const combined = [notice, note].filter(Boolean).join(' ') || undefined;
-  const meta = { tool: ctx?.tool === 'knowledge' ? ('knowledge' as const) : ('wikipedia' as const), sources: sources?.length ? sources : undefined, note: combined };
+  // Credited to the lookup that answered, else to the last one tried: an offline-only miss
+  // never says it asked Wikipedia.
+  const tool = ctx?.tool === 'knowledge' || (!ctx && offline && !online) ? ('knowledge' as const) : ('wikipedia' as const);
+  const meta = { tool, sources: sources?.length ? sources : undefined, note: combined };
   await answerFromContext(reply, ctx, meta, history, show, signal);
 }
 

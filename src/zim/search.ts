@@ -94,6 +94,18 @@ export async function searchCollections(
     seen.add(key);
     found.push({ target, entry });
   };
+  // A collection that can't be read (damaged, or cut short) is left out, and the others still
+  // answer. Only when every one fails, with nothing found, is that an error.
+  const broken = new Map<string, unknown>();
+  const healthy = () => targets.filter((t) => !broken.has(t.id));
+  const attempt = async <T>(target: SearchTarget, fn: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await fn();
+    } catch (err) {
+      broken.set(target.id, err);
+      return null;
+    }
+  };
   const candidates = titleCandidates(query);
   const words = (s: string) => s.split(' ').length;
   let best = 0;
@@ -101,9 +113,9 @@ export async function searchCollections(
     // The longest runs that name articles are the answer; shorter ones are parts of them
     // ("Graham Bell" inside "Alexander Graham Bell").
     if (best && words(phrase) < best) break;
-    for (const target of targets) {
+    for (const target of healthy()) {
       if (signal?.aborted || found.length >= limit) break;
-      const e = await findArticle(target.archive, phrase);
+      const e = await attempt(target, () => findArticle(target.archive, phrase));
       if (e) {
         add(target, e);
         best ||= words(phrase);
@@ -111,10 +123,11 @@ export async function searchCollections(
     }
   }
   if (!found.length && candidates[0]) {
-    for (const target of targets) {
+    for (const target of healthy()) {
       for (const variant of capitalisations(candidates[0])) {
-        if (signal?.aborted) break;
-        for (const e of await target.archive.titlesStartingWith(variant, limit)) if (e.mime === 'text/html') add(target, e);
+        if (signal?.aborted || broken.has(target.id)) break;
+        const entries = await attempt(target, () => target.archive.titlesStartingWith(variant, limit));
+        for (const e of entries ?? []) if (e.mime === 'text/html') add(target, e);
       }
     }
   }
@@ -123,11 +136,15 @@ export async function searchCollections(
   const from: string[] = [];
   for (const { target, entry } of found) {
     if (signal?.aborted) break;
-    const html = new TextDecoder().decode((await target.archive.read(entry)).data);
-    const text = articleText(html, chars);
+    const article = await attempt(target, () => target.archive.read(entry));
+    if (!article) continue;
+    const text = articleText(new TextDecoder().decode(article.data), chars);
     if (!text) continue;
     passages.push({ title: entry.title, text, url: articleUrl(target.id, entry.path) });
     from.push(target.title);
+    // Let the page draw between articles: reading one can take a moment on a phone.
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
+  if (!passages.length && targets.length && broken.size === targets.length) throw broken.values().next().value;
   return { tool: 'knowledge', query, passages, from };
 }

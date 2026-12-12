@@ -87,6 +87,10 @@ describe('factual questions with offline collections', () => {
     mocks.offline = [];
     await session.send('who was ada lovelace?');
     expect(mocks.liveCalls).toEqual([]);
+    // The miss is the collections', not Wikipedia's: nothing was asked online.
+    const miss = session.active.value?.messages.at(-1);
+    expect(miss?.meta?.tool).toBe('knowledge');
+    expect(miss?.content).toContain('Nothing in your offline collections');
   });
 
   it('works as before with no collections', async () => {

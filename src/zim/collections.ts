@@ -56,13 +56,28 @@ function storage(): Storage | null {
 
 export const collections = signal<Collection[]>(parseCollections(storage()?.getItem(KEY) ?? null));
 
-function persist(list: Collection[]): void {
-  collections.value = list;
-  try {
-    storage()?.setItem(KEY, JSON.stringify(list));
-  } catch {
-    // The list still works for this visit.
-  }
+// Another tab added or removed one: show the same list here.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === KEY) collections.value = parseCollections(e.newValue);
+  });
+}
+
+/** The list as last saved, by any tab, or this tab's own where nothing can be saved. */
+function savedCollections(): Collection[] {
+  const s = storage();
+  return s ? parseCollections(s.getItem(KEY)) : collections.value;
+}
+
+/**
+ * Change the list: read it as saved, change that, and save it. Called while holding the files
+ * lock (where the browser has Web Locks), so changes from two tabs can't overwrite each other.
+ * Throws when the list can't be saved, with this tab's list left as it was.
+ */
+function updateCollections(change: (list: Collection[]) => Collection[]): void {
+  const next = change(savedCollections());
+  storage()?.setItem(KEY, JSON.stringify(next));
+  collections.value = next;
 }
 
 /** The Origin Private File System, where the browser has one. */
@@ -97,7 +112,9 @@ export function openCollection(c: Collection): Promise<ZimArchive> {
 /** What a ZIM file says about itself. */
 export async function describe(archive: ZimArchive, fallbackTitle: string): Promise<Omit<Collection, 'id' | 'file' | 'size' | 'addedAt'>> {
   const [title, description, language, date, name, flavour] = await Promise.all(
-    ['Title', 'Description', 'Language', 'Date', 'Name', 'Flavour'].map((k) => archive.metadata(k).catch(() => null)),
+    // Absent metadata is null; an error (damaged, or compressed in a way EdgeChat can't read)
+    // means the articles won't read either, so the file is turned away.
+    ['Title', 'Description', 'Language', 'Date', 'Name', 'Flavour'].map((k) => archive.metadata(k)),
   );
   const clean = (s: string | null | undefined) => s?.trim() || undefined;
   return {
@@ -114,6 +131,8 @@ export async function describe(archive: ZimArchive, fallbackTitle: string): Prom
 export const adding = signal<{ id: string; title: string; done: number; total: number } | null>(null);
 
 let worker: Worker | null = null;
+/** Copies asked to stop, including any not yet handed to the worker. */
+const stopping = new Set<string>();
 const waiting = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
 
 function filesWorker(): Worker {
@@ -146,40 +165,66 @@ function filesWorker(): Worker {
 export async function addFromFile(file: File): Promise<Collection> {
   if (!canStoreCollections()) throw new ZimError('This browser can’t keep offline collections.');
   if (adding.value) throw new ZimError('Another collection is being added. Wait for it to finish.');
-  const archive = await ZimArchive.open(blobSource(file));
-  const about = await describe(archive, file.name.replace(/\.zim$/i, ''));
   const id = crypto.randomUUID();
   const name = `${id}.zim`;
-  await requestPersistence();
-  adding.value = { id, title: about.title, done: 0, total: file.size };
-  const copy = () =>
-    new Promise<void>((resolve, reject) => {
-      waiting.set(id, { resolve, reject });
-      filesWorker().postMessage({ type: 'copy', id, name, file } satisfies FilesRequest);
-    });
+  // Taken before anything is awaited, so a second pick can't start alongside this one.
+  adding.value = { id, title: file.name, done: 0, total: file.size };
   try {
-    // Held while copying, so another tab tidying up doesn't take the file for a leftover.
-    await withLock(copy);
+    const archive = await ZimArchive.open(blobSource(file));
+    const about = await describe(archive, file.name.replace(/\.zim$/i, ''));
+    await requestPersistence();
+    if (adding.value?.id === id) adding.value = { ...adding.value, title: about.title };
+    const c: Collection = { id, file: name, size: file.size, addedAt: Date.now(), ...about };
+    // Held while copying and saving the list, so another tab tidying up doesn't take the file
+    // for a leftover, and its own changes to the list aren't lost.
+    await withLock(async () => {
+      await copy(id, name, file);
+      try {
+        updateCollections((list) => [...list, c]);
+      } catch {
+        // Not listed, it would be deleted as a leftover anyway: say so now and free the space.
+        await (await opfs())?.removeEntry(name).catch(() => undefined);
+        throw new ZimError('The collection couldn’t be saved to the list. The device may be out of space.');
+      }
+    });
+    return c;
   } finally {
+    stopping.delete(id);
     adding.value = null;
   }
-  const c: Collection = { id, file: name, size: file.size, addedAt: Date.now(), ...about };
-  persist([...collections.value, c]);
-  return c;
+}
+
+function copy(id: string, name: string, file: File): Promise<void> {
+  // Stopped while checking the file or waiting for the lock: nothing to copy.
+  if (stopping.has(id)) return Promise.reject(new Error('Cancelled.'));
+  return new Promise<void>((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    filesWorker().postMessage({ type: 'copy', id, name, file } satisfies FilesRequest);
+  });
 }
 
 export function cancelAdd(): void {
   const a = adding.value;
-  if (a && worker) worker.postMessage({ type: 'cancel', id: a.id } satisfies FilesRequest);
+  if (!a) return;
+  stopping.add(a.id);
+  worker?.postMessage({ type: 'cancel', id: a.id } satisfies FilesRequest);
 }
 
 export async function removeCollection(id: string): Promise<void> {
-  const c = collections.value.find((x) => x.id === id);
-  if (!c) return;
-  persist(collections.value.filter((x) => x.id !== id));
-  archives.delete(id);
-  const dir = await opfs();
-  await dir?.removeEntry(c.file).catch(() => undefined);
+  const shown = collections.value.find((x) => x.id === id);
+  // Gone from this screen at once, even while another tab's copy holds the lock.
+  collections.value = collections.value.filter((x) => x.id !== id);
+  await withLock(async () => {
+    const c = savedCollections().find((x) => x.id === id) ?? shown;
+    if (!c) return;
+    try {
+      updateCollections((list) => list.filter((x) => x.id !== id));
+    } catch {
+      // The list can't be saved: the startup tidy drops the entry once its file is gone.
+    }
+    archives.delete(id);
+    await (await opfs())?.removeEntry(c.file).catch(() => undefined);
+  });
 }
 
 /**
@@ -200,9 +245,17 @@ async function tidy(): Promise<void> {
   if (!dir || adding.value) return;
   const files = new Set<string>();
   for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) files.add(name);
-  const listed = collections.value.filter((c) => files.has(c.file));
-  if (listed.length !== collections.value.length) persist(listed);
-  const keep = new Set(listed.map((c) => c.file));
+  // The list as saved now, not as this tab loaded it: another tab may have added to it since.
+  const saved = savedCollections();
+  const listed = saved.filter((c) => files.has(c.file));
+  if (listed.length !== saved.length) {
+    try {
+      updateCollections((list) => list.filter((c) => files.has(c.file)));
+    } catch {
+      collections.value = listed;
+    }
+  }
+  const keep = new Set(saved.map((c) => c.file));
   for (const name of files) if (!keep.has(name) && !adding.value) await dir.removeEntry(name).catch(() => undefined);
 }
 

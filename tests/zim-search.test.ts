@@ -67,6 +67,31 @@ describe('searching offline collections', () => {
     expect(ctx.from).toEqual(['First', 'Second']);
     expect(ctx.passages.map((p) => p.url)).toEqual([articleUrl('a', 'Telephone'), articleUrl('b', 'Telephone')]);
   });
+
+  it('keeps what healthy collections found when another can’t be read', async () => {
+    const good = await target('a', 'Good');
+    // Damaged at each step a search takes: finding a title, a prefix, or reading the article.
+    const steps = [
+      ['findByPath', 'telephone'],
+      ['findByPath', 'photosynth'],
+      ['titlesStartingWith', 'photosynth'],
+      ['read', 'telephone'],
+    ] as const;
+    for (const [fail, query] of steps) {
+      const bad = await target('b', 'Bad');
+      Object.assign(bad.archive, { [fail]: () => Promise.reject(new Error('This ZIM file is damaged.')) });
+      const ctx = await searchCollections([bad, good], query);
+      expect(ctx.from, `${fail} / ${query}`).toEqual(['Good']);
+    }
+  });
+
+  it('fails only when every collection does', async () => {
+    const bad = await target('b', 'Bad');
+    bad.archive.findByPath = () => Promise.reject(new Error('This ZIM file is damaged.'));
+    await expect(searchCollections([bad], 'telephone')).rejects.toThrow('damaged');
+    // Nothing found in a healthy one is an answer, not an error.
+    expect((await searchCollections([bad, await target()], 'quantum chromodynamics')).passages).toEqual([]);
+  });
 });
 
 describe('links to offline articles', () => {
