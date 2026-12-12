@@ -16,6 +16,7 @@
     "@marp-team/marpit": "^3.2.3",
     "@milkdown/kit": "^7.25.0",
     "@preact/signals": "^2.11.4",
+    "fzstd": "^0.1.1",
     "idb": "^8.0.4",
     "markdown-it": "^14.3.3",
     "preact": "^11.3.0"
