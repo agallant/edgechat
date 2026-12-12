@@ -37,6 +37,14 @@ on it runs on your own device, even offline. Your chats never leave it.
   any chat. EdgeChat finds the matching passages on the device and the model answers from them,
   with the exact lines from the note shown underneath so you can check. Without a model loaded,
   you get those lines directly. Notes never leave the device and are included in exports.
+- **Offline knowledge**: add a [Kiwix](https://library.kiwix.org) collection (a ZIM file, such
+  as offline Wikipedia, WikiMed or Wikivoyage) on the Knowledge screen, and questions EdgeChat
+  recognizes as lookups ("who invented the telephone?", "what is photosynthesis?") are answered
+  from it first, with no lookup leaving the device; other messages go to the model as usual.
+  Sources open the article inside EdgeChat. Live Wikipedia is asked only when the Wikipedia tool
+  is on and the collections have nothing, or can't be read (a damaged file); the reply says
+  which collections, if any, couldn't be read. With the Wikipedia tool off, nothing is ever looked up online. A curated list with
+  in-app downloads is next; see [`ROADMAP.md`](ROADMAP.md).
 - **Documents**: write Markdown documents under Artifacts, in a formatted editor (bold, headings,
   lists, links, tables, code) or as plain Markdown, switching any time. Each saves as you type.
   Export one as Markdown, as a standalone web page, or as a PDF through the print dialog.

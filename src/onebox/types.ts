@@ -7,6 +7,8 @@ export type ToolId =
   | 'currency'
   | 'dictionary'
   | 'wikipedia'
+  /** An offline collection (Kiwix) on the device. */
+  | 'knowledge'
   | 'notes';
 
 export interface Source {

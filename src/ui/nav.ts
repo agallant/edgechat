@@ -1,11 +1,13 @@
 import { signal } from '@preact/signals';
+import { parseArticleHash, type ArticleRef } from '../zim/search';
 
-export type View = 'chat' | 'models' | 'notes' | 'settings' | 'artifacts';
+export type View = 'chat' | 'models' | 'notes' | 'knowledge' | 'article' | 'settings' | 'artifacts';
 
 function fromHash(): View {
   const h = location.hash.replace('#', '');
+  if (parseArticleHash(h)) return 'article';
   if (h === 'artifacts' || h.startsWith('artifacts/')) return 'artifacts';
-  return h === 'models' || h === 'notes' || h === 'settings' ? h : 'chat';
+  return h === 'models' || h === 'notes' || h === 'knowledge' || h === 'settings' ? h : 'chat';
 }
 
 /** The artifact open in the editor (`#artifacts/<id>`), or null for the list. */
@@ -22,6 +24,8 @@ function artifactFromHash(): string | null {
 /** The current screen, mirrored in the URL hash so the back button/gesture works. */
 export const view = signal<View>(fromHash());
 export const openArtifactId = signal<string | null>(artifactFromHash());
+/** The article being shown, when the view is `article`. */
+export const article = signal<ArticleRef | null>(parseArticleHash(location.hash));
 export const sidebarOpen = signal(false);
 
 /**
@@ -54,7 +58,9 @@ window.addEventListener('hashchange', () => {
   const n = ++navSeq;
   const v = fromHash();
   const id = artifactFromHash();
+  const ref = parseArticleHash(location.hash);
   const apply = () => {
+    article.value = ref;
     view.value = v;
     openArtifactId.value = id;
   };
@@ -159,7 +165,7 @@ export function closeArtifact(): void {
   openArtifactId.value = null;
 }
 
-export function go(v: View): void {
+export function go(v: Exclude<View, 'article'>): void {
   sidebarOpen.value = false;
   const n = ++navSeq;
   if (openArtifactId.value === null) return move(v);

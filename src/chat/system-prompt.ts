@@ -8,7 +8,8 @@
  * Placeholders, each replaced with a sentence or two (or nothing):
  * - `{date}`: today's date.
  * - `{task}`: what the model is helping with (chatting, or writing a document).
- * - `{resources}`: the sources and tools turned on in Settings, and what the model can't do.
+ * - `{resources}`: the sources and tools turned on in Settings (and offline collections, when
+ *   there are any), and what the model can't do.
  */
 import type { ToolSettings } from '../onebox/router';
 
@@ -20,6 +21,8 @@ export interface PromptEnv {
   date: Date;
   /** A model under about half a billion parameters: the shortest wording of each part. */
   tiny?: boolean;
+  /** Offline collections (Kiwix ZIM files) are on the device, so factual questions look there first. */
+  knowledge?: boolean;
 }
 
 export const DEFAULT_SYSTEM_PROMPT = [
@@ -88,7 +91,11 @@ function resources(env: PromptEnv): string {
   // Writing help gives the model only the document: sources and tools don't apply there.
   if (env.task === 'writing') return env.tiny ? '' : offline;
   const t = env.tools;
-  const sources = [t.wikipedia && 'Wikipedia', t.notes && 'the user’s notes'].filter(Boolean) as string[];
+  const sources = [
+    env.knowledge && 'offline collections on this device',
+    t.wikipedia && 'Wikipedia',
+    t.notes && 'the user’s notes',
+  ].filter(Boolean) as string[];
   const tools = [
     t.offline && 'maths, unit conversions and dates',
     t.weather && 'weather',

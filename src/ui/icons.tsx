@@ -70,6 +70,12 @@ export const NotesIcon = icon(
     <path d="M14 3v5h5M9 13h7M9 17h5" />
   </>,
 );
+export const BookIcon = icon(
+  <>
+    <path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2z" />
+    <path d="M4 20a2 2 0 0 0 2 2h13v-4M9 7h6" />
+  </>,
+);
 export const UploadIcon = icon(<path d="M12 16V5M7 10l5-5 5 5M5 20h14" />);
 export const DownloadIcon = icon(<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />);
 export const DocIcon = icon(

@@ -28,6 +28,14 @@ describe('renderSystemPrompt', () => {
     expect(renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env({ tiny: true })).length).toBeLessThan(600);
   });
 
+  it('names offline collections first when the device has any', () => {
+    const p = renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env({ knowledge: true }));
+    expect(p).toContain('passages from offline collections on this device, Wikipedia and the user’s notes');
+    const only = renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env({ knowledge: true, tools: allOff }));
+    expect(only).toContain('passages from offline collections on this device to the message');
+    expect(renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env({ knowledge: true })).length).toBeLessThan(1000);
+  });
+
   it('only mentions sources and tools that are on', () => {
     const p = renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env({ tools: { ...allOff, notes: true } }));
     expect(p).toContain('passages from the user’s notes');

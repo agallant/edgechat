@@ -1,6 +1,7 @@
 import { paramsB } from '../llm/catalog';
 import { loadedModel } from '../llm/engine';
 import { settings } from '../settings';
+import { collections } from '../zim/collections';
 import { renderSystemPrompt, type PromptTask } from './system-prompt';
 
 /** The share of a prompt the system prompt may use: the question, sources or document need the rest. */
@@ -20,7 +21,13 @@ export function systemRoom(promptTokens: number): number {
 export function systemPromptFor(task: PromptTask, opts: { maxChars?: number; now?: Date } = {}): string {
   const s = settings.value;
   if (!s.systemPromptOn) return '';
-  const env = { task, tools: s.tools, date: opts.now ?? new Date(), tiny: isTinyModel(loadedModel.value?.params) };
+  const env = {
+    task,
+    tools: s.tools,
+    date: opts.now ?? new Date(),
+    tiny: isTinyModel(loadedModel.value?.params),
+    knowledge: collections.value.length > 0,
+  };
   const full = renderSystemPrompt(s.systemPrompt, env);
   const max = opts.maxChars ?? Infinity;
   if (full.length <= max) return full;
