@@ -47,7 +47,7 @@ export const MAX_FACTOR = 1e14;
 /** Words go up to the quintillions. */
 const MAX_WORDS = 10n ** 21n - 1n;
 
-const LEAD = /^(?:(?:what(?:'s| is)|whats|convert|show|write|give me|tell me|find|calculate|compute|please|can you|could you)\s+)+/i;
+const LEAD = /^(?:(?:what(?:'s| is)|whats|convert|show|write(?!\s+out\b)|give me|tell me|find|calculate|compute|please|can you|could you)\s+)+/i;
 const TRAIL = /\s*[?.!]+$/;
 
 export function detectNumbers(message: string): NumberIntent | null {
@@ -263,19 +263,26 @@ export function isbnValid(isbn: string): boolean {
     }
     return sum % 11 === 0;
   }
+  // ISBN-13s are EAN-13 codes in the Bookland ranges, 978 and 979.
+  if (!/^97[89]/.test(isbn)) return false;
   let sum = 0;
   for (let i = 0; i < 13; i++) sum += Number(isbn[i]) * (i % 2 ? 3 : 1);
   return sum % 10 === 0;
 }
 
-/** IBAN lengths by country (the SWIFT registry); a country not listed fails the check. */
+/**
+ * IBAN lengths by country (the SWIFT registry); a country not listed fails the check. Only the
+ * length, the characters and the MOD-97 check digits are tested, not each country's layout, so
+ * a pass is described as that rather than as a real account.
+ */
 const IBAN_LENGTHS: Record<string, number> = {
-  AD: 24, AE: 23, AL: 28, AT: 20, AZ: 28, BA: 20, BE: 16, BG: 22, BH: 22, BR: 29, BY: 28, CH: 21, CR: 22,
-  CY: 28, CZ: 24, DE: 22, DK: 18, DO: 28, EE: 20, EG: 29, ES: 24, FI: 18, FO: 18, FR: 27, GB: 22, GE: 22,
-  GI: 23, GL: 18, GR: 27, GT: 28, HR: 21, HU: 28, IE: 22, IL: 23, IQ: 23, IS: 26, IT: 27, JO: 30, KW: 30,
-  KZ: 20, LB: 28, LC: 32, LI: 21, LT: 20, LU: 20, LV: 21, MC: 27, MD: 24, ME: 22, MK: 19, MR: 27, MT: 31,
-  MU: 30, NL: 18, NO: 15, PK: 24, PL: 28, PS: 29, PT: 25, QA: 29, RO: 24, RS: 22, SA: 24, SC: 31, SE: 24,
-  SI: 19, SK: 24, SM: 27, ST: 25, SV: 28, TL: 23, TN: 24, TR: 26, UA: 29, VA: 22, VG: 24, XK: 20,
+  AD: 24, AE: 23, AL: 28, AT: 20, AZ: 28, BA: 20, BE: 16, BG: 22, BH: 22, BI: 27, BR: 29, BY: 28, CH: 21,
+  CR: 22, CY: 28, CZ: 24, DE: 22, DJ: 27, DK: 18, DO: 28, EE: 20, EG: 29, ES: 24, FI: 18, FK: 18, FO: 18,
+  FR: 27, GB: 22, GE: 22, GI: 23, GL: 18, GR: 27, GT: 28, HN: 28, HR: 21, HU: 28, IE: 22, IL: 23, IQ: 23,
+  IS: 26, IT: 27, JO: 30, KW: 30, KZ: 20, LB: 28, LC: 32, LI: 21, LT: 20, LU: 20, LV: 21, LY: 25, MC: 27,
+  MD: 24, ME: 22, MK: 19, MN: 20, MR: 27, MT: 31, MU: 30, NI: 28, NL: 18, NO: 15, OM: 23, PK: 24, PL: 28,
+  PS: 29, PT: 25, QA: 29, RO: 24, RS: 22, RU: 33, SA: 24, SC: 31, SD: 18, SE: 24, SI: 19, SK: 24, SM: 27,
+  SO: 23, ST: 25, SV: 28, TL: 23, TN: 24, TR: 26, UA: 29, VA: 22, VG: 24, XK: 20, YE: 30,
 };
 
 export type IbanResult = { valid: true; country: string } | { valid: false; reason: string };
@@ -390,7 +397,7 @@ function checkAnswer(scheme: 'card' | 'isbn' | 'iban', input: string): ToolAnswe
   } else {
     const r = checkIban(input);
     valid = r.valid;
-    sub = r.valid ? `a well-formed ${r.country} IBAN` : r.reason;
+    sub = r.valid ? `right length and check digits for a ${r.country} IBAN` : r.reason;
   }
   const what = { card: 'Card number', isbn: 'ISBN', iban: 'IBAN' }[scheme];
   const headline = valid ? 'Valid' : 'Not valid';
