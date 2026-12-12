@@ -4,6 +4,7 @@ import { systemPromptFor, systemRoom } from '../src/chat/active-prompt';
 import { DEFAULT_SYSTEM_PROMPT, PREVIOUS_DEFAULTS, renderSystemPrompt, type PromptEnv } from '../src/chat/system-prompt';
 import { DEFAULT_TOOLS } from '../src/onebox/router';
 import { DEFAULTS, parseSettings, settings } from '../src/settings';
+import { collections } from '../src/zim/collections';
 
 const date = new Date(2026, 11, 10);
 const env = (over: Partial<PromptEnv> = {}): PromptEnv => ({ task: 'chat', tools: { ...DEFAULT_TOOLS }, date, ...over });
@@ -94,6 +95,19 @@ describe('systemPromptFor', () => {
     // A 2,048-token prompt holds the whole default; the 384-token floor holds none of it.
     expect(full.length).toBeLessThanOrEqual(systemRoom(2048));
     expect(systemPromptFor('chat', { now: date, maxChars: systemRoom(384) })).toBe('');
+  });
+
+  it('names offline collections only when lookups use them', () => {
+    const saved = collections.value;
+    collections.value = [{ id: 'c', file: 'c.zim', title: 'Chemistry', size: 1, addedAt: 0 }];
+    settings.value = { ...DEFAULTS };
+    expect(systemPromptFor('chat', { now: date })).toContain('offline collections on this device');
+    settings.value = { ...DEFAULTS, offlineLookups: false };
+    expect(systemPromptFor('chat', { now: date })).not.toContain('offline collections');
+    collections.value = [];
+    settings.value = { ...DEFAULTS };
+    expect(systemPromptFor('chat', { now: date })).not.toContain('offline collections');
+    collections.value = saved;
   });
 
   it('is empty when turned off', () => {

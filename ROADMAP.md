@@ -54,7 +54,8 @@ Steps, each its own PR:
    hosts.
 4. **Search quality**: title search first; full-text search, using the file's own index or a
    small one built on the device, if the first steps show it's needed.
-5. **Settings**: choose live Wikipedia, offline knowledge, or both (offline first).
+5. ~~Settings~~ (done): the Knowledge screen asks where to look things up: offline first, then
+   Wikipedia; offline collections only; live Wikipedia only; or nowhere.
 
 ## 3. More smart answers
 
