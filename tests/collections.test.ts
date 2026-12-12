@@ -17,7 +17,10 @@ const zimFile = () => new File([buildZim(items) as BlobPart], 'tiny.zim');
 let store: Map<string, string>;
 let failWrites: boolean;
 let files: Set<string>;
+/** What a file holds, where a test needs it read back (empty otherwise). */
+let contents: Map<string, Blob>;
 let copies: string[];
+let downloadsRun: string[];
 let held: Promise<void> | null;
 let onStorage: ((e: { key: string; newValue: string | null }) => void) | null;
 
@@ -25,7 +28,9 @@ function fakeBrowser() {
   store = new Map();
   failWrites = false;
   files = new Set();
+  contents = new Map();
   copies = [];
+  downloadsRun = [];
   held = null;
   onStorage = null;
   vi.stubGlobal('window', {
@@ -43,7 +48,7 @@ function fakeBrowser() {
   const dir = {
     getFileHandle: async (name: string) => {
       if (!files.has(name)) throw new DOMException('Not found', 'NotFoundError');
-      return { getFile: async () => new File([], name) };
+      return { getFile: async () => new File([contents.get(name) ?? new Blob([])], name) };
     },
     removeEntry: async (name: string) => void files.delete(name),
     keys: async function* () {
@@ -81,8 +86,14 @@ function fakeBrowser() {
         if (type === 'message') this.listeners.push(fn);
       }
       postMessage(req: { type: string; id: string; name?: string }) {
-        if (req.type !== 'copy') return;
-        copies.push(req.name!);
+        if (req.type === 'download') {
+          downloadsRun.push(req.name!);
+          contents.set(req.name!, zimFile());
+        } else if (req.type === 'copy') {
+          copies.push(req.name!);
+        } else {
+          return;
+        }
         files.add(req.name!);
         setTimeout(() => this.listeners.forEach((l) => l({ data: { type: 'done', id: req.id } })), 0);
       }
@@ -223,5 +234,135 @@ describe('removing and tidying', () => {
     await k.tidyCollections();
     expect(files).toEqual(new Set(['other.zim']));
     expect(JSON.parse(store.get(KEY)!).map((x: { id: string }) => x.id)).toEqual(['other']);
+  });
+});
+
+describe('downloading from Kiwix', () => {
+  const DOWNLOADS = 'edgechat:knowledge-downloads';
+  const entry = { name: 'tiny', title: 'Tiny', about: 'A tiny one.', approxBytes: 1000, suits: 'try' as const };
+  const live = { file: 'tiny_2026-12.zim', bytes: 1000 };
+  const saved = () => JSON.parse(store.get(DOWNLOADS) ?? '[]') as { id: string; file: string; done: number }[];
+
+  it('adds the finished download to the list and forgets it as a download', async () => {
+    const k = await load();
+    const c = await k.startDownload(entry, live);
+    expect(c?.title).toBe('Tiny');
+    expect(downloadsRun).toEqual([c!.file]);
+    expect(JSON.parse(store.get(KEY)!).map((x: { id: string }) => x.id)).toEqual([c!.id]);
+    expect(saved()).toEqual([]);
+    expect(k.adding.value).toBeNull();
+  });
+
+  it('frees the space when the finished download can’t be saved to the list', async () => {
+    vi.stubGlobal('localStorage', undefined);
+    const k = await load();
+    await expect(k.startDownload(entry, live)).rejects.toThrow('couldn’t be saved');
+    expect(files.size).toBe(0);
+  });
+
+  it('pauses before starting when paused while waiting for the lock', async () => {
+    const k = await load();
+    let release!: () => void;
+    held = new Promise((r) => (release = r));
+    const started = k.startDownload(entry, live);
+    await tick();
+    k.pauseDownload();
+    release();
+    expect(await started).toBeNull();
+    expect(downloadsRun).toEqual([]);
+    expect(saved()).toHaveLength(1);
+    expect(k.adding.value).toBeNull();
+  });
+
+  it('allows one transfer at a time', async () => {
+    const k = await load();
+    const adding = k.addFromFile(zimFile());
+    await expect(k.startDownload(entry, live)).rejects.toThrow('Another collection');
+    await adding;
+    expect(saved()).toEqual([]);
+  });
+
+  it('keeps another tab’s paused download when tidying, with how far it got', async () => {
+    const k = await load();
+    const d = { id: 'd', file: 'd.zim', key: 'tiny', title: 'Tiny', url: 'https://mirror.download.kiwix.org/zim/tiny.zim', size: 1000, done: 0 };
+    store.set(DOWNLOADS, JSON.stringify([d]));
+    files.add('d.zim').add('leftover.zim');
+    contents.set('d.zim', new Blob([new Uint8Array(400)]));
+    await k.tidyCollections();
+    expect(files).toEqual(new Set(['d.zim']));
+    expect(saved()).toEqual([{ ...d, done: 400 }]);
+  });
+
+  const paused = { id: 'd', file: 'd.zim', key: 'tiny', title: 'Tiny', url: 'https://mirror.download.kiwix.org/zim/tiny.zim', size: 1000, done: 400 };
+
+  it('doesn’t start a download that can’t be saved to the list', async () => {
+    const k = await load();
+    failWrites = true;
+    await expect(k.startDownload(entry, live)).rejects.toThrow('couldn’t be saved');
+    expect(downloadsRun).toEqual([]);
+    expect(k.downloads.value).toEqual([]);
+  });
+
+  it('resumes only when what’s left fits, keeping what’s downloaded otherwise', async () => {
+    const k = await load();
+    store.set(DOWNLOADS, JSON.stringify([paused]));
+    files.add('d.zim');
+    contents.set('d.zim', new Blob([new Uint8Array(400)]));
+    let quota = 500;
+    Object.assign(navigator.storage, { estimate: async () => ({ quota, usage: 0 }) });
+    await expect(k.resumeDownload('d')).rejects.toThrow('Not enough space');
+    expect(downloadsRun).toEqual([]);
+    expect(saved()).toEqual([paused]);
+    // 600 bytes left, not the whole 1000, have to fit.
+    quota = 700;
+    expect((await k.resumeDownload('d'))?.id).toBe('d');
+    expect(downloadsRun).toEqual(['d.zim']);
+  });
+
+  it('checks the space against the file on disk, which may be ahead of the saved progress', async () => {
+    const k = await load();
+    store.set(DOWNLOADS, JSON.stringify([{ ...paused, done: 0 }]));
+    files.add('d.zim');
+    contents.set('d.zim', new Blob([new Uint8Array(800)]));
+    Object.assign(navigator.storage, { estimate: async () => ({ quota: 300, usage: 0 }) });
+    expect((await k.resumeDownload('d'))?.id).toBe('d');
+    expect(downloadsRun).toEqual(['d.zim']);
+  });
+
+  it('doesn’t fetch again what another tab finished while this one waited', async () => {
+    const k = await load();
+    store.set(DOWNLOADS, JSON.stringify([paused]));
+    let release!: () => void;
+    held = new Promise((r) => (release = r));
+    const resumed = k.resumeDownload('d');
+    await tick();
+    store.set(DOWNLOADS, '[]');
+    store.set(KEY, JSON.stringify([{ id: 'd', file: 'd.zim', title: 'Tiny', size: 1000, addedAt: 1 }]));
+    release();
+    expect(await resumed).toBeNull();
+    expect(downloadsRun).toEqual([]);
+    expect(JSON.parse(store.get(KEY)!)).toHaveLength(1);
+  });
+
+  it('keeps the file when another tab finished the download being deleted', async () => {
+    const k = await load();
+    k.downloads.value = [paused];
+    store.set(KEY, JSON.stringify([{ id: 'd', file: 'd.zim', title: 'Tiny', size: 1000, addedAt: 1 }]));
+    files.add('d.zim');
+    await k.discardDownload('d');
+    expect(files).toEqual(new Set(['d.zim']));
+    expect(k.downloads.value).toEqual([]);
+  });
+
+  it('deletes a paused download from the saved list, keeping another tab’s', async () => {
+    const k = await load();
+    const d = { id: 'd', file: 'd.zim', key: 'tiny', title: 'Tiny', url: 'https://mirror.download.kiwix.org/zim/tiny.zim', size: 1000, done: 10 };
+    store.set(DOWNLOADS, JSON.stringify([d]));
+    k.downloads.value = [d];
+    store.set(DOWNLOADS, JSON.stringify([d, { ...d, id: 'e', file: 'e.zim', key: 'other' }]));
+    files.add('d.zim').add('e.zim');
+    await k.discardDownload('d');
+    expect(saved().map((x) => x.id)).toEqual(['e']);
+    expect(files).toEqual(new Set(['e.zim']));
   });
 });

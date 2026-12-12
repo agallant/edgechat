@@ -1419,6 +1419,25 @@ a {
   padding: 4px 0;
 }
 
+.note-list li.catalog-item {
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 8px 0;
+}
+
+.catalog-item .collection {
+  flex: 1 1 220px;
+  gap: 2px;
+}
+
+.catalog-item .progress {
+  margin: 6px 0 0;
+}
+
+.catalog-item .row-actions {
+  margin: 0;
+}
+
 .note-title {
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -1884,4 +1903,10 @@ a {
   line-height: 1.6;
   margin: 0 0 12px;
   overflow-wrap: anywhere;
+}
+
+.catalog-item a.note-meta {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
 }

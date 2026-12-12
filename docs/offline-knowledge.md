@@ -62,11 +62,13 @@ tests build small ZIM files in both layouts, so they need no network.
   flavour (`mini`, `nopic`, `maxi`), size in bytes, article count, language, date and a `.meta4`
   link. So the app can show live sizes and the latest date.
 - **Files**: `download.kiwix.org` redirects to `lb.download.kiwix.org`, which redirects to a
-  nearby mirror. Kiwix's own hosts send CORS headers, including `Range` and `Content-Range`, so a
+  nearby mirror. The catalog's `length` is rounded up (23,322,624 bytes listed for a file of
+  23,322,446), so the server's `Content-Length` / `Content-Range` decides when a download is
+  complete. Kiwix's own hosts send CORS headers, including `Range` and `Content-Range`, so a
   download can be resumed. Third-party mirrors couldn't all be checked from here. The `.meta4`
-  file lists them in order. The plan: try the redirect, and if the browser refuses the mirror's
-  response, fall back to `mirror.download.kiwix.org`, Kiwix's own mirror. That one is confirmed:
-  it answers ranged requests with `206` and CORS.
+  file lists them in order. Mirrors would each need listing in the Content-Security-Policy and
+  can't all be checked, so EdgeChat downloads from `mirror.download.kiwix.org`, Kiwix's own
+  server. It answers ranged requests with `206` and CORS.
 - **Storage**: written into the Origin Private File System from a worker with
   `createSyncAccessHandle` (Chrome 102, Safari 15.2, Firefox 111), in chunks, so a multi-GB file
   never sits in memory. Resuming continues from the file's current size with a `Range` request.
@@ -75,10 +77,9 @@ tests build small ZIM files in both layouts, so they need no network.
   the browser not to evict the files. Safari 17 and later gives an origin up to about 60% of the
   disk, and a web app on the home screen isn't subject to Safari's 7-day eviction. Both still need
   checking on a device with a large collection.
-- **Content-Security-Policy**: `connect-src` gains `https://library.kiwix.org`,
-  `https://opds.library.kiwix.org`, `https://download.kiwix.org`, `https://lb.download.kiwix.org`
-  and `https://mirror.download.kiwix.org` (plus mirrors, if allowed). Only the Knowledge screen
-  contacts them.
+- **Content-Security-Policy**: `connect-src` gains just two hosts:
+  `https://opds.library.kiwix.org` (the catalog, asked directly to skip the redirect) and
+  `https://mirror.download.kiwix.org` (downloads). Only the Knowledge screen contacts them.
 - **Already downloaded elsewhere**: "Add a file from this device" reads a `.zim` with a file
   picker and copies it into the private file system, in chunks, so it stays available offline.
 

@@ -3,6 +3,7 @@ import { formatBytes } from '../llm/cache';
 import { settings } from '../settings';
 import { adding, addFromFile, canStoreCollections, cancelAdd, collections, removeCollection } from '../zim/collections';
 import { TrashIcon, UploadIcon } from './icons';
+import { KnowledgeCatalog } from './KnowledgeCatalog';
 import { Page } from './Page';
 
 /** Offline knowledge: Kiwix collections kept on this device, which factual questions are answered from first. */
@@ -43,8 +44,10 @@ export function KnowledgeView() {
           : ' Live Wikipedia is off, so nothing else is asked.'}
       </p>
 
+      <KnowledgeCatalog />
+
       <section class="panel" aria-labelledby="add-zim">
-        <h2 id="add-zim">Add a collection</h2>
+        <h2 id="add-zim">Add a file from this device</h2>
         {supported ? (
           <>
             <p class="hint">
@@ -67,7 +70,7 @@ export function KnowledgeView() {
                 onChange={(e) => void addFile(e.currentTarget.files)}
               />
             </div>
-            {busy && (
+            {busy && !busy.download && (
               <>
                 <div
                   class="progress"

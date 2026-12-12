@@ -48,10 +48,10 @@ Steps, each its own PR:
 2. ~~Answer from a collection~~ (done): a Knowledge screen to add a ZIM file from the device
    (copied into the Origin Private File System), questions recognized as lookups searched there
    first by title, and sources that open the article inside EdgeChat.
-3. **The Knowledge list**: the curated catalog above with sizes, a fit-for-this-device check,
-   download with progress, pause and resume, and delete; the same layout as the Models screen.
-   The Content-Security-Policy gains Kiwix's catalog and download hosts, and only this screen
-   contacts them.
+3. ~~The Knowledge list~~ (done): the curated list with live sizes and dates from Kiwix's
+   catalog, a free-space check, download from Kiwix's own server with pause and resume (also
+   across reloads), and delete. The Content-Security-Policy gains Kiwix's catalog and download
+   hosts.
 4. **Search quality**: title search first; full-text search, using the file's own index or a
    small one built on the device, if the first steps show it's needed.
 5. **Settings**: choose live Wikipedia, offline knowledge, or both (offline first).
