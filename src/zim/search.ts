@@ -79,21 +79,14 @@ export function parseArticleHash(hash: string): ArticleRef | null {
 
 /**
  * Up to `limit` articles for `query` across the collections, as passages for the model, each
- * with a link that opens the article inside EdgeChat.
+ * with a link that opens the article inside EdgeChat. `skipped` names the collections that
+ * couldn't be read, so a reply can say so rather than that nothing was there.
  */
 export async function searchCollections(
   targets: SearchTarget[],
   query: string,
   { limit = 3, chars = 1200, signal }: { limit?: number; chars?: number; signal?: AbortSignal } = {},
-): Promise<RetrievedContext & { from: string[] }> {
-  const found: { target: SearchTarget; entry: DirEntry }[] = [];
-  const seen = new Set<string>();
-  const add = (target: SearchTarget, entry: DirEntry) => {
-    const key = `${target.id}/${entry.index}`;
-    if (seen.has(key) || found.length >= limit) return;
-    seen.add(key);
-    found.push({ target, entry });
-  };
+): Promise<RetrievedContext & { from: string[]; skipped: string[] }> {
   // A collection that can't be read (damaged, or cut short) is left out, and the others still
   // answer. Only when every one fails, with nothing found, is that an error.
   const broken = new Map<string, unknown>();
@@ -106,6 +99,29 @@ export async function searchCollections(
       return null;
     }
   };
+  const passages: RetrievedContext['passages'] = [];
+  /** Which collection each passage came from, by title. */
+  const from: string[] = [];
+  const seen = new Set<string>();
+  const full = () => !!signal?.aborted || passages.length >= limit;
+  /**
+   * Read a match into a passage at once, so only articles that read count: one that fails
+   * doesn't take a place, or stop a shorter title elsewhere from answering.
+   */
+  const take = async (target: SearchTarget, entry: DirEntry): Promise<boolean> => {
+    const key = `${target.id}/${entry.index}`;
+    if (seen.has(key) || full()) return false;
+    seen.add(key);
+    const article = await attempt(target, () => target.archive.read(entry));
+    if (!article) return false;
+    const text = articleText(new TextDecoder().decode(article.data), chars);
+    if (!text) return false;
+    passages.push({ title: entry.title, text, url: articleUrl(target.id, entry.path) });
+    from.push(target.title);
+    // Let the page draw between articles: reading one can take a moment on a phone.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return true;
+  };
   const candidates = titleCandidates(query);
   const words = (s: string) => s.split(' ').length;
   let best = 0;
@@ -114,37 +130,21 @@ export async function searchCollections(
     // ("Graham Bell" inside "Alexander Graham Bell").
     if (best && words(phrase) < best) break;
     for (const target of healthy()) {
-      if (signal?.aborted || found.length >= limit) break;
+      if (full()) break;
       const e = await attempt(target, () => findArticle(target.archive, phrase));
-      if (e) {
-        add(target, e);
-        best ||= words(phrase);
-      }
+      if (e && (await take(target, e))) best ||= words(phrase);
     }
   }
-  if (!found.length && candidates[0]) {
+  if (!passages.length && candidates[0]) {
     for (const target of healthy()) {
       for (const variant of capitalisations(candidates[0])) {
-        if (signal?.aborted || broken.has(target.id)) break;
+        if (full() || broken.has(target.id)) break;
         const entries = await attempt(target, () => target.archive.titlesStartingWith(variant, limit));
-        for (const e of entries ?? []) if (e.mime === 'text/html') add(target, e);
+        for (const e of entries ?? []) if (e.mime === 'text/html') await take(target, e);
       }
     }
   }
-  const passages = [];
-  /** Which collection each passage came from, by title. */
-  const from: string[] = [];
-  for (const { target, entry } of found) {
-    if (signal?.aborted) break;
-    const article = await attempt(target, () => target.archive.read(entry));
-    if (!article) continue;
-    const text = articleText(new TextDecoder().decode(article.data), chars);
-    if (!text) continue;
-    passages.push({ title: entry.title, text, url: articleUrl(target.id, entry.path) });
-    from.push(target.title);
-    // Let the page draw between articles: reading one can take a moment on a phone.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
   if (!passages.length && targets.length && broken.size === targets.length) throw broken.values().next().value;
-  return { tool: 'knowledge', query, passages, from };
+  const skipped = targets.filter((t) => broken.has(t.id)).map((t) => t.title);
+  return { tool: 'knowledge', query, passages, from, skipped };
 }

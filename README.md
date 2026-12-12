@@ -43,7 +43,7 @@ on it runs on your own device, even offline. Your chats never leave it.
   from it first, with no lookup leaving the device; other messages go to the model as usual.
   Sources open the article inside EdgeChat. Live Wikipedia is asked only when the Wikipedia tool
   is on and the collections have nothing, or can't be read (a damaged file); the reply says
-  which. With the Wikipedia tool off, nothing is ever looked up online. A curated list with
+  which collections, if any, couldn't be read. With the Wikipedia tool off, nothing is ever looked up online. A curated list with
   in-app downloads is next; see [`ROADMAP.md`](ROADMAP.md).
 - **Documents**: write Markdown documents under Artifacts, in a formatted editor (bold, headings,
   lists, links, tables, code) or as plain Markdown, switching any time. Each saves as you type.

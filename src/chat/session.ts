@@ -560,9 +560,10 @@ async function answerWithLookup(
   let sources: { title: string; url: string }[] | undefined;
   const notes: string[] = [];
   const offline = collections.value.length > 0;
-  const online = settings.value.tools.wikipedia;
+  /** Whether Wikipedia was asked: the setting is read again just before, as it can change meanwhile. */
+  let askedOnline = false;
   // Named for where the answer can come from: a collection, or Wikipedia when that's on.
-  reply.meta = { tool: offline && !online ? 'knowledge' : 'wikipedia' };
+  reply.meta = { tool: offline && !settings.value.tools.wikipedia ? 'knowledge' : 'wikipedia' };
   // Offline collections first: when they have the answer, nothing leaves the device.
   if (offline) {
     try {
@@ -570,13 +571,17 @@ async function answerWithLookup(
       if (found.passages.length) {
         ctx = found;
         sources = found.passages.map((p, i) => ({ title: `${p.title} — ${found.from[i]}`, url: p.url }));
+      } else if (found.skipped?.length) {
+        notes.push(`Nothing in your offline collections for “${query}”, but some couldn’t be read: ${found.skipped.join(', ')}.`);
       } else notes.push(`Nothing in your offline collections for “${query}”.`);
     } catch (err) {
       if (err instanceof Stopped) throw err;
       notes.push(`Offline collections skipped: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  if (!ctx && online) {
+  // Read now, not before the offline search: Wikipedia may have been switched off meanwhile.
+  if (!ctx && settings.value.tools.wikipedia) {
+    askedOnline = true;
     try {
       ctx = await unlessStopped(searchWikipedia(query), signal);
       if (!ctx.passages.length) notes.push(`Nothing relevant on Wikipedia for “${query}”.`);
@@ -591,7 +596,7 @@ async function answerWithLookup(
   const combined = [notice, note].filter(Boolean).join(' ') || undefined;
   // Credited to the lookup that answered, else to the last one tried: an offline-only miss
   // never says it asked Wikipedia.
-  const tool = ctx?.tool === 'knowledge' || (!ctx && offline && !online) ? ('knowledge' as const) : ('wikipedia' as const);
+  const tool = ctx?.tool === 'knowledge' || (!ctx && offline && !askedOnline) ? ('knowledge' as const) : ('wikipedia' as const);
   const meta = { tool, sources: sources?.length ? sources : undefined, note: combined };
   await answerFromContext(reply, ctx, meta, history, show, signal);
 }

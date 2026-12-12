@@ -148,6 +148,7 @@ describe('article text', () => {
     expect(articleText('<p>One.</p><sup>[1]<p>Two.</p>')).toBe('One.\n\nTwo.');
     expect(articleText('<p>One.</p><script>x()<p>Two.</p>')).toBe('One.\n\nTwo.');
     expect(articleText('<script>a("</style>")</script><style>p{}</style><p>Body.</p>')).toBe('Body.');
+    expect(articleText('<style>p::after{content:"<script>"}</style><p>Article prose.</p><script>x()</script>')).toBe('Article prose.');
     expect(articleText('<P CLASS="x">Upper.</P ><pre>not a paragraph</pre>')).toBe('Upper.');
   });
 

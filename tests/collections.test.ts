@@ -19,6 +19,7 @@ let failWrites: boolean;
 let files: Set<string>;
 let copies: string[];
 let held: Promise<void> | null;
+let onStorage: ((e: { key: string; newValue: string | null }) => void) | null;
 
 function fakeBrowser() {
   store = new Map();
@@ -26,6 +27,12 @@ function fakeBrowser() {
   files = new Set();
   copies = [];
   held = null;
+  onStorage = null;
+  vi.stubGlobal('window', {
+    addEventListener: (type: string, fn: typeof onStorage) => {
+      if (type === 'storage') onStorage = fn;
+    },
+  });
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => store.get(k) ?? null,
     setItem: (k: string, v: string) => {
@@ -154,6 +161,18 @@ describe('adding a collection', () => {
     expect(((await settled) as Error).message).toBe('Cancelled.');
     expect(copies).toEqual([]);
     expect(k.collections.value).toEqual([]);
+  });
+});
+
+describe('other tabs', () => {
+  it('shows the list as saved now, not the older one an event carries', async () => {
+    const k = await load();
+    const b = { id: 'b', file: 'b.zim', title: 'B', size: 1, addedAt: 1 };
+    // Tab B saved [B] (event queued here), then this tab saved [B, A] before the event ran.
+    store.set(KEY, JSON.stringify([b]));
+    const c = await k.addFromFile(zimFile());
+    onStorage!({ key: KEY, newValue: JSON.stringify([b]) });
+    expect(k.collections.value.map((x) => x.id)).toEqual(['b', c.id]);
   });
 });
 

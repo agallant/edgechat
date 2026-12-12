@@ -56,10 +56,11 @@ function storage(): Storage | null {
 
 export const collections = signal<Collection[]>(parseCollections(storage()?.getItem(KEY) ?? null));
 
-// Another tab added or removed one: show the same list here.
+// Another tab added or removed one: show the same list here. Read as saved now rather than
+// taken from the event, which may be older than a change this tab saved since.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
-    if (e.key === KEY) collections.value = parseCollections(e.newValue);
+    if (e.key === KEY) collections.value = savedCollections();
   });
 }
 
@@ -276,10 +277,13 @@ async function requestPersistence(): Promise<void> {
 
 /** Search every collection on the device for a factual question's search phrase. */
 export async function searchOffline(query: string, signal?: AbortSignal): ReturnType<typeof searchCollections> {
+  const list = collections.value;
   const opened = await Promise.allSettled(
-    collections.value.map(async (c): Promise<SearchTarget> => ({ id: c.id, title: c.title, archive: await openCollection(c) })),
+    list.map(async (c): Promise<SearchTarget> => ({ id: c.id, title: c.title, archive: await openCollection(c) })),
   );
   const targets = opened.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
   if (!targets.length && opened.length) throw new ZimError('Your offline collections couldn’t be opened.');
-  return searchCollections(targets, query, { signal });
+  const unopened = list.filter((_, i) => opened[i]!.status === 'rejected').map((c) => c.title);
+  const found = await searchCollections(targets, query, { signal });
+  return { ...found, skipped: [...unopened, ...found.skipped] };
 }

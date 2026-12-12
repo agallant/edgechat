@@ -5,9 +5,9 @@
  * anything in the page.
  */
 export function articleText(html: string, maxChars = 4000): string {
-  let body = html;
-  // Scripts first, so a `</style>` written inside one can't end anything early.
-  for (const name of ['script', 'style', 'noscript', 'template']) body = withoutElements(body, name, ' ');
+  // In one pass in document order, so text inside one (a `</style>` in a script, a `<script>` in
+  // a CSS string) can't start or end another.
+  let body = withoutElements(html, 'script|style|noscript|template', ' ');
   // Reference marks ([1], [a], [citation needed]) and their notes.
   body = withoutElements(body, 'sup', '');
   // Infoboxes, navigation boxes and other tables aren't prose.
@@ -35,20 +35,23 @@ interface Span {
 }
 
 /**
- * Each `<name …>…</name>` in `html`, in order, each ending at the first closing tag after it
- * opens. A forward scan that never goes back over text it has passed, so broken markup (many
- * tags never closed) costs no more than good markup. An element never closed ends the scan:
- * there is no closing tag after it for any later one either.
+ * Each `<name …>…</name>` in `html`, in order, each ending at the first closing tag of its own
+ * kind after it opens; `names` may list several kinds (`script|style`). A forward scan that
+ * never goes back over text it has passed, so broken markup (many tags never closed) costs no
+ * more than good markup. An element never closed ends the scan, keeping the rest as it is.
  */
-function* elements(html: string, name: string): Generator<Span> {
-  const open = new RegExp(`<${name}(?=[\\s/>])`, 'gi');
-  const close = new RegExp(`</${name}\\s*>`, 'gi');
+function* elements(html: string, names: string): Generator<Span> {
+  const open = new RegExp(`<(${names})(?=[\\s/>])`, 'gi');
+  const closers = new Map<string, RegExp>();
   for (let from = 0; ; ) {
     open.lastIndex = from;
     const o = open.exec(html);
     if (!o) return;
     const gt = html.indexOf('>', o.index);
     if (gt < 0) return;
+    const name = o[1]!.toLowerCase();
+    let close = closers.get(name);
+    if (!close) closers.set(name, (close = new RegExp(`</${name}\\s*>`, 'gi')));
     close.lastIndex = gt + 1;
     const c = close.exec(html);
     if (!c) return;
@@ -57,11 +60,11 @@ function* elements(html: string, name: string): Generator<Span> {
   }
 }
 
-/** `html` with each `name` element, content and all, replaced by `instead`. One left open stays, with the rest of the page. */
-function withoutElements(html: string, name: string, instead: string): string {
+/** `html` with each `names` element, content and all, replaced by `instead`. One left open stays, with the rest of the page. */
+function withoutElements(html: string, names: string, instead: string): string {
   let out = '';
   let from = 0;
-  for (const e of elements(html, name)) {
+  for (const e of elements(html, names)) {
     out += html.slice(from, e.start) + instead;
     from = e.end;
   }
