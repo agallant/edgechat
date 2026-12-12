@@ -42,6 +42,8 @@ async function copy(id: string, name: string, file: Blob): Promise<void> {
 }
 
 self.addEventListener('message', (e: MessageEvent<FilesRequest>) => {
+  // Only the page that started this worker can talk to it.
+  if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'cancel') {
     cancelled.add(req.id);
