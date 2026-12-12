@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Card, Source, ToolId } from '../onebox/types';
+import { parseArticleHash } from '../zim/search';
 
 export interface MessageMeta {
   model?: string;
@@ -174,10 +175,11 @@ const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'weather', 'currency', 'dictionary', 'wikipedia', 'knowledge', 'notes']);
 
-/** A web link, or the in-app link to the Notes screen that note sources use. */
+/** A web link, or an in-app one: the Notes screen, or an article in an offline collection. */
 function isWebUrl(v: unknown): v is string {
   if (!str(v)) return false;
   if (v === '#notes') return true;
+  if (v.startsWith('#knowledge/')) return parseArticleHash(v) !== null;
   try {
     const u = new URL(v);
     return u.protocol === 'https:' || u.protocol === 'http:';
