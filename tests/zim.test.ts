@@ -153,7 +153,7 @@ describe('article text', () => {
   });
 
   it('stays linear on markup that never closes', () => {
-    for (const open of ['<p>', '<sup>', '<script>', '<style ', '<p ', '<head>']) {
+    for (const open of ['<p>', '<sup>', '<script>', '<style ', '<p ', '<head>', '<table ', '<table>']) {
       const bad = `${open}x `.repeat(100_000);
       const t0 = performance.now();
       articleText(bad);

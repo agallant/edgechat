@@ -73,17 +73,22 @@ function withoutElements(html: string, names: string, instead: string): string {
 
 /** `html` without its tables, nested ones and all: each outermost table goes as a whole. */
 function withoutTables(html: string): string {
-  const tag = /<(\/?)table\b[^>]*>/gi;
+  // Each tag's end is found with one forward look, so many tags never closed with `>` cost no
+  // more than one: the scan stops at the first, as nothing after it can end a tag.
+  const tag = /<(\/?)table(?=[\s/>])/gi;
   let out = '';
   let from = 0;
   let depth = 0;
   let opened = 0;
-  for (const m of html.matchAll(tag)) {
+  for (let m = tag.exec(html); m; m = tag.exec(html)) {
+    const gt = html.indexOf('>', m.index);
+    if (gt < 0) break;
+    tag.lastIndex = gt + 1;
     if (!m[1]) {
       if (depth++ === 0) opened = m.index;
     } else if (depth > 0 && --depth === 0) {
       out += `${html.slice(from, opened)} `;
-      from = m.index + m[0].length;
+      from = gt + 1;
     }
   }
   // A table never closed is kept, as before: better some extra text than losing the article.
