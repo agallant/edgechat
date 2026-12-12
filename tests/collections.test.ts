@@ -132,6 +132,24 @@ describe('adding a collection', () => {
     expect(k.collections.value).toEqual([]);
   });
 
+  it('isn’t offered without Web Locks, so two tabs can’t overwrite each other’s list', async () => {
+    vi.stubGlobal('navigator', { ...navigator, locks: undefined });
+    const k = await load();
+    expect(k.canStoreCollections()).toBe(false);
+    await expect(k.addFromFile(zimFile())).rejects.toThrow('can’t keep offline collections');
+    expect(copies).toEqual([]);
+  });
+
+  it('keeps both tabs’ additions when they overlap', async () => {
+    // Two tabs (two loads of the module sharing storage) add at the same moment.
+    const tabA = await load();
+    const addA = tabA.addFromFile(zimFile());
+    const tabB = await load();
+    const addB = tabB.addFromFile(zimFile());
+    const [a, b] = await Promise.all([addA, addB]);
+    expect(JSON.parse(store.get(KEY)!).map((x: { id: string }) => x.id).sort()).toEqual([a.id, b.id].sort());
+  });
+
   it('turns away a file whose metadata can’t be read', async () => {
     const k = await load();
     vi.spyOn(k.ZimArchive.prototype, 'metadata').mockRejectedValue(new k.ZimError('This file uses xz compression.'));

@@ -92,8 +92,18 @@ function opfs(): Promise<FileSystemDirectoryHandle> | null {
   return storage.getDirectory().then((root) => root.getDirectoryHandle(KNOWLEDGE_DIR, { create: true }));
 }
 
+/**
+ * Whether this browser can keep collections: the private file system, workers, and Web Locks,
+ * without which two tabs changing the list could overwrite each other (iOS Safari 15.2–15.3
+ * has the first two but not locks).
+ */
 export function canStoreCollections(): boolean {
-  return typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory && typeof Worker !== 'undefined';
+  return (
+    typeof navigator !== 'undefined' &&
+    !!navigator.storage?.getDirectory &&
+    !!navigator.locks &&
+    typeof Worker !== 'undefined'
+  );
 }
 
 const archives = new Map<string, Promise<ZimArchive>>();
@@ -266,9 +276,11 @@ async function tidy(): Promise<void> {
 
 const LOCK = 'edgechat-knowledge-files';
 
+/** Run `fn` holding the files lock, shared by every tab. Without Web Locks nothing changes. */
 function withLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  return locks ? locks.request(LOCK, fn) : fn();
+  if (!locks) return Promise.reject(new ZimError('This browser can’t keep offline collections.'));
+  return locks.request(LOCK, fn);
 }
 
 async function requestPersistence(): Promise<void> {
