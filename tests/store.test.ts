@@ -73,6 +73,12 @@ describe('conversation store', () => {
     const fromNotes = { ...c.messages[0], id: 'm4', role: 'assistant', meta: { tool: 'notes', sources: [{ title: 'Trip', url: '#notes' }] } };
     const [kept] = parseExport({ app: 'edgechat', conversations: [{ ...c, messages: [fromNotes] }] });
     expect(kept?.messages[0]?.meta).toEqual(fromNotes.meta);
+    const offline = { ...c.messages[0], id: 'm6', role: 'assistant', meta: { tool: 'knowledge', sources: [{ title: 'Water — Chemistry', url: '#knowledge/c1/Water%20(molecule)' }] } };
+    const [article] = parseExport({ app: 'edgechat', conversations: [{ ...c, messages: [offline] }] });
+    expect(article?.messages[0]?.meta).toEqual(offline.meta);
+    // Only well-formed article links: a bad escape or another in-app hash is still dropped.
+    const odd = { ...offline, meta: { tool: 'knowledge', sources: [{ title: 'x', url: '#knowledge/c1/%E0%A4%A' }, { title: 'y', url: '#settings' }] } };
+    expect(parseExport({ app: 'edgechat', conversations: [{ ...c, messages: [odd] }] })[0]?.messages[0]?.meta?.sources).toBeUndefined();
     expect(out?.messages[2]).toEqual(c.messages[0] && { ...c.messages[0], id: 'm3' });
   });
 

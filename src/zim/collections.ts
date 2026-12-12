@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
+import { formatBytes } from '../llm/cache';
 import { blobSource, ZimArchive, ZimError } from './archive';
-import { DOWNLOAD_HOST, downloadUrl, entryKey, type CatalogEntry, type LiveFile } from './catalog';
+import { checkedDownloadUrl, downloadUrl, entryKey, type CatalogEntry, type LiveFile } from './catalog';
 import { searchCollections, type SearchTarget } from './search';
 import { KNOWLEDGE_DIR, type FilesEvent, type FilesRequest } from './files-protocol';
 
@@ -57,13 +58,33 @@ function storage(): Storage | null {
 
 export const collections = signal<Collection[]>(parseCollections(storage()?.getItem(KEY) ?? null));
 
-function persist(list: Collection[]): void {
-  collections.value = list;
-  try {
-    storage()?.setItem(KEY, JSON.stringify(list));
-  } catch {
-    // The list still works for this visit.
-  }
+// Another tab added or removed one: show the same list here. Read as saved now rather than
+// taken from the event, which may be older than a change this tab saved since.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === KEY) collections.value = savedCollections();
+  });
+}
+
+/** The list as last saved, by any tab, or this tab's own where nothing can be saved. */
+function savedCollections(): Collection[] {
+  const s = storage();
+  return s ? parseCollections(s.getItem(KEY)) : collections.value;
+}
+
+/**
+ * Change the list: read it as saved, change that, and save it. Called while holding the files
+ * lock (where the browser has Web Locks), so changes from two tabs can't overwrite each other.
+ * Throws when the list can't be saved (or there's no storage), with this tab's list left as it was.
+ */
+function updateCollections(change: (list: Collection[]) => Collection[]): void {
+  const s = storage();
+  // No storage at all is a failed save too: the list would be gone after a reload, and the
+  // startup tidy would then delete the files it no longer lists.
+  if (!s) throw new ZimError('This browser can’t save the list of collections.');
+  const next = change(parseCollections(s.getItem(KEY)));
+  s.setItem(KEY, JSON.stringify(next));
+  collections.value = next;
 }
 
 /** The Origin Private File System, where the browser has one. */
@@ -73,8 +94,18 @@ function opfs(): Promise<FileSystemDirectoryHandle> | null {
   return storage.getDirectory().then((root) => root.getDirectoryHandle(KNOWLEDGE_DIR, { create: true }));
 }
 
+/**
+ * Whether this browser can keep collections: the private file system, workers, and Web Locks,
+ * without which two tabs changing the list could overwrite each other (iOS Safari 15.2–15.3
+ * has the first two but not locks).
+ */
 export function canStoreCollections(): boolean {
-  return typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory && typeof Worker !== 'undefined';
+  return (
+    typeof navigator !== 'undefined' &&
+    !!navigator.storage?.getDirectory &&
+    !!navigator.locks &&
+    typeof Worker !== 'undefined'
+  );
 }
 
 const archives = new Map<string, Promise<ZimArchive>>();
@@ -98,7 +129,9 @@ export function openCollection(c: Collection): Promise<ZimArchive> {
 /** What a ZIM file says about itself. */
 export async function describe(archive: ZimArchive, fallbackTitle: string): Promise<Omit<Collection, 'id' | 'file' | 'size' | 'addedAt'>> {
   const [title, description, language, date, name, flavour] = await Promise.all(
-    ['Title', 'Description', 'Language', 'Date', 'Name', 'Flavour'].map((k) => archive.metadata(k).catch(() => null)),
+    // Absent metadata is null; an error (damaged, or compressed in a way EdgeChat can't read)
+    // means the articles won't read either, so the file is turned away.
+    ['Title', 'Description', 'Language', 'Date', 'Name', 'Flavour'].map((k) => archive.metadata(k)),
   );
   const clean = (s: string | null | undefined) => s?.trim() || undefined;
   return {
@@ -126,6 +159,8 @@ export class TransferStopped extends Error {
 }
 
 let worker: Worker | null = null;
+/** Copies and downloads asked to stop, including any not yet handed to the worker. */
+const stopping = new Map<string, 'cancel' | 'pause'>();
 const waiting = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
 
 function filesWorker(): Worker {
@@ -151,6 +186,9 @@ function filesWorker(): Worker {
 }
 
 function runJob(req: Extract<FilesRequest, { type: 'copy' | 'download' }>): Promise<void> {
+  // Stopped while checking the file or waiting for the lock: nothing to do.
+  const why = stopping.get(req.id);
+  if (why) return Promise.reject(new TransferStopped(why === 'pause' ? 'Paused' : 'Cancelled.', why === 'cancel', why === 'pause'));
   return new Promise<void>((resolve, reject) => {
     waiting.set(req.id, { resolve, reject });
     filesWorker().postMessage(req satisfies FilesRequest);
@@ -165,32 +203,48 @@ function runJob(req: Extract<FilesRequest, { type: 'copy' | 'download' }>): Prom
 export async function addFromFile(file: File): Promise<Collection> {
   if (!canStoreCollections()) throw new ZimError('This browser can’t keep offline collections.');
   if (adding.value) throw new ZimError('Another collection is being added. Wait for it to finish.');
-  const archive = await ZimArchive.open(blobSource(file));
-  const about = await describe(archive, file.name.replace(/\.zim$/i, ''));
   const id = crypto.randomUUID();
   const name = `${id}.zim`;
-  await requestPersistence();
-  adding.value = { id, title: about.title, done: 0, total: file.size };
+  // Taken before anything is awaited, so a second pick can't start alongside this one.
+  adding.value = { id, title: file.name, done: 0, total: file.size };
   try {
-    // Held while copying, so another tab tidying up doesn't take the file for a leftover.
-    await withLock(() => runJob({ type: 'copy', id, name, file }));
+    const archive = await ZimArchive.open(blobSource(file));
+    const about = await describe(archive, file.name.replace(/\.zim$/i, ''));
+    await requestPersistence();
+    if (adding.value?.id === id) adding.value = { ...adding.value, title: about.title };
+    const c: Collection = { id, file: name, size: file.size, addedAt: Date.now(), ...about };
+    // Held while copying and saving the list, so another tab tidying up doesn't take the file
+    // for a leftover, and its own changes to the list aren't lost.
+    await withLock(async () => {
+      await runJob({ type: 'copy', id, name, file });
+      try {
+        updateCollections((list) => [...list, c]);
+      } catch {
+        // Not listed, it would be deleted as a leftover anyway: say so now and free the space.
+        await (await opfs())?.removeEntry(name).catch(() => undefined);
+        throw new ZimError('The collection couldn’t be saved to the list. The device may be out of space.');
+      }
+    });
+    return c;
   } finally {
+    stopping.delete(id);
     adding.value = null;
   }
-  const c: Collection = { id, file: name, size: file.size, addedAt: Date.now(), ...about };
-  persist([...collections.value, c]);
-  return c;
 }
 
 export function cancelAdd(): void {
   const a = adding.value;
-  if (a && worker) worker.postMessage({ type: 'cancel', id: a.id } satisfies FilesRequest);
+  if (!a) return;
+  stopping.set(a.id, 'cancel');
+  worker?.postMessage({ type: 'cancel', id: a.id } satisfies FilesRequest);
 }
 
 /** Stop the download under way, keeping what's downloaded so it can carry on later. */
 export function pauseDownload(): void {
   const a = adding.value;
-  if (a?.download && worker) worker.postMessage({ type: 'pause', id: a.id } satisfies FilesRequest);
+  if (!a?.download || stopping.get(a.id) === 'cancel') return;
+  stopping.set(a.id, 'pause');
+  worker?.postMessage({ type: 'pause', id: a.id } satisfies FilesRequest);
 }
 
 /** A download from Kiwix that hasn't finished: under way, paused, or cut off by closing the page. */
@@ -222,7 +276,7 @@ export function parseDownloads(raw: string | null): PendingDownload[] {
         typeof (d as PendingDownload).key === 'string' &&
         typeof (d as PendingDownload).title === 'string' &&
         typeof (d as PendingDownload).url === 'string' &&
-        (d as PendingDownload).url.startsWith(`${DOWNLOAD_HOST}/`) &&
+        checkedDownloadUrl((d as PendingDownload).url) === (d as PendingDownload).url &&
         typeof (d as PendingDownload).size === 'number' &&
         typeof (d as PendingDownload).done === 'number',
     );
@@ -233,30 +287,73 @@ export function parseDownloads(raw: string | null): PendingDownload[] {
 
 export const downloads = signal<PendingDownload[]>(parseDownloads(storage()?.getItem(DOWNLOADS_KEY) ?? null));
 
-function saveDownloads(list: PendingDownload[]): void {
-  downloads.value = list;
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === DOWNLOADS_KEY) downloads.value = savedDownloads();
+  });
+}
+
+/** The downloads as last saved, by any tab, or this tab's own where nothing can be saved. */
+function savedDownloads(): PendingDownload[] {
+  const s = storage();
+  return s ? parseDownloads(s.getItem(DOWNLOADS_KEY)) : downloads.value;
+}
+
+/**
+ * Change the downloads as saved (by any tab) and save them. Throws when they can't be saved,
+ * with this tab's list left as it was; with no storage at all they're kept for this visit.
+ */
+function updateDownloads(change: (list: PendingDownload[]) => PendingDownload[]): void {
+  const next = change(savedDownloads());
+  storage()?.setItem(DOWNLOADS_KEY, JSON.stringify(next));
+  downloads.value = next;
+}
+
+/** Note how a download got on. Not saving it only costs a little progress shown after a reload. */
+function updateDownload(id: string, patch: Partial<PendingDownload>): void {
   try {
-    storage()?.setItem(DOWNLOADS_KEY, JSON.stringify(list));
+    updateDownloads((list) => list.map((d) => (d.id === id ? { ...d, ...patch } : d)));
   } catch {
-    // Kept for this visit.
+    downloads.value = downloads.value.map((d) => (d.id === id ? { ...d, ...patch } : d));
   }
 }
 
-function updateDownload(id: string, patch: Partial<PendingDownload>): void {
-  saveDownloads(downloads.value.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+/** Forget a download. Not saved, it's dropped by tidying once its file is gone or listed. */
+function dropDownload(id: string): void {
+  try {
+    updateDownloads((list) => list.filter((d) => d.id !== id));
+  } catch {
+    downloads.value = downloads.value.filter((d) => d.id !== id);
+  }
+}
+
+/** Free space the browser will give EdgeChat, or null when it doesn't say. */
+async function freeSpace(): Promise<number | null> {
+  try {
+    const e = await navigator.storage.estimate?.();
+    return e?.quota === undefined ? null : Math.max(0, e.quota - (e.usage ?? 0));
+  } catch {
+    return null;
+  }
 }
 
 /** Download a collection from Kiwix's catalog into EdgeChat. */
 export async function startDownload(entry: CatalogEntry, live: LiveFile): Promise<Collection | null> {
   if (!canStoreCollections()) throw new ZimError('This browser can’t keep offline collections.');
+  if (adding.value) throw new ZimError('Another collection is being added. Wait for it to finish.');
   const key = entryKey(entry);
-  const existing = downloads.value.find((d) => d.key === key);
+  const existing = savedDownloads().find((d) => d.key === key);
   if (existing) return resumeDownload(existing.id);
   const id = crypto.randomUUID();
-  saveDownloads([
-    ...downloads.value,
-    { id, file: `${id}.zim`, key, title: entry.title, url: downloadUrl(live), size: live.bytes, done: 0 },
-  ]);
+  try {
+    updateDownloads((list) => [
+      ...list,
+      { id, file: `${id}.zim`, key, title: entry.title, url: downloadUrl(live), size: live.bytes, done: 0 },
+    ]);
+  } catch {
+    // Not saved, it couldn't be resumed or tidied: don't start what can't be kept track of.
+    throw new ZimError('The download couldn’t be saved to the list. The device may be out of space.');
+  }
   return resumeDownload(id);
 }
 
@@ -265,60 +362,111 @@ export async function startDownload(entry: CatalogEntry, live: LiveFile): Promis
  * was paused or cut off (it stays in `downloads`, with what's done, to resume).
  */
 export async function resumeDownload(id: string): Promise<Collection | null> {
-  const d = downloads.value.find((x) => x.id === id);
-  if (!d) return null;
+  const first = savedDownloads().find((x) => x.id === id);
+  if (!first) return null;
   if (adding.value) throw new ZimError('Another collection is being added. Wait for it to finish.');
-  await requestPersistence();
-  adding.value = { id, title: d.title, done: d.done, total: d.size, download: true };
-  updateDownload(id, { error: undefined });
+  // Taken before anything is awaited, so nothing else can start alongside this one.
+  adding.value = { id, title: first.title, done: first.done, total: first.size, download: true };
   try {
-    await withLock(() => runJob({ type: 'download', id, name: d.file, url: d.url, size: d.size }));
-  } catch (err) {
-    const now = adding.value?.id === id ? adding.value : null;
-    if (err instanceof TransferStopped && err.paused) {
-      // The server's size is exact; the catalog's is rounded.
-      updateDownload(id, { done: now?.done ?? d.done, size: now?.total ?? d.size, error: err.message === 'Paused' ? undefined : err.message });
-      return null;
-    }
-    // Cancelled, or failed in a way resuming won't fix: the worker has deleted the file.
-    saveDownloads(downloads.value.filter((x) => x.id !== id));
-    if (err instanceof TransferStopped && err.cancelled) return null;
-    throw err;
+    await requestPersistence();
+    updateDownload(id, { error: undefined });
+    // Held while downloading and saving the lists, so another tab tidying up doesn't take the
+    // file for a leftover, and its own changes to the lists aren't lost.
+    return await withLock(async () => {
+      // Read again now: another tab may have finished or deleted it while this one waited.
+      const d = savedDownloads().find((x) => x.id === id);
+      if (!d || savedCollections().some((c) => c.id === id || c.file === d.file)) {
+        if (d) dropDownload(id);
+        return null;
+      }
+      // Only what's left to fetch has to fit, going by the file itself: the saved progress can
+      // lag behind it (the page closed mid-download). Turned away here, what's downloaded is kept.
+      const onDisk = await opfs()
+        ?.then((dir) => dir.getFileHandle(d.file))
+        .then((h) => h.getFile())
+        .then((f) => f.size)
+        .catch(() => 0);
+      if (onDisk !== undefined && onDisk !== d.done) updateDownload(id, { done: onDisk });
+      const left = d.size - (onDisk ?? d.done);
+      const free = await freeSpace();
+      if (free !== null && left > free) {
+        throw new ZimError(`Not enough space to finish: ${formatBytes(left)} more is needed, and this browser offers EdgeChat ${formatBytes(free)}.`);
+      }
+      try {
+        await runJob({ type: 'download', id, name: d.file, url: d.url, size: d.size });
+      } catch (err) {
+        const now = adding.value?.id === id ? adding.value : null;
+        if (err instanceof TransferStopped && err.paused) {
+          // The server's size is exact; the catalog's is rounded.
+          updateDownload(id, { done: now?.done ?? d.done, size: now?.total ?? d.size, error: err.message === 'Paused' ? undefined : err.message });
+          return null;
+        }
+        // Cancelled, or failed in a way resuming won't fix: the worker has deleted the file.
+        dropDownload(id);
+        if (err instanceof TransferStopped && err.cancelled) return null;
+        throw err;
+      }
+      dropDownload(id);
+      let c: Collection;
+      try {
+        const dir = await opfs();
+        const file = await (await dir!.getFileHandle(d.file)).getFile();
+        const about = await describe(await ZimArchive.open(blobSource(file)), d.title);
+        c = { id, file: d.file, size: file.size, addedAt: Date.now(), ...about };
+      } catch (err) {
+        await (await opfs())?.removeEntry(d.file).catch(() => undefined);
+        throw new ZimError(`The downloaded file couldn’t be read: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      try {
+        updateCollections((list) => [...list, c]);
+      } catch {
+        // Not listed, it would be deleted as a leftover anyway: say so now and free the space.
+        await (await opfs())?.removeEntry(d.file).catch(() => undefined);
+        throw new ZimError('The collection couldn’t be saved to the list. The device may be out of space.');
+      }
+      return c;
+    });
   } finally {
+    stopping.delete(id);
     adding.value = null;
-  }
-  saveDownloads(downloads.value.filter((x) => x.id !== id));
-  try {
-    const dir = await opfs();
-    const file = await (await dir!.getFileHandle(d.file)).getFile();
-    const about = await describe(await ZimArchive.open(blobSource(file)), d.title);
-    const c: Collection = { id, file: d.file, size: file.size, addedAt: Date.now(), ...about };
-    persist([...collections.value, c]);
-    return c;
-  } catch (err) {
-    await (await opfs())?.removeEntry(d.file).catch(() => undefined);
-    throw new ZimError(`The downloaded file couldn’t be read: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
 /** Delete a paused download, or stop and delete one under way. */
 export async function discardDownload(id: string): Promise<void> {
-  if (adding.value?.id === id && worker) {
-    worker.postMessage({ type: 'cancel', id } satisfies FilesRequest);
+  if (adding.value?.id === id) {
+    stopping.set(id, 'cancel');
+    worker?.postMessage({ type: 'cancel', id } satisfies FilesRequest);
     return;
   }
-  const d = downloads.value.find((x) => x.id === id);
-  saveDownloads(downloads.value.filter((x) => x.id !== id));
-  if (d) await (await opfs())?.removeEntry(d.file).catch(() => undefined);
+  const shown = downloads.value.find((x) => x.id === id);
+  // Gone from this screen at once, even while another tab's download holds the lock.
+  downloads.value = downloads.value.filter((x) => x.id !== id);
+  await withLock(async () => {
+    const d = savedDownloads().find((x) => x.id === id) ?? shown;
+    if (!d) return;
+    dropDownload(id);
+    // Another tab may have finished it while this one waited: the file is a collection now.
+    if (savedCollections().some((c) => c.file === d.file)) return;
+    await (await opfs())?.removeEntry(d.file).catch(() => undefined);
+  });
 }
 
 export async function removeCollection(id: string): Promise<void> {
-  const c = collections.value.find((x) => x.id === id);
-  if (!c) return;
-  persist(collections.value.filter((x) => x.id !== id));
-  archives.delete(id);
-  const dir = await opfs();
-  await dir?.removeEntry(c.file).catch(() => undefined);
+  const shown = collections.value.find((x) => x.id === id);
+  // Gone from this screen at once, even while another tab's copy holds the lock.
+  collections.value = collections.value.filter((x) => x.id !== id);
+  await withLock(async () => {
+    const c = savedCollections().find((x) => x.id === id) ?? shown;
+    if (!c) return;
+    try {
+      updateCollections((list) => list.filter((x) => x.id !== id));
+    } catch {
+      // The list can't be saved: the startup tidy drops the entry once its file is gone.
+    }
+    archives.delete(id);
+    await (await opfs())?.removeEntry(c.file).catch(() => undefined);
+  });
 }
 
 /**
@@ -339,12 +487,21 @@ async function tidy(): Promise<void> {
   if (!dir || adding.value) return;
   const files = new Set<string>();
   for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) files.add(name);
-  const listed = collections.value.filter((c) => files.has(c.file));
-  if (listed.length !== collections.value.length) persist(listed);
+  // The lists as saved now, not as this tab loaded them: another tab may have added to them since.
+  const saved = savedCollections();
+  const listed = saved.filter((c) => files.has(c.file));
+  if (listed.length !== saved.length) {
+    try {
+      updateCollections((list) => list.filter((c) => files.has(c.file)));
+    } catch {
+      collections.value = listed;
+    }
+  }
   // How far each unfinished download got (it may have been cut off without a pause); one whose
   // file is gone starts again from nothing.
+  const pending = savedDownloads();
   const sizes = new Map<string, number>();
-  for (const d of downloads.value) {
+  for (const d of pending) {
     if (!files.has(d.file)) continue;
     const size = await dir
       .getFileHandle(d.file)
@@ -353,18 +510,24 @@ async function tidy(): Promise<void> {
       .catch(() => d.done);
     sizes.set(d.file, size);
   }
-  if (downloads.value.some((d) => (sizes.get(d.file) ?? 0) !== d.done)) {
-    saveDownloads(downloads.value.map((d) => ({ ...d, done: sizes.get(d.file) ?? 0 })));
+  if (pending.some((d) => (sizes.get(d.file) ?? 0) !== d.done)) {
+    try {
+      updateDownloads((list) => list.map((d) => ({ ...d, done: sizes.get(d.file) ?? 0 })));
+    } catch {
+      // Shown from what's on disk next time.
+    }
   }
-  const keep = new Set([...listed.map((c) => c.file), ...downloads.value.map((d) => d.file)]);
+  const keep = new Set([...saved.map((c) => c.file), ...pending.map((d) => d.file)]);
   for (const name of files) if (!keep.has(name) && !adding.value) await dir.removeEntry(name).catch(() => undefined);
 }
 
 const LOCK = 'edgechat-knowledge-files';
 
+/** Run `fn` holding the files lock, shared by every tab. Without Web Locks nothing changes. */
 function withLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  return locks ? locks.request(LOCK, fn) : fn();
+  if (!locks) return Promise.reject(new ZimError('This browser can’t keep offline collections.'));
+  return locks.request(LOCK, fn);
 }
 
 async function requestPersistence(): Promise<void> {
@@ -377,10 +540,13 @@ async function requestPersistence(): Promise<void> {
 
 /** Search every collection on the device for a factual question's search phrase. */
 export async function searchOffline(query: string, signal?: AbortSignal): ReturnType<typeof searchCollections> {
+  const list = collections.value;
   const opened = await Promise.allSettled(
-    collections.value.map(async (c): Promise<SearchTarget> => ({ id: c.id, title: c.title, archive: await openCollection(c) })),
+    list.map(async (c): Promise<SearchTarget> => ({ id: c.id, title: c.title, archive: await openCollection(c) })),
   );
   const targets = opened.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
   if (!targets.length && opened.length) throw new ZimError('Your offline collections couldn’t be opened.');
-  return searchCollections(targets, query, { signal });
+  const unopened = list.filter((_, i) => opened[i]!.status === 'rejected').map((c) => c.title);
+  const found = await searchCollections(targets, query, { signal });
+  return { ...found, skipped: [...unopened, ...found.skipped] };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOG, catalogUrl, downloadUrl, entryKey, parseCatalogFeed } from '../src/zim/catalog';
+import { CATALOG, catalogUrl, checkedDownloadUrl, downloadUrl, entryKey, parseCatalogFeed } from '../src/zim/catalog';
 import { parseDownloads } from '../src/zim/collections';
 
 const entry = (name: string, flavour: string, date: string, href: string, length = '23322624') => `
@@ -50,6 +50,27 @@ describe('Kiwix catalog', () => {
     const keys = CATALOG.map(entryKey);
     expect(new Set(keys).size).toBe(keys.length);
     expect(catalogUrl(CATALOG[0]!)).toBe('https://opds.library.kiwix.org/catalog/v2/entries?name=wikipedia_en_chemistry&count=20');
+  });
+});
+
+describe('download addresses', () => {
+  it('accepts only ZIM files on Kiwix’s download server', () => {
+    const ok = 'https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_en_top_mini_2026-09.zim';
+    expect(checkedDownloadUrl(ok)).toBe(ok);
+    for (const bad of [
+      'https://evil.example/zim/wikipedia/x.zim',
+      'http://mirror.download.kiwix.org/zim/x.zim',
+      'https://mirror.download.kiwix.org.evil.example/zim/x.zim',
+      'https://user@mirror.download.kiwix.org/zim/x.zim',
+      'https://mirror.download.kiwix.org/zim/x.zim?redirect=https://evil.example',
+      'https://mirror.download.kiwix.org/zim/a/b/x.zim',
+      'https://mirror.download.kiwix.org/zim/x..zim',
+      'https://mirror.download.kiwix.org/other/x.zim',
+      'https://mirror.download.kiwix.org/zim/x.html',
+      'not a url',
+    ]) {
+      expect(checkedDownloadUrl(bad), bad).toBeNull();
+    }
   });
 });
 

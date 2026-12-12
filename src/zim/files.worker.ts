@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { checkedDownloadUrl } from './catalog';
 import { CHUNK_BYTES, KNOWLEDGE_DIR, type FilesEvent, type FilesRequest } from './files-protocol';
 
 /**
@@ -11,6 +12,8 @@ import { CHUNK_BYTES, KNOWLEDGE_DIR, type FilesEvent, type FilesRequest } from '
 
 const stopping = new Map<string, 'cancel' | 'pause'>();
 const aborts = new Map<string, AbortController>();
+/** Jobs under way: a stop for anything else (one the page stopped before sending) is ignored. */
+const active = new Set<string>();
 
 function post(ev: FilesEvent): void {
   postMessage(ev);
@@ -34,6 +37,8 @@ async function withFile(id: string, name: string, job: (access: FileSystemSyncAc
   try {
     await job(access);
     access.flush();
+    // A cancel asked for while the last of it was written still wins.
+    if (stopping.get(id) === 'cancel') throw new Error('Cancelled');
     keep = true;
   } catch (err) {
     keep = stopping.get(id) === 'pause' || (err instanceof Error && err.name === 'NetworkLost');
@@ -56,6 +61,8 @@ async function copy(id: string, name: string, file: Blob): Promise<void> {
     for (let at = 0; at < file.size; ) {
       checkStop(id);
       const chunk = new Uint8Array(await file.slice(at, at + CHUNK_BYTES).arrayBuffer());
+      // Reading can take a while: a stop asked for meanwhile wins over writing it.
+      checkStop(id);
       writeAll(access, chunk, at);
       at += chunk.length;
       post({ type: 'progress', id, done: at, total: file.size });
@@ -69,6 +76,9 @@ async function copy(id: string, name: string, file: Blob): Promise<void> {
  * decides when the file is complete.
  */
 async function download(id: string, name: string, url: string, estimate: number): Promise<void> {
+  // Only ever a ZIM file from Kiwix's own server, whatever the page asks for.
+  const from = checkedDownloadUrl(url);
+  if (!from) throw new Error('That isn’t a download from Kiwix.');
   await withFile(id, name, async (access) => {
     let at = access.getSize();
     post({ type: 'progress', id, done: at, total: Math.max(estimate, at) });
@@ -76,7 +86,7 @@ async function download(id: string, name: string, url: string, estimate: number)
     aborts.set(id, abort);
     let res: Response;
     try {
-      res = await fetch(url, { headers: at ? { Range: `bytes=${at}-` } : {}, signal: abort.signal });
+      res = await fetch(from, { headers: at ? { Range: `bytes=${at}-` } : {}, signal: abort.signal });
     } catch (err) {
       checkStop(id);
       // Offline or the connection dropped: keep what's written, to resume.
@@ -98,6 +108,9 @@ async function download(id: string, name: string, url: string, estimate: number)
       access.truncate(0);
       at = 0;
       total = Number(res.headers.get('Content-Length'));
+    } else if (res.status === 408 || res.status === 429 || res.status >= 500) {
+      // Busy or briefly down: worth trying again, so what's written is kept.
+      throw lost(`Kiwix’s server is busy (it answered ${res.status}). Resume the download in a while.`);
     } else {
       throw new Error(`Kiwix’s server answered ${res.status}.`);
     }
@@ -142,12 +155,16 @@ function lost(message: string): Error {
 }
 
 self.addEventListener('message', (e: MessageEvent<FilesRequest>) => {
+  // Only the page that started this worker can talk to it.
+  if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'cancel' || req.type === 'pause') {
+    if (!active.has(req.id)) return;
     stopping.set(req.id, req.type);
     aborts.get(req.id)?.abort();
     return;
   }
+  active.add(req.id);
   const job = req.type === 'copy' ? copy(req.id, req.name, req.file) : download(req.id, req.name, req.url, req.size);
   job
     .then(
@@ -167,5 +184,6 @@ self.addEventListener('message', (e: MessageEvent<FilesRequest>) => {
     .finally(() => {
       stopping.delete(req.id);
       aborts.delete(req.id);
+      active.delete(req.id);
     });
 });
