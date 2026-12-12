@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 import { blobSource, ZimArchive, ZimError } from './archive';
-import { DOWNLOAD_HOST, downloadUrl, entryKey, type CatalogEntry, type LiveFile } from './catalog';
+import { checkedDownloadUrl, downloadUrl, entryKey, type CatalogEntry, type LiveFile } from './catalog';
 import { searchCollections, type SearchTarget } from './search';
 import { KNOWLEDGE_DIR, type FilesEvent, type FilesRequest } from './files-protocol';
 
@@ -275,7 +275,7 @@ export function parseDownloads(raw: string | null): PendingDownload[] {
         typeof (d as PendingDownload).key === 'string' &&
         typeof (d as PendingDownload).title === 'string' &&
         typeof (d as PendingDownload).url === 'string' &&
-        (d as PendingDownload).url.startsWith(`${DOWNLOAD_HOST}/`) &&
+        checkedDownloadUrl((d as PendingDownload).url) === (d as PendingDownload).url &&
         typeof (d as PendingDownload).size === 'number' &&
         typeof (d as PendingDownload).done === 'number',
     );

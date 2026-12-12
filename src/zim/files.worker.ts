@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { checkedDownloadUrl } from './catalog';
 import { CHUNK_BYTES, KNOWLEDGE_DIR, type FilesEvent, type FilesRequest } from './files-protocol';
 
 /**
@@ -73,6 +74,9 @@ async function copy(id: string, name: string, file: Blob): Promise<void> {
  * decides when the file is complete.
  */
 async function download(id: string, name: string, url: string, estimate: number): Promise<void> {
+  // Only ever a ZIM file from Kiwix's own server, whatever the page asks for.
+  const from = checkedDownloadUrl(url);
+  if (!from) throw new Error('That isn’t a download from Kiwix.');
   await withFile(id, name, async (access) => {
     let at = access.getSize();
     post({ type: 'progress', id, done: at, total: Math.max(estimate, at) });
@@ -80,7 +84,7 @@ async function download(id: string, name: string, url: string, estimate: number)
     aborts.set(id, abort);
     let res: Response;
     try {
-      res = await fetch(url, { headers: at ? { Range: `bytes=${at}-` } : {}, signal: abort.signal });
+      res = await fetch(from, { headers: at ? { Range: `bytes=${at}-` } : {}, signal: abort.signal });
     } catch (err) {
       checkStop(id);
       // Offline or the connection dropped: keep what's written, to resume.
