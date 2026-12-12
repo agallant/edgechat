@@ -119,7 +119,7 @@ function plain(fragment: string): string {
 }
 
 /**
- * `html` with every tag taken out, and any `<` with no `>` after it, so none can survive (from
+ * `html` with every tag and comment taken out, and any `<` with no `>` after it, so none can survive (from
  * `<scr<script>ipt>` or a tag cut off at the end): HTML text writes a real one as `&lt;`, which
  * decoding then restores. One pass, by hand rather than by a regular expression.
  */
@@ -128,6 +128,13 @@ function withoutTags(html: string): string {
   let from = 0;
   for (let lt = html.indexOf('<'); lt >= 0; lt = html.indexOf('<', from)) {
     out += html.slice(from, lt);
+    if (html.startsWith('<!--', lt)) {
+      // A comment goes whole, tags written inside it and all; one never ended runs to the end.
+      const end = html.indexOf('-->', lt + 4);
+      if (end < 0) return out;
+      from = end + 3;
+      continue;
+    }
     const gt = html.indexOf('>', lt + 1);
     // No `>` anywhere after: no more tags, only stray `<` to drop.
     if (gt < 0) return out + html.slice(lt + 1).split('<').join('');

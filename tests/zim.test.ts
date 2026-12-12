@@ -153,6 +153,8 @@ describe('article text', () => {
     expect(articleText('<!-- <template> --><p>Article <script>code()</script> prose.</p>')).toBe('Article prose.');
     expect(articleText('<template><p>Article <script>code()</script> prose.</p>')).toBe('Article prose.');
     expect(articleText('<!-- <p>Hidden.</p> --><p>Shown.</p>')).toBe('Shown.');
+    expect(articleText('<p>Visible <!-- <script>hidden()</script> --> prose.</p>')).toBe('Visible prose.');
+    expect(articleText('<p>Visible <!-- never ended <b>x</b></p>')).toBe('Visible');
     expect(articleText('<P CLASS="x">Upper.</P ><pre>not a paragraph</pre>')).toBe('Upper.');
   });
 
