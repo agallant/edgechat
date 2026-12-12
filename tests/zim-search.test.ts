@@ -5,7 +5,7 @@ import { buildZim, html, type Item } from './zim-fixture';
 
 const items: Item[] = [
   { ns: 'C', path: 'Telephone', title: 'Telephone', mime: 'text/html', content: html('Telephone', '<p>A telephone carries speech. Bell patented it in 1876.</p>') },
-  { ns: 'C', path: 'Alexander_Graham_Bell', title: 'Alexander Graham Bell', mime: 'text/html', content: html('Bell', '<p>Alexander Graham Bell was an inventor.</p>') },
+  { ns: 'C', path: 'Alexander_Graham_Bell', title: 'Alexander Graham Bell', mime: 'text/html', content: html('Bell', '<p>Alexander Graham Bell was an inventor. See also <a class="mw-disambig" href="Bell_(disambiguation)">Bell</a>.</p>') },
   { ns: 'C', path: 'Bell', title: 'Bell', mime: 'text/html', content: html('Bell', '<p>A bell is a percussion instrument.</p>') },
   { ns: 'C', path: 'Photosynthesis', title: 'Photosynthesis', mime: 'text/html', content: html('Photosynthesis', '<p>Plants make sugar from light.</p>') },
   { ns: 'C', path: 'Ada_Lovelace', title: 'Ada Lovelace', mime: 'text/html', content: html('Ada Lovelace', '<p>Ada Lovelace wrote the first program.</p>') },
@@ -55,6 +55,11 @@ describe('turning a question into titles', () => {
     expect(isDisambiguation(html('Mercury', '<p>Mercury may refer to:</p>'))).toBe(true);
     expect(isDisambiguation('<div id="disambigbox"></div><p>Bell</p>')).toBe(true);
     expect(isDisambiguation(html('Bell', '<p>A bell is a percussion instrument.</p>'))).toBe(false);
+    expect(isDisambiguation('<table id="x" class="metadata dmbox dmbox-disambig"></table><p>Bell</p>')).toBe(true);
+    // A link to a disambiguation page, or "may mean" in prose, doesn't make an article one.
+    expect(isDisambiguation(html('Alexander Graham Bell', '<p>Inventor; see <a class="mw-disambig" href="Bell">Bell</a>.</p>'))).toBe(false);
+    expect(isDisambiguation(html('Sign language', '<p>A sign language uses gestures. A gesture may mean a word or a whole sentence.</p>'))).toBe(false);
+    expect(isDisambiguation(html('Mercury', '<p>Mercury may also refer to:</p>'))).toBe(true);
   });
 });
 
@@ -93,6 +98,11 @@ describe('searching offline collections', () => {
     const t = await target();
     expect((await searchCollections([t], 'mercury thermometer')).passages.map((p) => p.title)).toEqual(['Thermometer']);
     expect((await searchCollections([t], 'mercury')).passages.map((p) => p.title)).toEqual(['Mercury']);
+  });
+
+  it('keeps an article that links to a disambiguation page', async () => {
+    const t = await target();
+    expect((await searchCollections([t], 'alexander graham bell')).passages.map((p) => p.title)).toEqual(['Alexander Graham Bell']);
   });
 
   it('searches every collection and says which one each passage came from', async () => {

@@ -88,10 +88,14 @@ async function findArticle(archive: ZimArchive, phrase: string): Promise<DirEntr
   return null;
 }
 
-/** A page that only lists articles a word may mean ("Mercury may refer to: …"). */
+/**
+ * A page that only lists articles a word may mean ("Mercury may refer to: …"): Wikipedia's
+ * disambiguation box, or an opening sentence that introduces a list. Links to such pages carry
+ * a class too (`mw-disambig`), so classes on links don't count, nor does "may mean" in prose.
+ */
 export function isDisambiguation(html: string): boolean {
-  if (/\b(?:id|class)="[^"]*disambig/i.test(html)) return true;
-  return /\bmay (?:also )?(?:refer to|mean|stand for)\b/i.test(articleText(html, 300));
+  if (/\bid="disambigbox"|\bclass="[^"]*\b(?:disambigbox|dmbox-disambig)\b/i.test(html)) return true;
+  return /^[^.:]{0,120}\bmay (?:also )?(?:refer to|mean|stand for)(?: one of the following)?\s*:/i.test(articleText(html, 300));
 }
 
 export function articleUrl(collectionId: string, path: string): string {
