@@ -55,6 +55,31 @@ describe('formulas', () => {
     expect(parseFormula('Ca(]')).toBeNull();
     expect(parseFormula('hello')).toBeNull();
   });
+
+  it('reads charges without changing the atoms', () => {
+    // One atom with a charge: iron(3+), not three iron atoms.
+    expect(parseFormula('Fe3+')).toEqual(new Map([['Fe', 1]]));
+    expect(parseFormula('Na+')).toEqual(new Map([['Na', 1]]));
+    expect(parseFormula('O2-')).toEqual(new Map([['O', 1]]));
+    // A single digit before a bare sign on a group is a subscript.
+    expect(parseFormula('NH4+')).toEqual(new Map([['N', 1], ['H', 4]]));
+    expect(parseFormula('OH-')).toEqual(new Map([['O', 1], ['H', 1]]));
+    // A charge set off by a space or ^ is read as a charge.
+    expect(parseFormula('SO4 2-')).toEqual(new Map([['S', 1], ['O', 4]]));
+    // "SO42-" could mean O4 with 2- or O42: refused rather than guessed.
+    expect(parseFormula('SO42-')).toBeNull();
+  });
+
+  it('refuses empty parts and zero counts', () => {
+    expect(parseFormula('CuSO4·5')).toBeNull();
+    expect(parseFormula('CuSO4·')).toBeNull();
+    expect(parseFormula('·H2O')).toBeNull();
+    expect(parseFormula('CuSO4··5H2O')).toBeNull();
+    expect(parseFormula('H0')).toBeNull();
+    expect(parseFormula('(H)0')).toBeNull();
+    expect(parseFormula('H2O·0H2O')).toBeNull();
+    expect(mass('CuSO4·5H2O')).toBeCloseTo(249.68, 1);
+  });
 });
 
 describe('answers', () => {

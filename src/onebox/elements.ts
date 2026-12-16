@@ -84,12 +84,24 @@ export function detectElement(message: string): ElementIntent | null {
  * charge is ignored). Null if it isn't a formula of known elements.
  */
 export function parseFormula(formula: string): Map<string, number> | null {
-  // A charge: "SO4^2-", "[Fe(CN)6]3-", "Na+". Digits before the sign only count after ^ or a bracket.
-  const f = formula
+  // A charge: "SO4^2-", "SO4 2-", "[Fe(CN)6]3-", "Na+", "Fe3+", "NH4+".
+  let f = formula
+    .trim()
+    .replace(/\s+\d*[+-]$/, '')
     .replace(/\s/g, '')
     .replace(/\^\d*[+-]$/, '')
-    .replace(/([)\]])\d*[+-]$/, '$1')
-    .replace(/([A-Za-z\d])[+-]$/, '$1');
+    .replace(/([)\]])\d*[+-]$/, '$1');
+  const bare = /^(.*?)(\d*)[+-]$/.exec(f);
+  if (bare) {
+    const body = bare[1] ?? '';
+    const digits = bare[2] ?? '';
+    // One atom: "Fe3+" is iron(3+), not three iron atoms.
+    if (/^[A-Z][a-z]?$/.test(body)) f = body;
+    // "SO42-" could be a subscript or a charge: ask for "SO4^2-" rather than guess.
+    else if (digits.length > 1) return null;
+    // "NH4+", "OH-": the digit is a subscript and the charge is one.
+    else f = body + digits;
+  }
   if (!f || f.length > 60 || !/^[A-Za-z0-9()[\]·.*]+$/.test(f) || !/[A-Z]/.test(f)) return null;
   // Hydrates: "CuSO4·5H2O" is CuSO4 plus five H2O.
   const parts = f.split(/[·.*]/);
@@ -104,8 +116,9 @@ export function parseFormula(formula: string): Map<string, number> | null {
         p = lead[2] ?? '';
       }
     }
+    // Every part needs atoms and a positive count: not "CuSO4·5", "CuSO4·", "H2O·0H2O".
     const counts = parseGroup(p);
-    if (!counts) return null;
+    if (!counts || !counts.size || times < 1) return null;
     for (const [el, n] of counts) total.set(el, (total.get(el) ?? 0) + n * times);
   }
   return total.size ? total : null;
@@ -130,14 +143,14 @@ function parseGroup(text: string): Map<string, number> | null {
       i += n?.length ?? 0;
       const inner = stack.pop();
       const outer = stack[stack.length - 1];
-      if (!inner || !outer || !inner.size) return null;
+      if (!inner || !outer || !inner.size || Number(n ?? 1) < 1) return null;
       for (const [el, c] of inner) outer.set(el, (outer.get(el) ?? 0) + c * Number(n ?? 1));
       continue;
     }
     const m = /^([A-Z][a-z]?)(\d*)/.exec(text.slice(i));
     if (!m || !BY_SYMBOL.has(m[1] ?? '')) return null;
     const top = stack[stack.length - 1];
-    if (!top) return null;
+    if (!top || Number(m[2] || 1) < 1) return null;
     top.set(m[1] ?? '', (top.get(m[1] ?? '') ?? 0) + Number(m[2] || 1));
     i += m[0].length;
   }
