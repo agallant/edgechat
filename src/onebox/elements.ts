@@ -56,6 +56,7 @@ export type ElementIntent = { kind: 'element'; element: Element } | { kind: 'mol
 export function detectElement(message: string): ElementIntent | null {
   const s = message
     .trim()
+    .replace(/\s+/g, ' ')
     .replace(/[?!.]+$/, '')
     .replace(/^(?:(?:what(?:'s| is)|whats|tell me|show me|calculate|find|give me)\s+)+/i, '')
     .replace(/^the\s+/i, '');
