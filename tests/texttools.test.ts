@@ -62,6 +62,12 @@ describe('detecting text tools', () => {
     expect(detectText('word count of "War and Peace"')).toEqual({ kind: 'count', text: 'War and Peace' });
   });
 
+  it('unwraps fences with Windows line endings, and caps fenced text too', () => {
+    expect(detectText('format json\r\n```json\r\n{"a":1}\r\n```')).toEqual({ kind: 'json', text: '{"a":1}' });
+    expect(detectText(`word count:\n\`\`\`\n${'a'.repeat(MAX_TEXT)}\n\`\`\``)).not.toBeNull();
+    expect(detectText(`word count:\n\`\`\`\n${'a'.repeat(MAX_TEXT + 1)}\n\`\`\``)).toBeNull();
+  });
+
   it('takes empty text only when it is typed as such', () => {
     expect(detectText('sha256: ""')).toEqual({ kind: 'hash', algorithm: 'SHA-256', text: '' });
     expect(detectText("base64 encode ''")).toEqual({ kind: 'base64', direction: 'encode', text: '' });
@@ -86,6 +92,8 @@ describe('the tools', () => {
     });
     // An emoji or a combined accent counts as one character.
     expect(countText('👍🏽 café').characters).toBe(6);
+    expect(countText('nai\u0308ve cafe\u0301').words).toBe(2);
+    expect(countText('\u0308 word').words).toBe(1);
   });
 
   it('changes case', () => {
@@ -102,6 +110,7 @@ describe('the tools', () => {
     expect(base64Decode('PDw_Pz8-Pg')).toBe('<<???>>');
     expect(base64Decode('not base64!')).toBeNull();
     expect(base64Decode('/w==')).toBeNull(); // byte 0xff is not UTF-8 text
+    expect(base64Decode('77u/YWJj')).toBe('\uFEFFabc');
     const long = 'x'.repeat(100_000);
     expect(base64Decode(base64Encode(long))).toBe(long);
   });

@@ -125,9 +125,9 @@ function isWrapped(text: string): boolean {
 /** Strip one layer of quotes, backticks or a code fence around the payload; null if too long. */
 function unwrap(text: string): string | null {
   let t = text.trim();
-  const fence = /^```[\w-]*\n([\s\S]*?)\n?```$/.exec(t);
-  if (fence) return fence[1] ?? '';
-  for (const [a, b] of QUOTES) {
+  const fence = /^```[\w-]*\r?\n([\s\S]*?)(?:\r?\n)?```$/.exec(t);
+  if (fence) t = fence[1] ?? '';
+  else for (const [a, b] of QUOTES) {
     if (t.length >= 2 && t.startsWith(a) && t.endsWith(b)) {
       t = t.slice(a.length, -b.length);
       break;
@@ -148,7 +148,7 @@ export interface Counts {
 
 export function countText(text: string): Counts {
   const graphemes = [...segmentGraphemes(text)];
-  const words = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+  const words = text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu)?.length ?? 0;
   const sentences = text.split(/[.!?…]+(?:\s|$)/u).filter((p) => /[\p{L}\p{N}]/u.test(p)).length;
   return {
     words,
@@ -204,7 +204,7 @@ export function base64Decode(input: string): string | null {
   }
   const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return null;
   }
