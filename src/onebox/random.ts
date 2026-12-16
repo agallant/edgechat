@@ -4,7 +4,9 @@ export type RandomIntent =
   | { kind: 'coin'; count: number }
   | { kind: 'dice'; count: number; sides: number }
   | { kind: 'number'; min: number; max: number }
-  | { kind: 'pick'; options: string[] };
+  | { kind: 'pick'; options: string[] }
+  | { kind: 'password'; length: number; symbols: boolean }
+  | { kind: 'uuid'; count: number };
 
 export function detectRandom(message: string): RandomIntent | null {
   const s = message.trim().toLowerCase().replace(/[?!.]+$/, '');
@@ -24,6 +26,19 @@ export function detectRandom(message: string): RandomIntent | null {
     // The sampler draws 32 bits; wider ranges go to the model.
     if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || max - min + 1 > MAX_RANGE) return null;
     return { kind: 'number', min, max };
+  }
+  m = PASSWORD.exec(s);
+  // A verb, an adjective or a length makes it a request; "password" alone is just a word.
+  if (m && (m[1] || m[2] || m[3] || m[4] || m[5])) {
+    const length = Number(m[3] ?? m[4] ?? m[5] ?? 20);
+    if (length < 8 || length > 128) return null;
+    return { kind: 'password', length, symbols: !m[6] };
+  }
+  m = /^(?:generate |make |create |give me |new )(?:an? |one )?(?:(\d+) )?(?:random |new )?(?:uuids?|guids?)(?: v4)?$|^uuid$/.exec(s);
+  if (m) {
+    const count = Number(m[1] ?? 1);
+    if (count < 1 || count > 20) return null;
+    return { kind: 'uuid', count };
   }
   m = /^(?:pick|choose) (?:one|between|from)?:?\s*(.+)$/.exec(s);
   if (m) {
@@ -47,6 +62,9 @@ function wordNum(w: string): number {
 
 const MAX_RANGE = 0x1_0000_0000;
 
+const PASSWORD =
+  /^(?:(generate|make|create|give me|suggest|new) )?(?:an? |one )?((?:(?:strong|secure|random|new) )+)?(?:(\d+)[- ](?:character|char) )?password(?: (?:of|with) (\d+) (?:characters|chars|letters)| (\d+) (?:characters|chars) long)?( without symbols| with no symbols| (?:with )?letters and (?:numbers|digits) only)?$/;
+
 /** Uniform integer in [min, max] without modulo bias. The range may hold at most 2^32 values. */
 export function randomInt(min: number, max: number): number {
   const range = max - min + 1;
@@ -58,5 +76,23 @@ export function randomInt(min: number, max: number): number {
     crypto.getRandomValues(buf);
     const v = buf[0] ?? 0;
     if (v < limit) return min + (v % range);
+  }
+}
+
+const LOWER = 'abcdefghijkmnopqrstuvwxyz';
+const UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const DIGIT = '23456789';
+const SYMBOL = '!#$%&*+-=?@^_~';
+
+/**
+ * A password from the cryptographic RNG, with at least one of each kind of character. Letters and
+ * digits that are easy to misread (l, I, O, 0, 1) are left out.
+ */
+export function makePassword(length: number, symbols = true): string {
+  const sets = symbols ? [LOWER, UPPER, DIGIT, SYMBOL] : [LOWER, UPPER, DIGIT];
+  const all = sets.join('');
+  for (;;) {
+    const chars = Array.from({ length }, () => all[randomInt(0, all.length - 1)] ?? '');
+    if (sets.every((set) => chars.some((c) => set.includes(c)))) return chars.join('');
   }
 }
