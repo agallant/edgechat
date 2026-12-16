@@ -61,7 +61,7 @@ export function detectElement(message: string): ElementIntent | null {
     .replace(/^the\s+/i, '');
   if (s.length > 100) return null;
   // Formulas are case-sensitive (Co is cobalt, CO is carbon monoxide), so match on the original.
-  let m = /^(?:molar|molecular|formula) (?:mass|weight) (?:of|for)\s+(\S+)$|^(\S+)(?: molar| molecular| formula) (?:mass|weight)$/i.exec(s);
+  let m = /^(?:molar|molecular|formula) (?:mass|weight) (?:of|for)\s+(\S+(?: \d*[+-])?)$|^(\S+(?: \d*[+-])?)(?: molar| molecular| formula) (?:mass|weight)$/i.exec(s);
   if (m) {
     const formula = m[1] ?? m[2] ?? '';
     return parseFormula(formula) ? { kind: 'molar', formula } : null;

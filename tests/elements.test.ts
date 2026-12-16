@@ -102,6 +102,9 @@ describe('answers', () => {
 
   it('routes', () => {
     expect(route('molar mass of NaCl', DEFAULT_TOOLS)?.tool).toBe('elements');
+    expect(detectElement('molar mass of SO4 2-')).toEqual({ kind: 'molar', formula: 'SO4 2-' });
+    expect(detectElement('SO4 2- molar mass')).toEqual({ kind: 'molar', formula: 'SO4 2-' });
+    expect(route('molar mass of SO4 2-', DEFAULT_TOOLS)?.tool).toBe('elements');
     expect(route('who discovered gold', DEFAULT_TOOLS)?.tool).toBe('wikipedia');
   });
 });
