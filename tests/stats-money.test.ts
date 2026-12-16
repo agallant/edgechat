@@ -112,7 +112,9 @@ describe('money', () => {
   it('splits bills, rounding shares up', () => {
     expect(money('split $120 between 4 people with a 20% tip').card?.headline).toBe('$36.00 each');
     expect(money('split the bill of 100 3 ways').card?.headline).toBe('33.34 each');
-    expect(detectMoney('split 100 1 way')).toBeNull();
+    // Same wording either side of the limit: two people is a split, one isn't.
+    expect(detectMoney('split $100 2 ways')).not.toBeNull();
+    expect(detectMoney('split $100 1 ways')).toBeNull();
   });
 
   it('routes before the currency converter and calculator', () => {
