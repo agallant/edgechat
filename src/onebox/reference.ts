@@ -11,29 +11,34 @@ export type ReferenceIntent =
   | { kind: 'http'; code: number };
 
 export function detectReference(message: string): ReferenceIntent | null {
-  const raw = message.trim().replace(/[?!]+$/, '');
-  if (raw.length > 500) return null;
-  const s = raw.replace(/^(?:(?:please|can you|could you|how do (?:you|i)|what(?:'s| is)(?: the)?)\s+)+/i, '');
+  const full = message.trim();
+  if (full.length > 500) return null;
+  const lead = /^(?:(?:please|can you|could you|how do (?:you|i)|what(?:'s| is)(?: the)?)\s+)+/i;
+  // Trailing "?" or "!" is dropped from a request's wording, but kept in a payload after a colon
+  // ("morse: hi!"), where it's part of the text.
+  const s = full.replace(/[?!]+$/, '').replace(lead, '');
+  const payload = full.replace(lead, '');
   let m = /^(?:spell|say)\s+(.+?)\s+(?:in|using|with)\s+(?:the\s+)?(?:nato|phonetic|nato phonetic|military|radio)(?: phonetic)?(?: alphabet)?$/i.exec(s);
-  m ??= /^(?:nato(?: phonetic)?(?: alphabet)?|phonetic alphabet)(?: for| spelling(?: of)?)?\s*:\s*(.+)$/i.exec(s);
+  m ??= /^(?:nato(?: phonetic)?(?: alphabet)?|phonetic alphabet)(?: for| spelling(?: of)?)?\s*:\s*(.+)$/i.exec(payload);
   m ??= /^(?:nato|phonetic)(?: spelling)? (?:for|of) (.+)$/i.exec(s);
   if (m) {
     const text = unquote(m[1] ?? '');
     return /[a-z\d]/i.test(text) && text.length <= 100 ? { kind: 'nato', text } : null;
   }
+  // Decoding comes first, so "decode .... .. in morse" isn't read as text to encode.
+  m = /^(?:decode(?: (?:this|the))?(?: morse(?: code)?)?|morse(?: code)? decode|translate(?: from)? morse(?: code)?|from morse(?: code)?)\s*:?\s*([.\-–—·•_/|\s]+)$/i.exec(s);
+  m ??= /^(?:(?:decode|translate)\s+)?([.\-–—·•_/|\s]+?)\s+(?:from|in) morse(?: code)?$/i.exec(s);
+  if (m) {
+    const text = (m[1] ?? '').trim();
+    return isMorse(text) ? { kind: 'morse', direction: 'decode', text } : null;
+  }
   m = /^(?:(?:translate|convert|write|encode|say)\s+)?(.+?)\s+(?:in|to|into)\s+morse(?: code)?$/i.exec(s);
-  m ??= /^morse(?: code)?(?: for| encode)?\s*:\s*(.+)$/i.exec(s);
+  m ??= /^morse(?: code)?(?: for| encode)?\s*:\s*(.+)$/i.exec(payload);
   if (m) {
     const text = unquote(m[1] ?? '');
     // Text already in Morse code, "to morse", is a request to decode it.
     if (isMorse(text)) return { kind: 'morse', direction: 'decode', text };
     return /[a-z\d]/i.test(text) && text.length <= 200 ? { kind: 'morse', direction: 'encode', text } : null;
-  }
-  m = /^(?:decode(?: (?:this|the))?(?: morse(?: code)?)?|morse(?: code)? decode|translate(?: from)? morse(?: code)?|from morse(?: code)?)\s*:?\s*([.\-–—·•_/|\s]+)$/i.exec(s);
-  m ??= /^([.\-–—·•_/|\s]+?)\s+(?:from|in) morse(?: code)?$/i.exec(s);
-  if (m) {
-    const text = (m[1] ?? '').trim();
-    return isMorse(text) ? { kind: 'morse', direction: 'decode', text } : null;
   }
   // A bare string of dots and dashes is Morse whatever else is said.
   if (isMorse(s) && /\s/.test(s.trim())) return { kind: 'morse', direction: 'decode', text: s.trim() };
