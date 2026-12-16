@@ -91,6 +91,8 @@ describe('numbers in words', () => {
     expect(answer('1,234 in words').card?.headline).toBe('one thousand two hundred thirty-four');
     expect(answer('how do you write 90 in words?').card?.headline).toBe('ninety');
     expect(answer('spell out 12').card?.headline).toBe('twelve');
+    expect(answer('write out 12').card?.headline).toBe('twelve');
+    expect(answer('write 12 in words').card?.headline).toBe('twelve');
     expect(detectNumbers(`${10n ** 21n} in words`)).toBeNull();
   });
 });
@@ -147,6 +149,10 @@ describe('check digits', () => {
     expect(isbnValid('9780306406158')).toBe(false);
     expect(isbnValid('080442957X')).toBe(true);
     expect(isbnValid('0X0442957X')).toBe(false);
+    // A valid EAN-13 checksum, but not in the 978/979 ranges books use.
+    expect(isbnValid('4006381333931')).toBe(false);
+    expect(answer('check isbn 4006381333931').card?.sub).toBe('ISBN-13s start with 978 or 979');
+    expect(answer('check isbn 9780306406158').card?.sub).toBe('the ISBN-13 check digit doesn’t match');
     expect(answer('is 978-0-306-40615-7 a valid ISBN').card?.headline).toBe('Valid');
     expect(answer('check isbn 0-8044-2957-X').card?.sub).toBe('a well-formed ISBN-10');
     expect(detectNumbers('is 12345 a valid isbn')).toBeNull();
@@ -158,9 +164,13 @@ describe('check digits', () => {
     expect(checkIban('GB82WEST12345698765433')).toMatchObject({ valid: false });
     expect(checkIban('GB82WEST1234569876543')).toMatchObject({ valid: false, reason: expect.stringContaining('22') });
     expect(checkIban('ZZ82WEST12345698765432')).toMatchObject({ valid: false });
+    // Oman, a newer entry in the registry (its own example).
+    expect(checkIban('OM810180000001299123456')).toEqual({ valid: true, country: 'OM' });
     const a = answer('is GB82 WEST 1234 5698 7654 32 a valid IBAN?');
     expect(a.card?.headline).toBe('Valid');
     expect(a.card?.lead).toBe('GB82 WEST 1234 5698 7654 32');
+    // Only the length and check digits are tested, and the answer says so.
+    expect(a.card?.sub).toBe('right length and check digits for a GB IBAN');
   });
 });
 
