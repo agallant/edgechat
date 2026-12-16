@@ -24,6 +24,8 @@ const HSL_FN = String.raw`hsla?\(\s*${N}(?:deg)?\s*[,\s]\s*${N}%\s*[,\s]\s*${N}%
 const COLOR = `(${RGB_FN}|${HSL_FN}|${HEX})`;
 
 export function detectColor(message: string): ColorIntent | null {
+  // "show me #3366cc" loses "show me" below, like "what is", but still asks to see the color.
+  const shown = /^\s*(?:please\s+)?show me\b/i.test(message);
   const s = message
     .trim()
     .replace(/[?!.]+$/, '')
@@ -41,16 +43,28 @@ export function detectColor(message: string): ColorIntent | null {
     // Converting a hex color "to hex" says nothing; show everything instead.
     return color ? { kind: 'convert', color, to: formatOf(m[1] ?? '') === to ? 'all' : to, input: (m[1] ?? '').trim() } : null;
   }
-  m = new RegExp(String.raw`^(?:(?:which|what) colou?r is |colou?r |show )${COLOR}$`, 'i').exec(s);
-  if (m) {
-    const color = parseColor(m[1] ?? '');
-    if (!color) return null;
-    return { kind: 'convert', color, to: 'all', input: (m[1] ?? '').trim() };
+  m = new RegExp(String.raw`^((?:which|what) colou?r is |colou?r |show )?${COLOR}$`, 'i').exec(s);
+  if (m && (m[1] || shown)) {
+    const input = (m[2] ?? '').trim();
+    const color = parseColor(input);
+    return color ? { kind: 'convert', color, to: 'all', input } : null;
   }
   return null;
 }
 
+/** The alpha an rgba()/hsla() color was given, from 0 to 1; 1 when it has none. */
+export function alphaOf(input: string): number {
+  const m = /[,/]\s*([\d.]+)(%?)\s*\)\s*$/.exec(input.trim());
+  // Three numbers before the alpha: rgb(0 0 0 / 0.5), rgba(0, 0, 0, 0.5).
+  if (!m || (input.match(/[\d.]+%?/g)?.length ?? 0) < 4) return 1;
+  const v = Number(m[1]);
+  return m[2] ? v / 100 : v;
+}
+
 function contrast(x: string | undefined, y: string | undefined): ColorIntent | null {
+  // Contrast is only defined for what ends up on screen; a see-through color depends on what's
+  // behind it, so leave those to the model rather than report the opaque color's ratio.
+  if (alphaOf(x ?? '') < 1 || alphaOf(y ?? '') < 1) return null;
   const a = parseColor(x ?? '');
   const b = parseColor(y ?? '');
   return a && b ? { kind: 'contrast', a, b, inputs: [(x ?? '').trim(), (y ?? '').trim()] } : null;

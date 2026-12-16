@@ -48,6 +48,8 @@ const STAT_WORD = Object.keys(STATS)
 
 const NUM = String.raw`-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|-?\.\d+`;
 const MAX_ITEMS = 1000;
+/** One number in a list: like NUM, but a grouping comma must end the digits ("10,2000" is two). */
+const TOKEN = String.raw`-?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?(?![\d.])|-?\.\d+(?![\d.])`;
 
 export function detectList(message: string): ListIntent | null {
   const s = message
@@ -82,16 +84,33 @@ export function detectList(message: string): ListIntent | null {
 /** Numbers separated by commas, spaces, semicolons or "and". Commas inside 1,234 are grouping. */
 function numberList(text: string): number[] | null {
   const t = text.trim().replace(/\s+and\s+/gi, ', ');
-  if (!new RegExp(`^(?:${NUM})(?:\\s*[,;\\s]\\s*(?:${NUM}))*$`).test(t)) return null;
-  // "1,234, 5" — a comma followed by exactly three digits and no space is grouping.
-  const nums = t.match(new RegExp(NUM, 'g'))?.map((n) => Number(n.replace(/,/g, ''))) ?? [];
-  return nums.length && nums.length <= MAX_ITEMS && nums.every(Number.isFinite) ? nums : null;
+  // One left-to-right pass: each token is read once, so no input can make it backtrack. A comma
+  // is grouping only before exactly three digits that end the number ("1,234, 5" but "10,2000").
+  const token = new RegExp(String.raw`(?:${TOKEN})`, 'y');
+  const sep = /\s*[,;\s]\s*/y;
+  const nums: number[] = [];
+  let i = 0;
+  while (i < t.length) {
+    if (nums.length) {
+      sep.lastIndex = i;
+      if (!sep.exec(t)) return null;
+      i = sep.lastIndex;
+    }
+    token.lastIndex = i;
+    const m = token.exec(t);
+    if (!m) return null;
+    nums.push(Number(m[0].replace(/,/g, '')));
+    if (nums.length > MAX_ITEMS) return null;
+    i = token.lastIndex;
+  }
+  return nums.length && nums.every(Number.isFinite) ? nums : null;
 }
 
 /** Items one per line, or separated by commas or semicolons. */
 function itemList(text: string): string[] | null {
   const t = text.trim();
-  const parts = (t.includes('\n') ? t.split(/\r?\n/) : t.split(/\s*[,;]\s*/)).map((p) => p.trim().replace(/^[-*•]\s+/, '')).filter(Boolean);
+  // With semicolons between items, commas stay inside them ("1,000; 9; 10").
+  const parts = (t.includes('\n') ? t.split(/\r?\n/) : t.includes(';') ? t.split(/\s*;\s*/) : t.split(/\s*,\s*/)).map((p) => p.trim().replace(/^[-*•]\s+/, '')).filter(Boolean);
   return parts.length >= 2 && parts.length <= MAX_ITEMS ? parts : null;
 }
 
