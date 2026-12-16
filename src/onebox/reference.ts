@@ -18,8 +18,9 @@ export function detectReference(message: string): ReferenceIntent | null {
   // ("morse: hi!"), where it's part of the text.
   const s = full.replace(/[?!]+$/, '').replace(lead, '');
   const payload = full.replace(lead, '');
-  let m = /^(?:spell|say)\s+(.+?)\s+(?:in|using|with)\s+(?:the\s+)?(?:nato|phonetic|nato phonetic|military|radio)(?: phonetic)?(?: alphabet)?$/i.exec(s);
-  m ??= /^(?:nato(?: phonetic)?(?: alphabet)?|phonetic alphabet)(?: for| spelling(?: of)?)?\s*:\s*(.+)$/i.exec(payload);
+  // A colon form is matched first: everything after the colon is the text ("nato: spell it").
+  let m = /^(?:nato(?: phonetic)?(?: alphabet)?|phonetic alphabet)(?: for| spelling(?: of)?)?\s*:\s*(.+)$/i.exec(payload);
+  m ??= /^(?:spell|say)\s+(.+?)\s+(?:in|using|with)\s+(?:the\s+)?(?:nato|phonetic|nato phonetic|military|radio)(?: phonetic)?(?: alphabet)?$/i.exec(s);
   m ??= /^(?:nato|phonetic)(?: spelling)? (?:for|of) (.+)$/i.exec(s);
   if (m) {
     const text = unquote(m[1] ?? '');
@@ -32,8 +33,8 @@ export function detectReference(message: string): ReferenceIntent | null {
     const text = (m[1] ?? '').trim();
     return isMorse(text) ? { kind: 'morse', direction: 'decode', text } : null;
   }
-  m = /^(?:(?:translate|convert|write|encode|say)\s+)?(.+?)\s+(?:in|to|into)\s+morse(?: code)?$/i.exec(s);
-  m ??= /^morse(?: code)?(?: for| encode)?\s*:\s*(.+)$/i.exec(payload);
+  m = /^morse(?: code)?(?: for| encode)?\s*:\s*(.+)$/i.exec(payload);
+  m ??= /^(?:(?:translate|convert|write|encode|say)\s+)?(.+?)\s+(?:in|to|into)\s+morse(?: code)?$/i.exec(s);
   if (m) {
     const text = unquote(m[1] ?? '');
     // Text already in Morse code, "to morse", is a request to decode it.
