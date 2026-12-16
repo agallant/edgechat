@@ -55,6 +55,11 @@ describe('Morse code', () => {
     // Everything after the colon is the text, even when it reads like a request.
     expect(detectReference('morse: hi in morse')).toEqual({ kind: 'morse', direction: 'encode', text: 'hi in morse' });
     expect(detectReference('nato: spell ok in nato')).toEqual({ kind: 'nato', text: 'spell ok in nato' });
+    // A payload can run over several lines.
+    expect(detectReference('morse: hi\nin morse')).toEqual({ kind: 'morse', direction: 'encode', text: 'hi\nin morse' });
+    expect(detectReference('nato: hi\nthere')).toEqual({ kind: 'nato', text: 'hi\nthere' });
+    expect(detectReference('spell hi\nthere in nato')).toEqual({ kind: 'nato', text: 'hi\nthere' });
+    expect(answer('morse: hi\nthere').markdown).toContain('.... .. / - .... . .-. .');
     // The wording's own question mark is still dropped.
     expect(detectReference('how do you say hi in morse code?')).toEqual({ kind: 'morse', direction: 'encode', text: 'hi' });
   });
