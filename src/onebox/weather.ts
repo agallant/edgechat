@@ -369,7 +369,7 @@ async function lookup(asked: string, postal = false, countryCode?: string): Prom
   return place;
 }
 
-function deviceLocation(): Promise<Place | null> {
+export function deviceLocation(): Promise<Place | null> {
   return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(null);
     navigator.geolocation.getCurrentPosition(
