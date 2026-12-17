@@ -7,13 +7,13 @@ import type { ToolAnswer } from './types';
 export type DevIntent = { kind: 'subnet'; ip: number; prefix: number; input: string } | { kind: 'cron'; fields: string[] };
 
 export function detectDev(message: string): DevIntent | null {
-  const s = message
+  const base = message
     .trim()
-    .replace(/[?!]+$/, '')
     .replace(/^(?:(?:what(?:'s| is)|whats|explain|show me|calculate|describe)\s+)+/i, '')
     .replace(/^the\s+/i, '');
+  const s = base.replace(/[?!]+$/, '');
   if (s.length > 120) return null;
-  let m = /^(?:(?:ip )?(?:subnet|cidr|network|netmask|range)(?: (?:of|for|info|calculator|details))?:?\s+)?(\d{1,3}(?:\.\d{1,3}){3})\s*(?:\/\s*(\d{1,2})|\s+(?:mask\s+|netmask\s+)?(\d{1,3}(?:\.\d{1,3}){3}))$/i.exec(s);
+  const m = /^(?:(?:ip )?(?:subnet|cidr|network|netmask|range)(?: (?:of|for|info|calculator|details))?:?\s+)?(\d{1,3}(?:\.\d{1,3}){3})\s*(?:\/\s*(\d{1,2})|\s+(?:mask\s+|netmask\s+)?(\d{1,3}(?:\.\d{1,3}){3}))$/i.exec(s);
   if (m) {
     const ip = parseIp(m[1] ?? '');
     const prefix = m[2] !== undefined ? Number(m[2]) : maskPrefix(parseIp(m[3] ?? ''));
@@ -22,14 +22,21 @@ export function detectDev(message: string): DevIntent | null {
     if (m[3] && !/subnet|cidr|network|netmask|range|mask/i.test(s)) return null;
     return { kind: 'subnet', ip, prefix, input: s.replace(/^.*?(\d)/, '$1') };
   }
-  m = /^(?:(?:the )?cron(?: expression| schedule| job| syntax)?:?\s+)([\w*/,\-? ]+?)(?:\s+(?:in (?:plain )?(?:english|words)|mean))?$/i.exec(s);
-  m ??= /^(?:what does |when does )?(?:cron )?["'`]?([\d*/,\-? A-Za-z]+?)["'`]?(?:\s+(?:mean|run))?\s+(?:in )?cron(?: expression)?(?: mean| run)?$/i.exec(s);
-  if (m) {
-    const fields = (m[1] ?? '').trim().split(/\s+/);
-    if (fields.length !== 5 || !fields.every((f) => /^[\w*/,\-?]+$/.test(f))) return null;
-    return describeCron(fields) ? { kind: 'cron', fields } : null;
+  // "?" is a cron wildcard, so "cron 0 9 * * ?" keeps it; a "?" stuck to a word is punctuation.
+  for (const text of [base.replace(/(\S)[?!]+$/, '$1'), s]) {
+    const fields = cronFields(text);
+    if (fields) return describeCron(fields) ? { kind: 'cron', fields } : null;
   }
   return null;
+}
+
+function cronFields(s: string): string[] | null {
+  const m =
+    /^(?:(?:the )?cron(?: expression| schedule| job| syntax)?:?\s+)([\w*/,\-? ]+?)(?:\s+(?:in (?:plain )?(?:english|words)|mean))?$/i.exec(s) ??
+    /^(?:what does |when does )?(?:cron )?["'`]?([\d*/,\-? A-Za-z]+?)["'`]?(?:\s+(?:mean|run))?\s+(?:in )?cron(?: expression)?(?: mean| run)?$/i.exec(s);
+  if (!m) return null;
+  const fields = (m[1] ?? '').trim().split(/\s+/);
+  return fields.length === 5 && fields.every((f) => /^[\w*/,\-?]+$/.test(f)) ? fields : null;
 }
 
 // ---- Subnets ----
@@ -91,6 +98,10 @@ function ipKind(ip: number): string {
   if (inRange('100.64.0.0', 10)) return 'shared (carrier-grade NAT)';
   if (inRange('224.0.0.0', 4)) return 'multicast';
   if (inRange('240.0.0.0', 4)) return 'reserved';
+  // IANA special-purpose blocks that are not globally reachable.
+  if (inRange('0.0.0.0', 8)) return 'this network (not routable)';
+  if (inRange('192.0.2.0', 24) || inRange('198.51.100.0', 24) || inRange('203.0.113.0', 24)) return 'documentation (TEST-NET)';
+  if (inRange('198.18.0.0', 15)) return 'benchmarking';
   return 'public';
 }
 
@@ -128,18 +139,21 @@ function expand(text: string, f: Field): { any: boolean; values: number[]; step?
   const values = new Set<number>();
   let step: number | undefined;
   for (const part of text.toLowerCase().split(',')) {
-    const m = /^(\*|[a-z0-9]+)(?:-([a-z0-9]+))?(?:\/(\d+))?$/.exec(part);
+    // "*" takes only a step ("*/5"); a range needs two endpoints ("1-5", "mon-fri/2"). "*-5" is not cron.
+    const m = /^(?:(\*)|([a-z0-9]+)(?:-([a-z0-9]+))?)(?:\/(\d+))?$/.exec(part);
     if (!m) return null;
     const num = (t: string) => {
       const i = f.names?.indexOf(t) ?? -1;
       if (i >= 0) return i + f.base;
       return /^\d+$/.test(t) ? Number(t) : NaN;
     };
-    const lo = m[1] === '*' ? f.min : num(m[1] ?? '');
-    const hi = m[2] !== undefined ? num(m[2]) : m[1] === '*' || m[3] ? f.max : lo;
-    const by = m[3] ? Number(m[3]) : 1;
+    const star = m[1] === '*';
+    const lo = star ? f.min : num(m[2] ?? '');
+    const hi = m[3] !== undefined ? num(m[3]) : star || m[4] ? f.max : lo;
+    const by = m[4] ? Number(m[4]) : 1;
     if (![lo, hi, by].every(Number.isInteger) || lo < f.min || hi > f.max || lo > hi || by < 1) return null;
-    if (m[3] && text.split(',').length === 1 && m[1] === '*') step = by;
+    // A step restarts at each hour or day, so "every 7 minutes" is only true when it divides evenly.
+    if (m[4] && text.split(',').length === 1 && star && (f.max - f.min + 1) % by === 0) step = by;
     for (let v = lo; v <= hi; v += by) values.add(f.unit === 'day of the week' ? v % 7 : v);
   }
   return { any: false, values: [...values].sort((a, b) => a - b), step };
@@ -179,10 +193,22 @@ export function describeCron(fields: string[]): string | null {
   }
   const parts = [when];
   if (!dom.any) parts.push(`on day ${ranges(dom.values, String)} of the month`);
-  if (!dow.any) parts.push(`${dom.any ? 'on' : 'or on'} ${ranges(dow.values, DAY_FIELD.label)}`);
+  if (!dow.any) parts.push(`${dom.any ? 'on' : eitherDay(fields) ? 'or on' : 'and on'} ${ranges(dow.values, DAY_FIELD.label)}`);
   if (!mon.any) parts.push(`in ${ranges(mon.values, MONTH_FIELD.label)}`);
   const text = parts.join(' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Cron runs on either day when both day fields are restricted, unless one of them starts with a star
+ * (a stepped wildcard): then both must match, as in Vixie cron and Cronie.
+ */
+function eitherDay(fields: string[]): boolean {
+  const restricted = (t: string) => !/^[*?]$/.test(t);
+  const starred = (t: string) => /^[*?]/.test(t);
+  const dom = fields[2] ?? '*';
+  const dow = fields[4] ?? '*';
+  return restricted(dom) && restricted(dow) && !starred(dom) && !starred(dow);
 }
 
 // ---- Answers ----
@@ -191,7 +217,7 @@ export function answerDev(intent: DevIntent): ToolAnswer {
   if (intent.kind === 'cron') {
     const expr = intent.fields.join(' ');
     const words = describeCron(intent.fields) ?? '';
-    const both = !/^[*?]$/.test(intent.fields[2] ?? '') && !/^[*?]$/.test(intent.fields[4] ?? '');
+    const both = eitherDay(intent.fields);
     const note = both ? ' (When both the day of the month and the day of the week are set, cron runs on either.)' : '';
     return {
       tool: 'dev',
