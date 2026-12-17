@@ -83,6 +83,8 @@ describe('equations', () => {
     expect(answer('solve x = sqrt(16) + 0.1 - 0.1').card?.headline).toBe('x = 4');
     // Written numbers are exact fractions, so a tiny one survives the arithmetic it goes through.
     expect(answer('solve (1e-400x)^0 = x + 1').card?.headline).toBe('x = 0');
+    // A base that underflows to a float zero is not finite information: refuse it.
+    expect(detectEquation('solve (exp(-1000)x)^0 = x + 1')).toBeNull();
     expect(answer('solve (1e-400)^0 x = 1').card?.headline).toBe('x = 1');
     expect(answer('solve max(1e-400, 1) x = 1').card?.headline).toBe('x = 1');
     expect(answer('solve 1e-400 * 1e400 x = 2').card?.headline).toBe('x = 2');
