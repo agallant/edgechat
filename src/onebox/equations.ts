@@ -15,6 +15,14 @@ export interface EquationIntent {
   a: number;
   b: number;
   c: number;
+  /** The discriminant computed exactly, when all three coefficients are exact fractions. */
+  disc?: ExactDisc;
+}
+
+/** The exact sign of b² − 4ac, and its value as a float. */
+export interface ExactDisc {
+  sign: number;
+  value: number;
 }
 
 const VARS = ['x', 'y', 'n', 't', 'a', 'b', 'z'];
@@ -39,7 +47,16 @@ export function detectEquation(message: string): EquationIntent | null {
   const l = polynomialOf(lhs, variable);
   const r = polynomialOf(rhs, variable);
   if (!l || !r) return null;
-  const [c = 0, b = 0, a = 0] = add(l, negated(r)).map(valueOf);
+  const coefs = add(l, negated(r));
+  // A float coefficient that can't be told apart from zero (sqrt(2)^2 − 2) is left to the model.
+  if (coefs.some(uncertain)) return null;
+  const [cc = ZERO, bc = ZERO, ac = ZERO] = coefs;
+  const [c, b, a] = [cc, bc, ac].map(valueOf) as [number, number, number];
+  let disc: ExactDisc | undefined;
+  if ('n' in ac && 'n' in bc && 'n' in cc) {
+    const d = plus(product(bc, bc), negate(product(product({ n: 4n, d: 1n }, ac), cc)));
+    if ('n' in d) disc = { sign: d.n === 0n ? 0 : d.n > 0n ? 1 : -1, value: divide(d.n, d.d) };
+  }
   if (![a, b, c].every(Number.isFinite)) return null;
   // Coefficients so far apart that scaling them would underflow one to zero (1e-200x² = 1e200)
   // are left to the model rather than answered wrongly.
@@ -49,7 +66,7 @@ export function detectEquation(message: string): EquationIntent | null {
     // "2 = 2" or "x = x" isn't worth answering unless asked to solve it.
     if (!m[1] && !m[2] && !m[4] && !/solve/i.test(s)) return null;
   }
-  return { kind: 'equation', equation, variable, a, b, c };
+  return { kind: 'equation', equation, variable, a, b, c, ...(disc && { disc }) };
 }
 
 function standalone(v: string, flags = ''): RegExp {
@@ -122,7 +139,10 @@ function rounded(v: number, e: number, ...inputs: number[]): Coef {
   return { v, e: e + Math.abs(v) * U };
 }
 
-const isZero = (c: Coef) => ('n' in c ? c.n === 0n : c.v === 0);
+/** Known to be zero: an exact zero, or a float zero with no error. */
+const isZero = (c: Coef) => ('n' in c ? c.n === 0n : c.v === 0 && c.e === 0);
+/** A float that can't be told apart from zero. */
+const uncertain = (c: Coef) => 'v' in c && c.e > 0 && Math.abs(c.v) <= c.e;
 const finite = (c: Coef): boolean => 'n' in c || (Number.isFinite(c.v) && Number.isFinite(c.e));
 
 /** A written number, exactly: "0.1" is 1/10 and "1e-400" is 1/10^400. */
@@ -139,10 +159,9 @@ function plus(a: Coef, b: Coef): Coef {
   if ('n' in a && 'n' in b) return fraction(a.n * b.d + b.n * a.d, a.d * b.d);
   const x = float(a);
   const y = float(b);
-  const sum = rounded(x.v + y.v, x.e + y.e) as { v: number; e: number };
-  // Within its own rounding error of zero is zero (pi·x − pi·x); an overflow stays infinite and is
-  // refused later.
-  return Number.isFinite(sum.v) && sum.v !== 0 && Math.abs(sum.v) <= sum.e ? { v: 0, e: sum.e } : sum;
+  // Never snapped to zero: a float sum within its own error of zero (pi·x − pi·x) stays uncertain,
+  // and the equation is refused if it matters. An overflow stays infinite and is refused too.
+  return rounded(x.v + y.v, x.e + y.e);
 }
 
 function product(a: Coef, b: Coef): Coef {
@@ -178,6 +197,8 @@ function raised(base: Coef, exp: Coef): Coef | null {
   }
   const b = float(base);
   const e = float(exp);
+  // A negative base has a real power only for a whole exponent, which an inexact one isn't known to be.
+  if (b.v < 0 && !('n' in exp && exp.d === 1n)) return null;
   const v = Math.pow(b.v, e.v);
   // Error carried through from the base and the exponent, plus the rounding of pow itself.
   const carried = Math.abs(v) * (Math.abs(e.v) * (b.e / Math.abs(b.v || 1)) + Math.abs(Math.log(Math.abs(b.v) || 1)) * e.e);
@@ -209,6 +230,13 @@ function applied(name: string, args: Coef[]): Coef | null {
   }
   // ", " and not ",": the calculator reads "5,100" as five thousand one hundred.
   const floats = args.map(float);
+  // A rounding function jumps at its thresholds: refuse an argument whose error spans one.
+  if (name === 'floor' || name === 'ceil' || name === 'round') {
+    const [{ v, e } = { v: NaN, e: 0 }] = floats;
+    // The nearest threshold: a half for round, a whole number for floor and ceil.
+    const threshold = name === 'round' ? Math.round(v - 0.5) + 0.5 : Math.round(v);
+    if (Math.abs(v - threshold) <= e) return null;
+  }
   const raw = evaluate(`${name}(${floats.map(({ v }) => String(v)).join(', ')})`);
   if (raw === null) return null;
   // A perfect root of an exact number is exact: sqrt(4) is 2.
@@ -425,7 +453,7 @@ export type Solution =
   | { kind: 'real'; roots: number[] }
   | { kind: 'complex'; re: number; im: number };
 
-export function solve(a0: number, b0: number, c0: number): Solution {
+export function solve(a0: number, b0: number, c0: number, exact?: ExactDisc): Solution {
   // Scale so the largest coefficient is 1: multiplying an equation through by a constant
   // (0.0000001x² = 0.0000001, 1e200x² = 1e200) must not change its roots, and nothing overflows.
   const m = Math.max(Math.abs(a0), Math.abs(b0), Math.abs(c0));
@@ -435,10 +463,16 @@ export function solve(a0: number, b0: number, c0: number): Solution {
     if (b === 0) return { kind: 'none' };
     return { kind: 'real', roots: [tidy(-c / b)] };
   }
-  const d = b * b - 4 * a * c;
-  // A repeated root only when the discriminant is within its own rounding error of zero (a few
-  // ulps of b² and 4ac, after scaling), so x² + 2x + 1.0000000000005 = 0 is complex, not -1.
-  if (Math.abs(d) <= 8 * Number.EPSILON * (b * b + Math.abs(4 * a * c))) return { kind: 'real', roots: [tidy(-b / (2 * a))] };
+  let d = b * b - 4 * a * c;
+  // With exact coefficients the discriminant's sign is known exactly, and its value comes from the
+  // exact one (x² + 100000000x + 2500000000000001 = 0 has b² − 4ac = −4, so complex roots).
+  const scaled = exact && exact.value / m / m;
+  if (exact && scaled !== undefined && Number.isFinite(scaled) && scaled !== 0) d = scaled;
+  // Otherwise a repeated root only when the discriminant is within its own rounding error of zero
+  // (a few ulps of b² and 4ac, after scaling), so x² + 2x + 1.0000000000005 = 0 is complex.
+  const repeated = exact ? exact.sign === 0 : Math.abs(d) <= 8 * Number.EPSILON * (b * b + Math.abs(4 * a * c));
+  if (exact && exact.sign !== 0 && Math.sign(d) !== exact.sign) d = exact.sign * Math.abs(d || Number.MIN_VALUE);
+  if (repeated) return { kind: 'real', roots: [tidy(-b / (2 * a))] };
   if (d < 0) return { kind: 'complex', re: tidy(-b / (2 * a)), im: tidy(Math.sqrt(-d) / Math.abs(2 * a)) };
   // The form that avoids cancellation between -b and the square root.
   const q = -0.5 * (b + Math.sign(b || 1) * Math.sqrt(d));
@@ -448,9 +482,20 @@ export function solve(a0: number, b0: number, c0: number): Solution {
 
 const fmt = (v: number) => formatNumber(v, 10);
 
+/** Roots as text, with more digits when two different roots would otherwise read the same. */
+function distinct(roots: number[]): string[] {
+  const plain = roots.map(fmt);
+  if (new Set(plain).size === plain.length) return plain;
+  for (let digits = 12; digits <= 17; digits++) {
+    const precise = roots.map((r) => Number(r.toPrecision(digits)).toExponential(digits - 1).replace(/\.?0+e/, 'e'));
+    if (new Set(precise).size === precise.length) return precise;
+  }
+  return plain;
+}
+
 export function answerEquation(intent: EquationIntent): ToolAnswer {
   const { variable: x, a, b, c } = intent;
-  const sol = solve(a, b, c);
+  const sol = solve(a, b, c, intent.disc);
   const label = a !== 0 ? 'Quadratic equation' : 'Linear equation';
   let headline: string;
   let sub: string | undefined;
@@ -464,7 +509,7 @@ export function answerEquation(intent: EquationIntent): ToolAnswer {
       sub = 'the two sides can never be equal';
       break;
     case 'real':
-      headline = sol.roots.length === 1 ? `${x} = ${fmt(sol.roots[0] ?? 0)}` : `${x} = ${sol.roots.map(fmt).join(' or ')}`;
+      headline = `${x} = ${distinct(sol.roots).join(' or ')}`;
       if (a !== 0 && sol.roots.length === 1) sub = 'a repeated root';
       break;
     case 'complex':
