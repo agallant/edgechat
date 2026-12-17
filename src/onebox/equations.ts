@@ -126,7 +126,10 @@ function divide(n: bigint, d: bigint): number {
   if (n === 0n) return 0;
   const shift = bits(n) - bits(d) - 64;
   const q = shift > 0 ? n / (d << BigInt(shift)) : (n << BigInt(-shift)) / d;
-  return Number(q) * 2 ** shift;
+  // In two steps: 2^shift alone can underflow to zero (or overflow) when the result itself is a
+  // normal float, as for 1/10^306.
+  const half = Math.trunc(shift / 2);
+  return Number(q) * 2 ** half * 2 ** (shift - half);
 }
 
 /**

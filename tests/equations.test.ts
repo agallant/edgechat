@@ -98,6 +98,8 @@ describe('equations', () => {
     // An exact discriminant too small for a float is left to the model, not given a made-up size.
     expect(detectEquation('solve x^2 + 2x + (1 + 1e-400) = 0')).toBeNull();
     expect(answer('solve x^2 + 2x + (1 + 1e-200) = 0').card?.headline).toBe('x = -1 ± 1e-100i');
+    // A scaled discriminant near the bottom of the float range (−1e-306) is kept.
+    expect(answer('solve 5e149x^2 + 1e150x + (5e149 + 5e-157) = 0').card?.headline).toBe('x = -1 ± 1e-153i');
     expect(answer('solve (1e-400)^0 x = 1').card?.headline).toBe('x = 1');
     expect(answer('solve max(1e-400, 1) x = 1').card?.headline).toBe('x = 1');
     expect(answer('solve 1e-400 * 1e400 x = 2').card?.headline).toBe('x = 2');
