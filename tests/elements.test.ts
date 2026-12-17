@@ -19,6 +19,8 @@ describe('the table', () => {
     expect(ELEMENTS[0]).toMatchObject({ number: 1, symbol: 'H', mass: 1.008 });
     expect(ELEMENTS[78]).toMatchObject({ number: 79, symbol: 'Au', name: 'Gold' });
     expect(ELEMENTS[117]).toMatchObject({ number: 118, symbol: 'Og', unstable: true });
+    // Lr-266 (about 11 h) outlives Lr-262 (about 4 h).
+    expect(ELEMENTS[102]).toMatchObject({ symbol: 'Lr', mass: 266, unstable: true });
     expect(new Set(ELEMENTS.map((e) => e.symbol)).size).toBe(118);
     expect(ELEMENTS.every((e) => e.mass > 0 && e.category)).toBe(true);
     // Masses rise with atomic number, apart from the few known inversions.
@@ -63,6 +65,11 @@ describe('formulas', () => {
     expect(parseFormula('O2-')).toEqual(new Map([['O', 1]]));
     // A single digit before a bare sign on a group is a subscript.
     expect(parseFormula('NH4+')).toEqual(new Map([['N', 1], ['H', 4]]));
+    // A digit after a closing parenthesis could be the group's count or the charge.
+    expect(parseFormula('Ca(OH)2+')).toBeNull();
+    expect(parseFormula('(NH4)2-')).toBeNull();
+    expect(parseFormula('Ca(OH)2^+')).toEqual(new Map([['Ca', 1], ['O', 2], ['H', 2]]));
+    expect(parseFormula('Ca(OH)+')).toEqual(new Map([['Ca', 1], ['O', 1], ['H', 1]]));
     expect(parseFormula('OH-')).toEqual(new Map([['O', 1], ['H', 1]]));
     // A charge set off by a space or ^ is read as a charge.
     expect(parseFormula('SO4 2-')).toEqual(new Map([['S', 1], ['O', 4]]));
