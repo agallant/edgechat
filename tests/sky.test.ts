@@ -48,6 +48,14 @@ describe('sun', () => {
     expect(early.noon.getUTCFullYear()).toBe(50);
   });
 
+  it('keeps year 0 on its own civil date', () => {
+    // Intl names year 0 as 1 BC; the civil check must not read it as year 1 and shift the day.
+    const zero = sunTimes(0, 5, 21, 51.5, 0, { zone: 'Europe/London' });
+    expect(zero.noon.getUTCFullYear()).toBe(0);
+    expect(zero.noon.getUTCMonth()).toBe(5);
+    expect(zero.noon.getUTCDate()).toBe(21);
+  });
+
   it('knows polar night and midnight sun', () => {
     expect(sunTimes(2025, 11, 21, 69.65, 18.96).kind).toBe('polar-night');
     expect(sunTimes(2025, 5, 21, 69.65, 18.96).kind).toBe('midnight-sun');

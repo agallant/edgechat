@@ -191,9 +191,11 @@ function cycle(n: number, latitude: number, longitude: number): SunDay {
 
 /** The calendar date it is at `at` in `zone`. */
 function dateIn(zone: string | undefined, at: Date): { y: number; m: number; d: number } {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(at);
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, era: 'short', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(at);
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
-  return { y: get('year'), m: get('month') - 1, d: get('day') };
+  // Intl counts years before 1 AD as 1 BC, 2 BC, …; astronomical years are 0, −1, ….
+  const bc = /^B/i.test(parts.find((p) => p.type === 'era')?.value ?? '');
+  return { y: bc ? 1 - get('year') : get('year'), m: get('month') - 1, d: get('day') };
 }
 
 // ---- Answers ----
