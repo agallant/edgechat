@@ -55,6 +55,28 @@ describe('equations', () => {
     expect(detectEquation('sin(x) = 0')).toBeNull();
   });
 
+  it('reads each side exactly, without sampling', () => {
+    expect(answer('solve x = 3!').card?.headline).toBe('x = 6');
+    expect(answer('solve x + 100000000000000000 = 100000000000000000').card?.headline).toBe('x = 0');
+    expect(answer('solve sqrt(4)x = 6').card?.headline).toBe('x = 3');
+    expect(answer('solve 2pi x = 2pi').card?.headline).toBe('x = 1');
+  });
+
+  it('keeps small and large coefficients and roots', () => {
+    expect(answer('0.0000001x^2 = 0.0000001').card?.headline).toBe('x = -1 or 1');
+    expect(answer('1e200x^2 = 1e200').card?.headline).toBe('x = -1 or 1');
+    expect(answer('0.0000000000001x = 0.0000000000002').card?.headline).toBe('x = 2');
+    expect(answer('10000000000000x = 1').card?.headline).toBe('x = 1e-13');
+  });
+
+  it('refuses what is not a polynomial in one letter', () => {
+    expect(detectEquation('solve for y: 2x + y = 5')).toBeNull();
+    expect(detectEquation('solve abs(x-10) = 10-x')).toBeNull();
+    expect(detectEquation('solve (x+1)(x+2)(x+3)(x+4)(x+5)(x+6)(x+7) = 1')).toBeNull();
+    expect(detectEquation('solve sqrt(x) = 3')).toBeNull();
+    expect(detectEquation('solve x/(x+1) = 2')).toBeNull();
+  });
+
   it('routes', () => {
     expect(route('solve 2x + 3 = 11', DEFAULT_TOOLS)?.tool).toBe('equations');
     expect(route('2+2', DEFAULT_TOOLS)?.tool).toBe('calculator');
