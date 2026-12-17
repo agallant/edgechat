@@ -10,6 +10,7 @@ export type ToolId =
   | 'colors'
   | 'reference'
   | 'elements'
+  | 'dev'
   | 'weather'
   | 'currency'
   | 'dictionary'
