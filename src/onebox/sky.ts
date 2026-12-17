@@ -31,8 +31,11 @@ export function detectSky(message: string, today = new Date()): SkyIntent | null
     const date = parseDate(when, today);
     return date ? { kind: 'moon', date } : null;
   }
-  m = /^(?:(?:what )?time (?:is|of) )?(?:the )?(sunrise|sunset|sunrise and sunset|sunset and sunrise|day length|length of (?:the )?day|daylight hours|hours of daylight)(?: (?:in|at|for) ([a-z][a-z .,'-]{1,60}?))?(?: (today|tonight|tomorrow|on .+))?$/.exec(s);
-  m ??= /^(?:when|what time) (?:does|will) the sun (?:rise|set)(?: (?:in|at) ([a-z][a-z .,'-]{1,60}?))?(?: (today|tonight|tomorrow|on .+))?$/.exec(s);
+  // A place: any letters (accents too), optionally with the "(lat, lon)" suffix the geocoder
+  // offers when several places share a name, so an offered option can be typed back.
+  const place = String.raw`(\p{L}[\p{L}\p{M} .,'-]{1,100}?(?: \(-?\d{1,2}(?:\.\d+)?, ?-?\d{1,3}(?:\.\d+)?\))?)`;
+  m = new RegExp(String.raw`^(?:(?:what )?time (?:is|of) )?(?:the )?(sunrise|sunset|sunrise and sunset|sunset and sunrise|day length|length of (?:the )?day|daylight hours|hours of daylight)(?: (?:in|at|for) ${place})?(?: (today|tonight|tomorrow|on .+))?$`, 'u').exec(s);
+  m ??= new RegExp(String.raw`^(?:when|what time) (?:does|will) the sun (?:rise|set)(?: (?:in|at) ${place})?(?: (today|tonight|tomorrow|on .+))?$`, 'u').exec(s);
   if (m) {
     // The two patterns put the place and the day in different groups.
     const [place, when] = m.length === 4 ? [m[2], m[3]] : [m[1], m[2]];
@@ -143,9 +146,33 @@ export type SunDay =
   | { kind: 'polar-night'; noon: Date }
   | { kind: 'midnight-sun'; noon: Date };
 
-/** Sunrise and sunset on calendar day y-m-d (local to the place) at latitude/longitude. */
-export function sunTimes(y: number, m: number, d: number, latitude: number, longitude: number): SunDay {
-  const n = Math.round(julian(new Date(Date.UTC(y, m, d, 12))) - J2000);
+/** Noon UTC on y-m-d, keeping years 0–99 as they are (Date.UTC maps them to 1900–1999). */
+function utcNoon(y: number, m: number, d: number): Date {
+  const t = new Date(Date.UTC(2000, m, d, 12));
+  t.setUTCFullYear(y, m, d);
+  return t;
+}
+
+/**
+ * Sunrise and sunset on calendar day y-m-d at latitude/longitude. With `civil`, the solar cycle is
+ * the one whose noon falls on that date in its time zone (undefined: the device's), which can
+ * differ from the longitude's guess where the civil day is far from solar time (Samoa: −172°,
+ * but UTC+13).
+ */
+export function sunTimes(y: number, m: number, d: number, latitude: number, longitude: number, civil?: { zone: string | undefined }): SunDay {
+  let n = Math.round(julian(utcNoon(y, m, d)) - J2000);
+  let day = cycle(n, latitude, longitude);
+  for (let tries = 0; civil && tries < 2; tries++) {
+    const got = dateIn(civil.zone, day.noon);
+    const off = Math.sign(got.y - y || got.m - m || got.d - d);
+    if (!off) break;
+    n -= off;
+    day = cycle(n, latitude, longitude);
+  }
+  return day;
+}
+
+function cycle(n: number, latitude: number, longitude: number): SunDay {
   const jStar = n - longitude / 360;
   const M = (357.5291 + 0.98560028 * jStar) % 360;
   const C = 1.9148 * sin(M) + 0.02 * sin(2 * M) + 0.0003 * sin(3 * M);
@@ -171,6 +198,13 @@ function dateIn(zone: string | undefined, at: Date): { y: number; m: number; d: 
 
 // ---- Answers ----
 
+/** 9 pm local time on a date, keeping years 0–99 as they are. */
+function eveningOf(date: Date): Date {
+  const t = new Date(2000, 0, 1, 21);
+  t.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+  return t;
+}
+
 const longDate = (d: Date, zone?: string) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: zone });
 
 export async function answerSky(intent: SkyIntent, now: Date, lookup: boolean): Promise<ToolAnswer> {
@@ -188,7 +222,7 @@ export async function answerSky(intent: SkyIntent, now: Date, lookup: boolean): 
   }
   if (intent.kind === 'moon') {
     // A date asked for means that evening; otherwise right now.
-    const at = intent.date ? new Date(intent.date.getFullYear(), intent.date.getMonth(), intent.date.getDate(), 21) : now;
+    const at = intent.date ? eveningOf(intent.date) : now;
     const moon = moonOn(at);
     const lit = `${Math.round(moon.lit * 100)}% lit`;
     const when = intent.date ? longDate(intent.date) : 'now';
@@ -220,10 +254,15 @@ export async function answerSky(intent: SkyIntent, now: Date, lookup: boolean): 
     };
   }
   const zone = place.timezone ?? (intent.place === null ? undefined : 'UTC');
-  const base = intent.day instanceof Date ? intent.day : new Date(now.getTime() + (intent.day === 'tomorrow' ? DAY_MS : 0));
-  const { y, m, d } = intent.day instanceof Date ? { y: base.getFullYear(), m: base.getMonth(), d: base.getDate() } : dateIn(zone, base);
-  const day = sunTimes(y, m, d, place.latitude, place.longitude);
-  const when = new Date(Date.UTC(y, m, d, 12)).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
+  // Tomorrow is the next calendar date in the place, not 24 hours on (which skips or repeats a
+  // date across a daylight-saving change).
+  let { y, m, d } = intent.day instanceof Date ? { y: intent.day.getFullYear(), m: intent.day.getMonth(), d: intent.day.getDate() } : dateIn(zone, now);
+  if (intent.day === 'tomorrow') {
+    const next = utcNoon(y, m, d + 1);
+    [y, m, d] = [next.getUTCFullYear(), next.getUTCMonth(), next.getUTCDate()];
+  }
+  const day = sunTimes(y, m, d, place.latitude, place.longitude, { zone });
+  const when = utcNoon(y, m, d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
   const time = (t: Date) => t.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: zone });
   if (day.kind !== 'normal') {
     const headline = day.kind === 'polar-night' ? 'The sun doesn’t rise' : 'The sun doesn’t set';
@@ -234,7 +273,8 @@ export async function answerSky(intent: SkyIntent, now: Date, lookup: boolean): 
     };
   }
   const length = (day.set.getTime() - day.rise.getTime()) / 60_000;
-  const hours = `${Math.floor(length / 60)} h ${Math.round(length % 60)} min`;
+  const total = Math.round(length);
+  const hours = `${Math.floor(total / 60)} h ${total % 60} min`;
   return {
     tool: 'sky',
     markdown: `In ${place.name} on ${when}: sunrise **${time(day.rise)}**, sunset **${time(day.set)}** (${hours} of daylight).`,

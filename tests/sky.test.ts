@@ -34,6 +34,20 @@ describe('sun', () => {
     near(london.set, '2025-06-21T20:21:00Z', 3);
   });
 
+  it('picks the solar cycle of the civil date', () => {
+    // Apia is at −171.8° but on UTC+13: its June 21 noon is June 20, 23:28 UTC (12:28 local), not
+    // June 21, 23:28 UTC, which is already June 22 there.
+    const apia = sunTimes(2026, 5, 21, -13.83, -171.77, { zone: 'Pacific/Apia' });
+    near(apia.noon, '2026-06-20T23:28:00Z', 5);
+    // Without a zone the longitude decides, as before.
+    near(sunTimes(2026, 5, 21, -13.83, -171.77).noon, '2026-06-21T23:28:00Z', 5);
+  });
+
+  it('keeps years below 100', () => {
+    const early = sunTimes(50, 5, 21, 51.5, 0);
+    expect(early.noon.getUTCFullYear()).toBe(50);
+  });
+
   it('knows polar night and midnight sun', () => {
     expect(sunTimes(2025, 11, 21, 69.65, 18.96).kind).toBe('polar-night');
     expect(sunTimes(2025, 5, 21, 69.65, 18.96).kind).toBe('midnight-sun');
@@ -60,6 +74,9 @@ describe('detecting', () => {
     expect(detectSky('sunrise in rome on june 21 2026', today)).toMatchObject({ day: new Date(2026, 5, 21) });
     expect(detectSky('moon phase on someday', today)).toBeNull();
     expect(detectSky('what is a moon', today)).toBeNull();
+    // An option the geocoder offered for places sharing a name can be typed back.
+    expect(detectSky('sunset in springfield, illinois, united states (39.80, -89.64) tomorrow', today)).toEqual({ kind: 'sun', place: 'springfield, illinois, united states (39.80, -89.64)', day: 'tomorrow' });
+    expect(detectSky('when does the sun rise in são paulo', today)).toEqual({ kind: 'sun', place: 'são paulo', day: 'today' });
     expect(detectSky('sunset boulevard cast', today)).toBeNull();
   });
 });
@@ -81,9 +98,30 @@ describe('answers', () => {
       const on = route('sunset in london', DEFAULT_TOOLS, now);
       if (on?.tool !== 'sky') throw new Error('expected sky');
       const a = await runTool(on, now);
-      expect(a.card?.headline).toMatch(/^☀️ 4:4\d AM – 9:2\d PM$/);
+      // Expected times use the same formatter, so the test passes in any host locale; the UTC
+      // times are checked against the almanac separately.
+      const day = sunTimes(2026, 5, 21, 51.5074, -0.1278, { zone: 'Europe/London' });
+      if (day.kind !== 'normal') throw new Error('expected a normal day');
+      near(day.rise, '2026-06-21T03:43:00Z', 3);
+      near(day.set, '2026-06-21T20:21:00Z', 3);
+      const t = (d: Date) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'Europe/London' });
+      expect(a.card?.headline).toBe(`☀️ ${t(day.rise)} – ${t(day.set)}`);
       expect(a.card?.sub).toMatch(/^16 h 3\d min of daylight/);
       expect(calls).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('takes tomorrow as the next date in the place, across a clock change', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ results: [{ name: 'New York', latitude: 40.7128, longitude: -74.006, timezone: 'America/New_York', country: 'United States' }] }));
+    try {
+      // 04:30 UTC on March 8 2026 is still March 7 in New York; tomorrow is March 8, not March 9.
+      const at = new Date('2026-03-08T04:30:00Z');
+      const r = route('sunset in new york tomorrow', DEFAULT_TOOLS, at);
+      if (r?.tool !== 'sky') throw new Error('expected sky');
+      const want = new Date(Date.UTC(2026, 2, 8, 12)).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
+      expect((await runTool(r, at)).card?.lead).toBe(want);
     } finally {
       vi.unstubAllGlobals();
     }
