@@ -90,6 +90,9 @@ describe('equations', () => {
     expect(detectEquation('solve x = acos(-1 - 1e-20)')).toBeNull();
     expect(answer('solve x = asin(1)').card?.headline).toBe('x = 1.570796327');
     expect(detectEquation('solve x = tan(pi/2)')).toBeNull();
+    expect(detectEquation('solve x = tan(pi/2) + 1e17')).toBeNull();
+    expect(detectEquation('solve x = tan(3pi/2) - 1e17')).toBeNull();
+    expect(answer('solve x = tan(pi/4)').card?.headline).toBe('x = 1');
     expect(answer('solve x = tan(0.1)').card?.headline).toBe('x = 0.1003346721');
     // A zero base needs an exponent known to be positive.
     expect(detectEquation('solve x = 0^(1 - cos(1e-10))')).toBeNull();

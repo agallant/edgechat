@@ -254,6 +254,14 @@ function applied(name: string, args: Coef[]): Coef | null {
     const threshold = name === 'round' ? Math.round(v - 0.5) + 0.5 : Math.round(v);
     if (Math.abs(v - threshold) <= e) return null;
   }
+  // tan has a pole at every odd multiple of pi/2: refuse an argument whose interval holds one
+  // (tan(pi/2) + 1e17 too, where the sum would otherwise look safely nonzero).
+  if (name === 'tan') {
+    const [{ v, e } = { v: NaN, e: 0 }] = floats;
+    const pole = (Math.round(v / Math.PI - 0.5) + 0.5) * Math.PI;
+    // The pole itself is only known to within the rounding of pi times its multiple.
+    if (Math.abs(v - pole) <= e + 4 * Math.abs(pole) * U) return null;
+  }
   const call = (vs: number[]) => evaluate(`${name}(${vs.map(String).join(', ')})`);
   const raw = call(floats.map(({ v }) => v));
   if (raw === null) return null;
