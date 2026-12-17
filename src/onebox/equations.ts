@@ -131,6 +131,8 @@ function trim(p: Poly): Poly {
   return out;
 }
 
+const finite = ([v, e]: Coef): boolean => Number.isFinite(v) && Number.isFinite(e);
+
 const constant = (p: Poly): Coef | null => (p.length === 1 ? (p[0] ?? [0, 0]) : null);
 
 type Tok = { t: 'num'; v: number } | { t: 'op'; v: string } | { t: 'id'; v: string } | { t: 'lp' } | { t: 'rp' } | { t: 'comma' };
@@ -229,6 +231,8 @@ export function polynomialOf(side: string, variable: string): Poly | null {
   const power = (): Poly | null => {
     const base = postfix();
     if (!base || !isOp('^')) return base;
+    // A refused value (an underflow) must not vanish into x^0 = 1.
+    if (!base.every(finite)) return null;
     i++;
     const exponent = unary();
     const pe = exponent && constant(exponent);
@@ -288,7 +292,7 @@ export function polynomialOf(side: string, variable: string): Poly | null {
     for (;;) {
       const a = expr();
       const k = a && constant(a);
-      if (!k) return null;
+      if (!k || !finite(k)) return null;
       args.push(k);
       const n = peek();
       i++;
@@ -306,7 +310,7 @@ export function polynomialOf(side: string, variable: string): Poly | null {
     return [carried === 0 && Number.isInteger(v) ? rounded(v, 0) : rounded(v, carried + Math.abs(v) * 4 * U)];
   };
   const p = expr();
-  return p && i === toks.length && p.every(([v, e]) => Number.isFinite(v) && Number.isFinite(e)) ? p : null;
+  return p && i === toks.length && p.every(finite) ? p : null;
 }
 
 /** Drop float noise from a result for display, without turning a small value into zero. */

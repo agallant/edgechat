@@ -96,6 +96,9 @@ describe('equations', () => {
     expect(detectEquation('solve 1e-200 * 1e-200 x = 1')).toBeNull();
     expect(detectEquation('solve 10^-400 x = 1')).toBeNull();
     expect(detectEquation('solve exp(-1000) x = 1')).toBeNull();
+    expect(detectEquation('solve (1e-400x)^0 = x + 1')).toBeNull();
+    expect(detectEquation('solve (1e-400)^0 x = 1')).toBeNull();
+    expect(detectEquation('solve max(1e-400, 1) x = 1')).toBeNull();
   });
 
   it('routes', () => {
