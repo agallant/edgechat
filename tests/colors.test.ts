@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerColor, contrastRatio, detectColor, hslToRgb, parseColor, rgbToHsl, toHex } from '../src/onebox/colors';
+import { alphaOf, answerColor, contrastRatio, detectColor, hslToRgb, parseColor, rgbToHsl, toHex } from '../src/onebox/colors';
 import { DEFAULT_TOOLS, route } from '../src/onebox/router';
 import { parseExport } from '../src/chat/store';
 
@@ -55,6 +55,25 @@ describe('colors', () => {
     expect(near.card?.headline).toBe('4.54:1');
     expect(near.card?.rows?.[0]?.value).toBe('pass');
     expect(detectColor('ff8800 to rgb')).toBeNull();
+  });
+
+  it('leaves contrast with see-through colors to the model', () => {
+    expect(alphaOf('rgb(0 0 0 / 0)')).toBe(0);
+    expect(alphaOf('rgba(0, 0, 0, 50%)')).toBe(0.5);
+    expect(alphaOf('hsla(0, 0%, 0%, 1)')).toBe(1);
+    expect(alphaOf('rgb(0, 0, 0)')).toBe(1);
+    expect(detectColor('contrast between rgb(0 0 0 / 0) and #fff')).toBeNull();
+    expect(detectColor('contrast between #000 and hsla(0, 0%, 100%, 0.5)')).toBeNull();
+    // Fully opaque alpha is still an ordinary color.
+    expect(answer('contrast between rgb(0 0 0 / 100%) and #fff').card?.headline).toBe('21.00:1');
+    // Conversions keep working with alpha.
+    expect(detectColor('rgb(255 136 0 / 50%) to hex')).toMatchObject({ kind: 'convert' });
+  });
+
+  it('shows a color on "show me"', () => {
+    expect(detectColor('show me #3366cc')).toMatchObject({ kind: 'convert', to: 'all', input: '#3366cc' });
+    expect(detectColor('show #3366cc')).toMatchObject({ kind: 'convert', to: 'all' });
+    expect(detectColor('what is #3366cc')).toBeNull();
   });
 
   it('leaves the rest alone', () => {
