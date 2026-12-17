@@ -35,6 +35,17 @@ describe('subnets', () => {
     expect(detectDev('subnet 10.0.0.0 255.0.255.0')).toBeNull();
     expect(detectDev('1.2.3.4/33')).toBeNull();
   });
+
+  it('names special-purpose blocks', () => {
+    const kind = (q: string) => answer(q).card?.rows?.find((r) => r.label === 'Address type')?.value;
+    expect(kind('192.0.2.1/24')).toBe('documentation (TEST-NET)');
+    expect(kind('198.51.100.7/32')).toBe('documentation (TEST-NET)');
+    expect(kind('203.0.113.0/24')).toBe('documentation (TEST-NET)');
+    expect(kind('198.19.0.1/32')).toBe('benchmarking');
+    expect(kind('0.0.0.0/8')).toBe('this network (not routable)');
+    expect(kind('8.8.8.8/32')).toBe('public');
+    expect(kind('198.20.0.1/32')).toBe('public');
+  });
 });
 
 describe('cron', () => {
@@ -50,6 +61,11 @@ describe('cron', () => {
     ['0 8,12,18 * * *', 'At 08:00, 12:00 and 18:00'],
     ['0 9 13 * 5', 'At 09:00 on day 13 of the month or on Friday'],
     ['0 0 * * 7', 'At 00:00 on Sunday'],
+    // A step that doesn't divide the hour or day restarts there, so name the values.
+    ['*/7 * * * *', 'At minute 0, 7, 14, 21, 28, 35, 42, 49 and 56 of every hour'],
+    ['*/30 */5 * * *', 'Every 30 minutes past hour 0, 5, 10, 15 and 20'],
+    // A day field that starts with "*" makes both days required.
+    ['0 9 1-10/2 * */2', 'At 09:00 on day 1, 3, 5, 7 and 9 of the month and on Sunday, Tuesday, Thursday and Saturday'],
   ])('%s', (expr, words) => {
     expect(describeCron(expr.split(' '))).toBe(words);
   });
@@ -60,12 +76,22 @@ describe('cron', () => {
     expect(describeCron('* * 0 * *'.split(' '))).toBeNull();
     expect(describeCron('* * * foo *'.split(' '))).toBeNull();
     expect(describeCron('5-1 * * * *'.split(' '))).toBeNull();
+    expect(describeCron('*-5 * * * *'.split(' '))).toBeNull();
+    expect(describeCron('0 9 * * *-3'.split(' '))).toBeNull();
   });
 
   it('detects and answers', () => {
     expect(detectDev('explain cron 0 9 * * 1-5')).toEqual({ kind: 'cron', fields: ['0', '9', '*', '*', '1-5'] });
     expect(detectDev('what does "*/5 * * * *" mean in cron')).toMatchObject({ kind: 'cron' });
     expect(answer('cron: 0 9 13 * 5').card?.sub).toContain('either day');
+    const stepped = answer('cron 0 9 */2 * 1');
+    expect(stepped.card?.headline).toContain('of the month and on Monday');
+    expect(stepped.card?.sub).not.toContain('either day');
+    expect(stepped.markdown).not.toContain('runs on either');
+    // "?" is a wildcard in the last field, not a question mark.
+    expect(detectDev('cron 0 9 * * ?')).toEqual({ kind: 'cron', fields: ['0', '9', '*', '*', '?'] });
+    expect(detectDev('what does 0 9 * * 1 mean in cron?')).toMatchObject({ kind: 'cron' });
+    expect(detectDev('cron 0 9 * * 1?')).toEqual({ kind: 'cron', fields: ['0', '9', '*', '*', '1'] });
     expect(detectDev('cron 0 9 * *')).toBeNull();
     expect(detectDev('what is cron')).toBeNull();
   });

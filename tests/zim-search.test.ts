@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { memorySource, ZimArchive } from '../src/zim/archive';
-import { articleUrl, capitalisations, parseArticleHash, searchCollections, titleCandidates } from '../src/zim/search';
+import { articleUrl, capitalisations, isDisambiguation, parseArticleHash, searchCollections, singulars, titleCandidates } from '../src/zim/search';
 import { buildZim, html, type Item } from './zim-fixture';
 
 const items: Item[] = [
   { ns: 'C', path: 'Telephone', title: 'Telephone', mime: 'text/html', content: html('Telephone', '<p>A telephone carries speech. Bell patented it in 1876.</p>') },
-  { ns: 'C', path: 'Alexander_Graham_Bell', title: 'Alexander Graham Bell', mime: 'text/html', content: html('Bell', '<p>Alexander Graham Bell was an inventor.</p>') },
+  { ns: 'C', path: 'Alexander_Graham_Bell', title: 'Alexander Graham Bell', mime: 'text/html', content: html('Bell', '<p>Alexander Graham Bell was an inventor. See also <a class="mw-disambig" href="Bell_(disambiguation)">Bell</a>.</p>') },
   { ns: 'C', path: 'Bell', title: 'Bell', mime: 'text/html', content: html('Bell', '<p>A bell is a percussion instrument.</p>') },
   { ns: 'C', path: 'Photosynthesis', title: 'Photosynthesis', mime: 'text/html', content: html('Photosynthesis', '<p>Plants make sugar from light.</p>') },
   { ns: 'C', path: 'Ada_Lovelace', title: 'Ada Lovelace', mime: 'text/html', content: html('Ada Lovelace', '<p>Ada Lovelace wrote the first program.</p>') },
   { ns: 'C', path: 'Lovelace', to: 'Ada_Lovelace' },
+  { ns: 'C', path: 'Volcano', title: 'Volcano', mime: 'text/html', content: html('Volcano', '<p>A volcano is a rupture in a crust.</p>') },
+  { ns: 'C', path: 'Galaxy', title: 'Galaxy', mime: 'text/html', content: html('Galaxy', '<p>A galaxy is a system of stars.</p>') },
+  { ns: 'C', path: 'DNA', title: 'DNA', mime: 'text/html', content: html('DNA', '<p>DNA carries genetic instructions.</p>') },
+  { ns: 'C', path: 'Mercury', title: 'Mercury', mime: 'text/html', content: html('Mercury', '<p><b>Mercury</b> may refer to:</p><ul><li>Mercury (planet)</li></ul>') },
+  { ns: 'C', path: 'Thermometer', title: 'Thermometer', mime: 'text/html', content: html('Thermometer', '<p>A thermometer measures temperature.</p>') },
   { ns: 'C', path: 'logo.png', title: 'logo.png', mime: 'image/png', content: 'PNG' },
   { ns: 'M', path: 'Title', mime: 'text/plain', content: 'Tiny Wikipedia' },
 ];
@@ -35,6 +40,26 @@ describe('turning a question into titles', () => {
   it('writes a phrase the ways titles are capitalised', () => {
     expect(capitalisations('ada lovelace')).toEqual(['Ada lovelace', 'Ada Lovelace', 'ada lovelace']);
     expect(capitalisations('Photosynthesis')).toEqual(['Photosynthesis']);
+    expect(capitalisations('dna')).toEqual(['Dna', 'dna', 'DNA']);
+  });
+
+  it('guesses the singular of the last word', () => {
+    expect(singulars('volcanoes')).toEqual(['volcano', 'volcanoe']);
+    expect(singulars('black holes')).toEqual(['black hole']);
+    expect(singulars('galaxies')).toEqual(['galaxy', 'galaxie']);
+    expect(singulars('churches')).toEqual(['church', 'churche']);
+    for (const w of ['glass', 'virus', 'analysis', 'gas', 'water']) expect(singulars(w), w).toEqual([]);
+  });
+
+  it('spots disambiguation pages', () => {
+    expect(isDisambiguation(html('Mercury', '<p>Mercury may refer to:</p>'))).toBe(true);
+    expect(isDisambiguation('<div id="disambigbox"></div><p>Bell</p>')).toBe(true);
+    expect(isDisambiguation(html('Bell', '<p>A bell is a percussion instrument.</p>'))).toBe(false);
+    expect(isDisambiguation('<table id="x" class="metadata dmbox dmbox-disambig"></table><p>Bell</p>')).toBe(true);
+    // A link to a disambiguation page, or "may mean" in prose, doesn't make an article one.
+    expect(isDisambiguation(html('Alexander Graham Bell', '<p>Inventor; see <a class="mw-disambig" href="Bell">Bell</a>.</p>'))).toBe(false);
+    expect(isDisambiguation(html('Sign language', '<p>A sign language uses gestures. A gesture may mean a word or a whole sentence.</p>'))).toBe(false);
+    expect(isDisambiguation(html('Mercury', '<p>Mercury may also refer to:</p>'))).toBe(true);
   });
 });
 
@@ -60,6 +85,24 @@ describe('searching offline collections', () => {
   it('skips files that are not articles, and finds nothing for an unknown subject', async () => {
     expect((await searchCollections([await target()], 'logo.png')).passages).toEqual([]);
     expect((await searchCollections([await target()], 'quantum chromodynamics')).passages).toEqual([]);
+  });
+
+  it('finds plurals and abbreviations by their article titles', async () => {
+    const t = await target();
+    expect((await searchCollections([t], 'volcanoes')).passages.map((p) => p.title)).toEqual(['Volcano']);
+    expect((await searchCollections([t], 'galaxies')).passages.map((p) => p.title)).toEqual(['Galaxy']);
+    expect((await searchCollections([t], 'dna')).passages.map((p) => p.title)).toEqual(['DNA']);
+  });
+
+  it('passes over a disambiguation page for a real article, and uses it only when there is nothing else', async () => {
+    const t = await target();
+    expect((await searchCollections([t], 'mercury thermometer')).passages.map((p) => p.title)).toEqual(['Thermometer']);
+    expect((await searchCollections([t], 'mercury')).passages.map((p) => p.title)).toEqual(['Mercury']);
+  });
+
+  it('keeps an article that links to a disambiguation page', async () => {
+    const t = await target();
+    expect((await searchCollections([t], 'alexander graham bell')).passages.map((p) => p.title)).toEqual(['Alexander Graham Bell']);
   });
 
   it('searches every collection and says which one each passage came from', async () => {
