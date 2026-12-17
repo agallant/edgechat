@@ -6,7 +6,7 @@ import type { ToolAnswer } from './types';
 
 export type MoneyIntent =
   | { kind: 'loan'; principal: number; rate: number; months: number; sign: string; what: string }
-  | { kind: 'compound'; principal: number; rate: number; years: number; perYear: number; sign: string }
+  | { kind: 'compound'; principal: number; rate: number; years: number; perYear: number; sign: string; apy?: boolean }
   | { kind: 'split'; total: number; people: number; tip: number; sign: string };
 
 const AMOUNT = String.raw`([$€£¥₹]?)\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(k|m|thousand|million)?\b`;
@@ -49,7 +49,7 @@ function loan(s: string): MoneyIntent | null {
 function compound(s: string): MoneyIntent | null {
   // "compound interest on $10,000 at 5% for 10 years", "$1000 at 7% for 30 years compounded monthly"
   const re = new RegExp(
-    String.raw`^(?:(?:compound )?interest on |how much will |how much would )?${AMOUNT}(?: invested| saved| grow(?: to)?| be worth)? at ${RATE}(?: (?:interest|a year|per year|annually|annual|apy|apr))?(?: compounded (annually|yearly|semi-annually|quarterly|monthly|weekly|daily))? (?:for|over|after|in) ${SPAN}(?: compounded (annually|yearly|semi-annually|quarterly|monthly|weekly|daily))?(?: be worth| grow to)?$`,
+    String.raw`^(?:(?:compound )?interest on |how much will |how much would )?${AMOUNT}(?: invested| saved| grow(?: to)?| be worth)? at ${RATE}(?: (interest|a year|per year|annually|annual|apy|apr))?(?: compounded (annually|yearly|semi-annually|quarterly|monthly|weekly|daily))? (?:for|over|after|in) ${SPAN}(?: compounded (annually|yearly|semi-annually|quarterly|monthly|weekly|daily))?(?: be worth| grow to)?$`,
     'i',
   );
   const m = re.exec(s);
@@ -58,11 +58,13 @@ function compound(s: string): MoneyIntent | null {
   if (!/compound|how much|worth|grow|invested|saved/i.test(s)) return null;
   const principal = amount(m[2], m[3]);
   const rate = Number(m[4]);
-  const span = Number(m[6]);
-  const years = /^m/i.test(m[7] ?? '') ? span / 12 : span;
-  const perYear = PER_YEAR[(m[5] ?? m[8] ?? 'annually').toLowerCase()] ?? 1;
+  const span = Number(m[7]);
+  const years = /^m/i.test(m[8] ?? '') ? span / 12 : span;
+  // An APY already includes compounding: the money grows by exactly that much a year.
+  const apy = (m[5] ?? '').toLowerCase() === 'apy';
+  const perYear = apy ? 1 : (PER_YEAR[(m[6] ?? m[9] ?? 'annually').toLowerCase()] ?? 1);
   if (!(principal > 0) || rate < 0 || rate > 1000 || !(years > 0) || years > 200) return null;
-  return { kind: 'compound', principal, rate, years, perYear, sign: m[1] ?? '' };
+  return { kind: 'compound', principal, rate, years, perYear, sign: m[1] ?? '', ...(apy ? { apy: true } : {}) };
 }
 
 function split(s: string): MoneyIntent | null {
@@ -131,7 +133,10 @@ export function answerMoney(intent: MoneyIntent): ToolAnswer {
       const value = compoundValue(intent.principal, intent.rate, intent.years, intent.perYear);
       const how = Object.entries(PER_YEAR).find(([, n]) => n === intent.perYear)?.[0] ?? 'annually';
       const years = Number(intent.years.toFixed(2));
-      const lead = `${money(intent.sign, intent.principal)} at ${intent.rate}% for ${years} year${years === 1 ? '' : 's'}, compounded ${how}`;
+      const when = `for ${years} year${years === 1 ? '' : 's'}`;
+      const lead = intent.apy
+        ? `${money(intent.sign, intent.principal)} at ${intent.rate}% APY ${when}`
+        : `${money(intent.sign, intent.principal)} at ${intent.rate}% ${when}, compounded ${how}`;
       return {
         tool: 'money',
         markdown: `${lead}: **${money(intent.sign, value)}** (${money(intent.sign, value - intent.principal)} interest).`,

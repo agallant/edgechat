@@ -19,6 +19,8 @@ describe('the table', () => {
     expect(ELEMENTS[0]).toMatchObject({ number: 1, symbol: 'H', mass: 1.008 });
     expect(ELEMENTS[78]).toMatchObject({ number: 79, symbol: 'Au', name: 'Gold' });
     expect(ELEMENTS[117]).toMatchObject({ number: 118, symbol: 'Og', unstable: true });
+    // Lr-266 (about 11 h) outlives Lr-262 (about 4 h).
+    expect(ELEMENTS[102]).toMatchObject({ symbol: 'Lr', mass: 266, unstable: true });
     expect(new Set(ELEMENTS.map((e) => e.symbol)).size).toBe(118);
     expect(ELEMENTS.every((e) => e.mass > 0 && e.category)).toBe(true);
     // Masses rise with atomic number, apart from the few known inversions.
@@ -55,6 +57,36 @@ describe('formulas', () => {
     expect(parseFormula('Ca(]')).toBeNull();
     expect(parseFormula('hello')).toBeNull();
   });
+
+  it('reads charges without changing the atoms', () => {
+    // One atom with a charge: iron(3+), not three iron atoms.
+    expect(parseFormula('Fe3+')).toEqual(new Map([['Fe', 1]]));
+    expect(parseFormula('Na+')).toEqual(new Map([['Na', 1]]));
+    expect(parseFormula('O2-')).toEqual(new Map([['O', 1]]));
+    // A single digit before a bare sign on a group is a subscript.
+    expect(parseFormula('NH4+')).toEqual(new Map([['N', 1], ['H', 4]]));
+    // A digit after a closing parenthesis could be the group's count or the charge.
+    expect(parseFormula('Ca(OH)2+')).toBeNull();
+    expect(parseFormula('(NH4)2-')).toBeNull();
+    expect(parseFormula('Ca(OH)2^+')).toEqual(new Map([['Ca', 1], ['O', 2], ['H', 2]]));
+    expect(parseFormula('Ca(OH)+')).toEqual(new Map([['Ca', 1], ['O', 1], ['H', 1]]));
+    expect(parseFormula('OH-')).toEqual(new Map([['O', 1], ['H', 1]]));
+    // A charge set off by a space or ^ is read as a charge.
+    expect(parseFormula('SO4 2-')).toEqual(new Map([['S', 1], ['O', 4]]));
+    // "SO42-" could mean O4 with 2- or O42: refused rather than guessed.
+    expect(parseFormula('SO42-')).toBeNull();
+  });
+
+  it('refuses empty parts and zero counts', () => {
+    expect(parseFormula('CuSO4·5')).toBeNull();
+    expect(parseFormula('CuSO4·')).toBeNull();
+    expect(parseFormula('·H2O')).toBeNull();
+    expect(parseFormula('CuSO4··5H2O')).toBeNull();
+    expect(parseFormula('H0')).toBeNull();
+    expect(parseFormula('(H)0')).toBeNull();
+    expect(parseFormula('H2O·0H2O')).toBeNull();
+    expect(mass('CuSO4·5H2O')).toBeCloseTo(249.68, 1);
+  });
 });
 
 describe('answers', () => {
@@ -77,6 +109,11 @@ describe('answers', () => {
 
   it('routes', () => {
     expect(route('molar mass of NaCl', DEFAULT_TOOLS)?.tool).toBe('elements');
+    expect(detectElement('molar mass of SO4 2-')).toEqual({ kind: 'molar', formula: 'SO4 2-' });
+    expect(detectElement('SO4 2- molar mass')).toEqual({ kind: 'molar', formula: 'SO4 2-' });
+    expect(detectElement('molar mass of SO4  2-')).toEqual({ kind: 'molar', formula: 'SO4 2-' });
+    expect(detectElement('SO4\t2-  molar  mass')).toEqual({ kind: 'molar', formula: 'SO4 2-' });
+    expect(route('molar mass of SO4 2-', DEFAULT_TOOLS)?.tool).toBe('elements');
     expect(route('who discovered gold', DEFAULT_TOOLS)?.tool).toBe('wikipedia');
   });
 });
