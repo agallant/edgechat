@@ -67,7 +67,9 @@ function add(p: Poly, q: Poly): Poly {
     const x = p[i] ?? 0;
     const y = q[i] ?? 0;
     const sum = x + y;
-    out.push(Math.abs(sum) <= 1e-12 * Math.max(Math.abs(x), Math.abs(y)) ? 0 : sum);
+    // Only a few units of rounding error count as cancelling: 0.1x + 0.2x - 0.3x is 0, but
+    // 1000000000001x - 1000000000000x is still x.
+    out.push(Math.abs(sum) <= 8 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y)) ? 0 : sum);
   }
   return trim(out);
 }

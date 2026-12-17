@@ -60,6 +60,8 @@ describe('equations', () => {
     expect(answer('solve x + 100000000000000000 = 100000000000000000').card?.headline).toBe('x = 0');
     expect(answer('solve sqrt(4)x = 6').card?.headline).toBe('x = 3');
     expect(answer('solve 2pi x = 2pi').card?.headline).toBe('x = 1');
+    expect(answer('solve 1000000000001x = 1000000000000x').card?.headline).toBe('x = 0');
+    expect(answer('solve 0.1x + 0.2x = 0.3x').card?.headline).toBe('Any x');
   });
 
   it('keeps small and large coefficients and roots', () => {
