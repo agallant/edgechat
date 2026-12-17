@@ -85,6 +85,19 @@ describe('equations', () => {
     expect(answer('solve (1e-400x)^0 = x + 1').card?.headline).toBe('x = 0');
     // A base that underflows to a float zero is not finite information: refuse it.
     expect(detectEquation('solve (exp(-1000)x)^0 = x + 1')).toBeNull();
+    // Function domains and poles are checked across the argument's error interval.
+    expect(detectEquation('solve x = asin(1 + 1e-20)')).toBeNull();
+    expect(detectEquation('solve x = acos(-1 - 1e-20)')).toBeNull();
+    expect(answer('solve x = asin(1)').card?.headline).toBe('x = 1.570796327');
+    expect(detectEquation('solve x = tan(pi/2)')).toBeNull();
+    expect(answer('solve x = tan(0.1)').card?.headline).toBe('x = 0.1003346721');
+    // A zero base needs an exponent known to be positive.
+    expect(detectEquation('solve x = 0^(1 - cos(1e-10))')).toBeNull();
+    expect(answer('solve x = 0^1').card?.headline).toBe('x = 0');
+    expect(answer('solve x = 0^0.5').card?.headline).toBe('x = 0');
+    // An exact discriminant too small for a float is left to the model, not given a made-up size.
+    expect(detectEquation('solve x^2 + 2x + (1 + 1e-400) = 0')).toBeNull();
+    expect(answer('solve x^2 + 2x + (1 + 1e-200) = 0').card?.headline).toBe('x = -1 ± 1e-100i');
     expect(answer('solve (1e-400)^0 x = 1').card?.headline).toBe('x = 1');
     expect(answer('solve max(1e-400, 1) x = 1').card?.headline).toBe('x = 1');
     expect(answer('solve 1e-400 * 1e400 x = 2').card?.headline).toBe('x = 2');

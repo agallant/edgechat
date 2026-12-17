@@ -19,7 +19,10 @@ export interface EquationIntent {
   disc?: ExactDisc;
 }
 
-/** The exact sign of b² − 4ac, and its value as a float. */
+/**
+ * The exact sign of b² − 4ac, and its value as a float after dividing by the square of the largest
+ * coefficient, the scale solve() works at (so 1e200x² = 1e200 doesn't overflow it).
+ */
 export interface ExactDisc {
   sign: number;
   value: number;
@@ -55,13 +58,18 @@ export function detectEquation(message: string): EquationIntent | null {
   let disc: ExactDisc | undefined;
   if ('n' in ac && 'n' in bc && 'n' in cc) {
     const d = plus(product(bc, bc), negate(product(product({ n: 4n, d: 1n }, ac), cc)));
-    if ('n' in d) disc = { sign: d.n === 0n ? 0 : d.n > 0n ? 1 : -1, value: divide(d.n, d.d) };
+    // The exact coefficient largest in size, to scale the discriminant by its square.
+    const big = [ac, bc, cc].reduce((x, y) => (abs(y.n) * x.d > abs(x.n) * y.d ? y : x));
+    if ('n' in d && big.n !== 0n) disc = { sign: d.n === 0n ? 0 : d.n > 0n ? 1 : -1, value: divide(d.n * big.d * big.d, d.d * big.n * big.n) };
   }
   if (![a, b, c].every(Number.isFinite)) return null;
   // Coefficients so far apart that scaling them would underflow one to zero (1e-200x² = 1e200)
   // are left to the model rather than answered wrongly.
   const largest = Math.max(Math.abs(a), Math.abs(b), Math.abs(c));
   if ([a, b, c].some((v) => v !== 0 && Math.abs(v) / largest < 1e-150)) return null;
+  // So is a nonzero exact discriminant too small for a float once scaled (x² + 2x + 1 + 1e-400 = 0):
+  // its sign is known but not the size of the roots' spread.
+  if (disc && disc.sign !== 0 && !(Number.isFinite(disc.value) && Math.abs(disc.value) >= MIN_NORMAL)) return null;
   if (a === 0 && b === 0) {
     // "2 = 2" or "x = x" isn't worth answering unless asked to solve it.
     if (!m[1] && !m[2] && !m[4] && !/solve/i.test(s)) return null;
@@ -199,6 +207,12 @@ function raised(base: Coef, exp: Coef): Coef | null {
   const e = float(exp);
   // A negative base has a real power only for a whole exponent, which an inexact one isn't known to be.
   if (b.v < 0 && !('n' in exp && exp.d === 1n)) return null;
+  // At a zero base the power jumps (0^0 is 1, 0^positive is 0, 0^negative has none): a base that
+  // could be zero must be exactly zero, and its exponent known to be positive.
+  if (b.v === 0 || Math.abs(b.v) <= b.e) {
+    if (b.e > 0 || b.v !== 0 || !(e.v - e.e > 0)) return null;
+    return ZERO;
+  }
   const v = Math.pow(b.v, e.v);
   // Error carried through from the base and the exponent, plus the rounding of pow itself.
   const carried = Math.abs(v) * (Math.abs(e.v) * (b.e / Math.abs(b.v || 1)) + Math.abs(Math.log(Math.abs(b.v) || 1)) * e.e);
@@ -237,16 +251,30 @@ function applied(name: string, args: Coef[]): Coef | null {
     const threshold = name === 'round' ? Math.round(v - 0.5) + 0.5 : Math.round(v);
     if (Math.abs(v - threshold) <= e) return null;
   }
-  const raw = evaluate(`${name}(${floats.map(({ v }) => String(v)).join(', ')})`);
+  const call = (vs: number[]) => evaluate(`${name}(${vs.map(String).join(', ')})`);
+  const raw = call(floats.map(({ v }) => v));
   if (raw === null) return null;
+  // Evaluate at both ends of each argument's error interval too. An end outside the function's
+  // domain (asin(1 + 1e-20), sqrt of an uncertain zero) is refused, and an interval across a pole
+  // (tan(pi/2)) spreads so wide that the value can't be told from zero, which is refused later.
+  let spread = 0;
+  for (const [i, { v, e }] of floats.entries()) {
+    if (!e) continue;
+    let widest = e * (1 + Math.abs(raw) / Math.abs(v || 1));
+    for (const end of [v - e, v + e]) {
+      const y = call(floats.map((f, j) => (j === i ? end : f.v)));
+      if (y === null) return null;
+      widest = Math.max(widest, Math.abs(y - raw));
+    }
+    spread += widest;
+  }
   // A perfect root of an exact number is exact: sqrt(4) is 2.
   if (fractions && first && (name === 'sqrt' || name === 'cbrt') && first.d === 1n && Number.isSafeInteger(raw)) {
     const r = BigInt(raw);
     if ((name === 'sqrt' ? r * r : r * r * r) === first.n) return fraction(r, 1n);
   }
-  const carried = floats.reduce((sum, { v, e }) => sum + e * (1 + Math.abs(raw) / Math.abs(v || 1)), 0);
   // Only exp can underflow to an exact zero; round(0.4) = 0 is a real zero.
-  return rounded(raw, carried + Math.abs(raw) * 3 * U, ...(name === 'exp' ? [1] : []));
+  return rounded(raw, spread + Math.abs(raw) * 3 * U, ...(name === 'exp' ? [1] : []));
 }
 
 function add(p: Poly, q: Poly): Poly {
@@ -453,7 +481,8 @@ export type Solution =
   | { kind: 'real'; roots: number[] }
   | { kind: 'complex'; re: number; im: number };
 
-export function solve(a0: number, b0: number, c0: number, exact?: ExactDisc): Solution {
+export function solve(a0: number, b0: number, c0: number, given?: ExactDisc): Solution {
+  let exact = given;
   // Scale so the largest coefficient is 1: multiplying an equation through by a constant
   // (0.0000001x² = 0.0000001, 1e200x² = 1e200) must not change its roots, and nothing overflows.
   const m = Math.max(Math.abs(a0), Math.abs(b0), Math.abs(c0));
@@ -466,12 +495,12 @@ export function solve(a0: number, b0: number, c0: number, exact?: ExactDisc): So
   let d = b * b - 4 * a * c;
   // With exact coefficients the discriminant's sign is known exactly, and its value comes from the
   // exact one (x² + 100000000x + 2500000000000001 = 0 has b² − 4ac = −4, so complex roots).
-  const scaled = exact && exact.value / m / m;
-  if (exact && scaled !== undefined && Number.isFinite(scaled) && scaled !== 0) d = scaled;
+  // An exact discriminant whose size was lost to underflow is no use: fall back to the floats.
+  if (exact && exact.sign !== 0 && !(Number.isFinite(exact.value) && Math.sign(exact.value) === exact.sign)) exact = undefined;
+  if (exact && exact.sign !== 0) d = exact.value;
   // Otherwise a repeated root only when the discriminant is within its own rounding error of zero
   // (a few ulps of b² and 4ac, after scaling), so x² + 2x + 1.0000000000005 = 0 is complex.
   const repeated = exact ? exact.sign === 0 : Math.abs(d) <= 8 * Number.EPSILON * (b * b + Math.abs(4 * a * c));
-  if (exact && exact.sign !== 0 && Math.sign(d) !== exact.sign) d = exact.sign * Math.abs(d || Number.MIN_VALUE);
   if (repeated) return { kind: 'real', roots: [tidy(-b / (2 * a))] };
   if (d < 0) return { kind: 'complex', re: tidy(-b / (2 * a)), im: tidy(Math.sqrt(-d) / Math.abs(2 * a)) };
   // The form that avoids cancellation between -b and the square root.
