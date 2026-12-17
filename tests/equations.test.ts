@@ -64,6 +64,17 @@ describe('equations', () => {
     expect(answer('solve 0.1x + 0.2x = 0.3x').card?.headline).toBe('Any x');
     expect(answer('solve 1.0000000000001x = x').card?.headline).toBe('x = 0');
     expect(answer('solve x + 1000000000000001 = 1000000000000000').card?.headline).toBe('x = -1');
+    expect(answer('solve x + 9007199254740992 + 1 = 9007199254740992').card?.headline).toBe('x = -1');
+    expect(answer('solve x + 100000000000000000001 = 100000000000000000000').card?.headline).toBe('x = -1');
+    expect(answer('solve pi x - pi x + x = 2').card?.headline).toBe('x = 2');
+    expect(answer('solve 0.1 * 3 x = 0.3').card?.headline).toBe('x = 1');
+    expect(answer('solve floor(2.5)x = 4').card?.headline).toBe('x = 2');
+    expect(answer('solve x = sqrt(16) + 0.1 - 0.1').card?.headline).toBe('x = 4');
+    // Written numbers are exact fractions, so a tiny one survives the arithmetic it goes through.
+    expect(answer('solve (1e-400x)^0 = x + 1').card?.headline).toBe('x = 0');
+    expect(answer('solve (1e-400)^0 x = 1').card?.headline).toBe('x = 1');
+    expect(answer('solve max(1e-400, 1) x = 1').card?.headline).toBe('x = 1');
+    expect(answer('solve 1e-400 * 1e400 x = 2').card?.headline).toBe('x = 2');
     expect(answer('solve 0.1x + 0.7x = 0.8x').card?.headline).toBe('Any x');
     expect(answer('solve 3 * 0.1x = 0.3x').card?.headline).toBe('Any x');
     expect(answer('solve x/3 * 3 = x').card?.headline).toBe('Any x');
@@ -96,9 +107,6 @@ describe('equations', () => {
     expect(detectEquation('solve 1e-200 * 1e-200 x = 1')).toBeNull();
     expect(detectEquation('solve 10^-400 x = 1')).toBeNull();
     expect(detectEquation('solve exp(-1000) x = 1')).toBeNull();
-    expect(detectEquation('solve (1e-400x)^0 = x + 1')).toBeNull();
-    expect(detectEquation('solve (1e-400)^0 x = 1')).toBeNull();
-    expect(detectEquation('solve max(1e-400, 1) x = 1')).toBeNull();
   });
 
   it('routes', () => {

@@ -39,7 +39,7 @@ export function detectEquation(message: string): EquationIntent | null {
   const l = polynomialOf(lhs, variable);
   const r = polynomialOf(rhs, variable);
   if (!l || !r) return null;
-  const [c = 0, b = 0, a = 0] = add(l, negated(r)).map(([v]) => v);
+  const [c = 0, b = 0, a = 0] = add(l, negated(r)).map(valueOf);
   if (![a, b, c].every(Number.isFinite)) return null;
   // Coefficients so far apart that scaling them would underflow one to zero (1e-200x² = 1e200)
   // are left to the model rather than answered wrongly.
@@ -59,83 +59,195 @@ function standalone(v: string, flags = ''): RegExp {
 // ---- Reading a side as a polynomial ----
 
 /**
- * A coefficient and a bound on its rounding error: the true value is within v ± e. Integers are
- * exact until they pass 2^53; anything else picks up half an ulp per operation.
+ * A coefficient is either an exact fraction, for anything built from written numbers with + − × ÷,
+ * whole powers and factorials, or a float with a bound on its rounding error, for anything that
+ * went through pi, a root or another function. Exact fractions never lose a digit, so
+ * 0.1x + 0.2x − 0.3x is exactly zero and 9007199254740993 − 9007199254740992 is exactly 1. A
+ * float sum cancels to zero only when it lies within its own error bound.
  */
-type Coef = [v: number, e: number];
+type Coef = { n: bigint; d: bigint } | { v: number; e: number };
 /** Coefficients, lowest power first: [c, b, a] is a·x² + b·x + c. Degree two at most. */
 type Poly = Coef[];
 
 const U = Number.EPSILON / 2;
-const SAFE = 2 ** 53;
+const MIN_NORMAL = 2.2250738585072014e-308;
+/** Fractions larger than this many bits are given up on, so a hostile input can't stall the page. */
+const MAX_BITS = 4096;
 
-/** The rounded result of an operation whose exact inputs carry error `e` between them. */
-function rounded(v: number, e: number): Coef {
-  return e === 0 && Number.isInteger(v) && Math.abs(v) <= SAFE ? [v, 0] : [v, e + Math.abs(v) * U];
+const ZERO: Coef = { n: 0n, d: 1n };
+const ONE: Coef = { n: 1n, d: 1n };
+
+const abs = (a: bigint) => (a < 0n ? -a : a);
+function gcd(a: bigint, b: bigint): bigint {
+  a = abs(a);
+  b = abs(b);
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
+const bits = (a: bigint) => abs(a).toString(2).length;
+
+/** A normalized fraction, or its float value once it grows past MAX_BITS. */
+function fraction(n: bigint, d: bigint): Coef {
+  if (d < 0n) [n, d] = [-n, -d];
+  const g = gcd(n, d) || 1n;
+  n /= g;
+  d /= g;
+  if (bits(n) > MAX_BITS || bits(d) > MAX_BITS) return float({ n, d });
+  return { n, d };
 }
 
-const exact = (v: number): Coef => rounded(v, 0);
-
-const MIN_NORMAL = 2.2250738585072014e-308;
+/** n / d to the nearest float (to within an ulp or so), however large either is. */
+function divide(n: bigint, d: bigint): number {
+  if (n === 0n) return 0;
+  const shift = bits(n) - bits(d) - 64;
+  const q = shift > 0 ? n / (d << BigInt(shift)) : (n << BigInt(-shift)) / d;
+  return Number(q) * 2 ** shift;
+}
 
 /**
- * NaN, which is refused at the end, for a result that underflowed: a subnormal value, or zero from
- * inputs that weren't (1e-200 · 1e-200). Otherwise the value itself.
+ * A coefficient as a float with its error bound. A nonzero value too small for a float (1e-400)
+ * becomes NaN, which is refused at the end, rather than zero.
  */
-function underflowed(v: number, ...inputs: number[]): number {
-  if (v === 0) return inputs.length > 0 && inputs.every((x) => x !== 0) ? NaN : 0;
-  return Math.abs(v) < MIN_NORMAL ? NaN : v;
+function float(c: Coef): { v: number; e: number } {
+  if ('v' in c) return c;
+  const v = divide(c.n, c.d);
+  if (c.n !== 0n && (v === 0 || Math.abs(v) < MIN_NORMAL)) return { v: NaN, e: 0 };
+  const exactly = c.d === 1n && Number.isSafeInteger(v) && BigInt(v) === c.n;
+  return { v, e: exactly ? 0 : 2 * Math.abs(v) * U };
+}
+
+/** A float result, with its error grown by one rounding, and NaN for an underflow. */
+function rounded(v: number, e: number, ...inputs: number[]): Coef {
+  if ((v === 0 && inputs.length > 0 && inputs.every((x) => x !== 0)) || (v !== 0 && Math.abs(v) < MIN_NORMAL)) return { v: NaN, e: 0 };
+  return { v, e: e + Math.abs(v) * U };
+}
+
+const isZero = (c: Coef) => ('n' in c ? c.n === 0n : c.v === 0);
+const finite = (c: Coef): boolean => 'n' in c || (Number.isFinite(c.v) && Number.isFinite(c.e));
+
+/** A written number, exactly: "0.1" is 1/10 and "1e-400" is 1/10^400. */
+function literal(text: string): Coef {
+  const m = /^(\d*)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(text);
+  const exp = Number(m?.[3] ?? 0) - (m?.[2] ?? '').length;
+  // Past 10^±1000 it is a float, which overflows (and is refused) or underflows (and is refused).
+  if (!m || Math.abs(exp) > 1000) return rounded(Number(text), 0, /[1-9]/.test(m?.[1] ?? '') || /[1-9]/.test(m?.[2] ?? '') ? 1 : 0);
+  const digits = BigInt(`${m[1] ?? ''}${m[2] ?? ''}` || '0');
+  return exp >= 0 ? fraction(digits * 10n ** BigInt(exp), 1n) : fraction(digits, 10n ** BigInt(-exp));
+}
+
+function plus(a: Coef, b: Coef): Coef {
+  if ('n' in a && 'n' in b) return fraction(a.n * b.d + b.n * a.d, a.d * b.d);
+  const x = float(a);
+  const y = float(b);
+  const sum = rounded(x.v + y.v, x.e + y.e) as { v: number; e: number };
+  // Within its own rounding error of zero is zero (pi·x − pi·x); an overflow stays infinite and is
+  // refused later.
+  return Number.isFinite(sum.v) && sum.v !== 0 && Math.abs(sum.v) <= sum.e ? { v: 0, e: sum.e } : sum;
+}
+
+function product(a: Coef, b: Coef): Coef {
+  if ('n' in a && 'n' in b) return fraction(a.n * b.n, a.d * b.d);
+  const x = float(a);
+  const y = float(b);
+  return rounded(x.v * y.v, Math.abs(x.v) * y.e + Math.abs(y.v) * x.e + x.e * y.e, x.v, y.v);
+}
+
+function negate(c: Coef): Coef {
+  return 'n' in c ? { n: -c.n, d: c.d } : { v: -c.v, e: c.e };
+}
+
+/** a / k, or null if k is or could be zero. */
+function quotient(a: Coef, k: Coef): Coef | null {
+  if ('n' in k) {
+    if (k.n === 0n) return null;
+    if ('n' in a) return fraction(a.n * k.d, a.d * k.n);
+  }
+  const x = float(a);
+  const y = float(k);
+  if (y.v === 0 || Math.abs(y.v) <= y.e) return null;
+  const v = x.v / y.v;
+  return rounded(v, (x.e + Math.abs(v) * y.e) / Math.abs(y.v), x.v);
+}
+
+/** base^exp for two constants: exact for a whole exponent of a fraction, otherwise a float. */
+function raised(base: Coef, exp: Coef): Coef | null {
+  if ('n' in base && 'n' in exp && exp.d === 1n && abs(exp.n) <= 1000n && bits(base.n) * Number(abs(exp.n)) <= MAX_BITS && bits(base.d) * Number(abs(exp.n)) <= MAX_BITS) {
+    const p = abs(exp.n);
+    if (exp.n < 0n) return base.n === 0n ? null : fraction(base.d ** p, base.n ** p);
+    return fraction(base.n ** p, base.d ** p);
+  }
+  const b = float(base);
+  const e = float(exp);
+  const v = Math.pow(b.v, e.v);
+  // Error carried through from the base and the exponent, plus the rounding of pow itself.
+  const carried = Math.abs(v) * (Math.abs(e.v) * (b.e / Math.abs(b.v || 1)) + Math.abs(Math.log(Math.abs(b.v) || 1)) * e.e);
+  return rounded(v, carried + Math.abs(v) * U, b.v);
 }
 
 const CONSTANTS: Record<string, number> = { pi: Math.PI, π: Math.PI, e: Math.E, tau: 2 * Math.PI };
 const FUNCTIONS = new Set(['sqrt', 'cbrt', 'abs', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'ln', 'log', 'log10', 'log2', 'exp', 'round', 'floor', 'ceil', 'min', 'max']);
 
-function plus([x, ex]: Coef, [y, ey]: Coef): Coef {
-  const [v, e] = rounded(x + y, ex + ey);
-  // A sum within its own rounding error of zero is zero: 0.1x + 0.2x - 0.3x cancels, but exact
-  // integers never do (1000000000000001 - 1000000000000000 is 1). An overflow stays infinite and
-  // is refused later.
-  return Number.isFinite(v) && v !== 0 && Math.abs(v) <= e ? [0, e] : [v, e];
-}
+const compare = (a: { n: bigint; d: bigint }, b: { n: bigint; d: bigint }) => a.n * b.d - b.n * a.d;
 
-function product([x, ex]: Coef, [y, ey]: Coef): Coef {
-  return rounded(underflowed(x * y, x, y), Math.abs(x) * ey + Math.abs(y) * ex + ex * ey);
+/** A function of constants: exact where it can be (abs, min, max, rounding, perfect roots). */
+function applied(name: string, args: Coef[]): Coef | null {
+  const fractions = args.every((a) => 'n' in a) ? (args as { n: bigint; d: bigint }[]) : null;
+  const [first] = fractions ?? [];
+  if (fractions && first) {
+    if (name === 'abs' && fractions.length === 1) return { n: abs(first.n), d: first.d };
+    if ((name === 'min' || name === 'max') && fractions.length > 0) {
+      return fractions.reduce((best, a) => ((name === 'min' ? compare(a, best) < 0n : compare(a, best) > 0n) ? a : best));
+    }
+    if ((name === 'floor' || name === 'ceil' || name === 'round') && fractions.length === 1) {
+      const { n, d } = first;
+      const floor = n >= 0n ? n / d : -((-n + d - 1n) / d);
+      if (name === 'floor') return fraction(floor, 1n);
+      if (name === 'ceil') return fraction(floor * d === n ? floor : floor + 1n, 1n);
+      // Halves round up, as Math.round does.
+      return fraction(2n * (n - floor * d) >= d ? floor + 1n : floor, 1n);
+    }
+  }
+  // ", " and not ",": the calculator reads "5,100" as five thousand one hundred.
+  const floats = args.map(float);
+  const raw = evaluate(`${name}(${floats.map(({ v }) => String(v)).join(', ')})`);
+  if (raw === null) return null;
+  // A perfect root of an exact number is exact: sqrt(4) is 2.
+  if (fractions && first && (name === 'sqrt' || name === 'cbrt') && first.d === 1n && Number.isSafeInteger(raw)) {
+    const r = BigInt(raw);
+    if ((name === 'sqrt' ? r * r : r * r * r) === first.n) return fraction(r, 1n);
+  }
+  const carried = floats.reduce((sum, { v, e }) => sum + e * (1 + Math.abs(raw) / Math.abs(v || 1)), 0);
+  // Only exp can underflow to an exact zero; round(0.4) = 0 is a real zero.
+  return rounded(raw, carried + Math.abs(raw) * 3 * U, ...(name === 'exp' ? [1] : []));
 }
 
 function add(p: Poly, q: Poly): Poly {
   const out: Poly = [];
-  for (let i = 0; i < Math.max(p.length, q.length); i++) out.push(plus(p[i] ?? [0, 0], q[i] ?? [0, 0]));
+  for (let i = 0; i < Math.max(p.length, q.length); i++) out.push(plus(p[i] ?? ZERO, q[i] ?? ZERO));
   return trim(out);
 }
 
-function negated(p: Poly): Poly {
-  return p.map(([v, e]) => [-v, e]);
-}
-
-/** p divided by a constant, or null if the constant could be zero. */
-function divided(p: Poly, [k, ek]: Coef): Poly | null {
-  if (Math.abs(k) <= ek || k === 0) return null;
-  return trim(p.map(([v, e]) => rounded(underflowed(v / k, v), (e + Math.abs(v / k) * ek) / Math.abs(k))));
-}
+const negated = (p: Poly): Poly => p.map(negate);
 
 function times(p: Poly, q: Poly): Poly | null {
   const out: Poly = [];
-  for (const [i, x] of p.entries()) for (const [j, y] of q.entries()) out[i + j] = plus(out[i + j] ?? [0, 0], product(x, y));
-  const r = trim(out.map((c) => c ?? [0, 0]));
+  for (const [i, x] of p.entries()) for (const [j, y] of q.entries()) out[i + j] = plus(out[i + j] ?? ZERO, product(x, y));
+  const r = trim(out.map((c) => c ?? ZERO));
   return r.length > 3 ? null : r;
 }
 
 function trim(p: Poly): Poly {
   const out = [...p];
-  while (out.length > 1 && out[out.length - 1]?.[0] === 0) out.pop();
+  while (out.length > 1 && isZero(out[out.length - 1] ?? ZERO)) out.pop();
   return out;
 }
 
-const finite = ([v, e]: Coef): boolean => Number.isFinite(v) && Number.isFinite(e);
+const constant = (p: Poly): Coef | null => (p.length === 1 ? (p[0] ?? ZERO) : null);
 
-const constant = (p: Poly): Coef | null => (p.length === 1 ? (p[0] ?? [0, 0]) : null);
+/** The float value of a finished coefficient. */
+const valueOf = (c: Coef): number => float(c).v;
 
-type Tok = { t: 'num'; v: number } | { t: 'op'; v: string } | { t: 'id'; v: string } | { t: 'lp' } | { t: 'rp' } | { t: 'comma' };
+type Tok = { t: 'num'; v: string } | { t: 'op'; v: string } | { t: 'id'; v: string } | { t: 'lp' } | { t: 'rp' } | { t: 'comma' };
 
 function tokens(src: string): Tok[] | null {
   const s = src
@@ -155,9 +267,7 @@ function tokens(src: string): Tok[] | null {
     }
     const num = /^(\d+(\.\d+)?|\.\d+)(e[+-]?\d+)?/.exec(s.slice(i));
     if (num) {
-      // "1e-400" is too small for a float: refused rather than read as zero.
-      const v = Number(num[0]);
-      out.push({ t: 'num', v: underflowed(v, /[1-9]/.test(num[1] ?? '') ? 1 : 0) });
+      out.push({ t: 'num', v: num[0] });
       i += num[0].length;
       continue;
     }
@@ -210,7 +320,13 @@ export function polynomialOf(side: string, variable: string): Poly | null {
         else {
           // Only division by a number: "1/x" isn't a polynomial.
           const k = constant(q);
-          p = k ? divided(p, k) : null;
+          const divided: Poly = [];
+          for (const c of p) {
+            const r = k && quotient(c, k);
+            if (!r) return null;
+            divided.push(r);
+          }
+          p = trim(divided);
         }
       } else if (t?.t === 'id' || t?.t === 'lp') {
         // Implicit multiplication: "2x", "3(y - 2)", "x(x + 1)".
@@ -235,20 +351,17 @@ export function polynomialOf(side: string, variable: string): Poly | null {
     if (!base.every(finite)) return null;
     i++;
     const exponent = unary();
-    const pe = exponent && constant(exponent);
-    if (!pe || !Number.isFinite(pe[0])) return null;
-    const [e, ee] = pe;
+    const e = exponent && constant(exponent);
+    if (!e || !finite(e)) return null;
     const k = constant(base);
     if (k) {
-      const v = underflowed(Math.pow(k[0], e), k[0]);
-      // Error carried through from the base and the exponent, plus the rounding of pow itself.
-      const carried = Math.abs(v) * (Math.abs(e) * (k[1] / Math.abs(k[0] || 1)) + Math.abs(Math.log(Math.abs(k[0]) || 1)) * ee);
-      return [k[1] === 0 && ee === 0 && Number.isInteger(e) && e >= 0 ? rounded(v, 0) : rounded(v, carried + Math.abs(v) * 2 * U)];
+      const r = raised(k, e);
+      return r ? [r] : null;
     }
     // A power of the variable needs a whole exponent, and the result must stay at degree two.
-    if (ee !== 0 || !Number.isInteger(e) || e < 0 || e > 2) return null;
-    let p: Poly | null = [[1, 0]];
-    for (let n = 0; n < e && p; n++) p = times(p, base);
+    if (!('n' in e) || e.d !== 1n || e.n < 0n || e.n > 2n) return null;
+    let p: Poly | null = [ONE];
+    for (let n = 0n; n < e.n && p; n++) p = times(p, base);
     return p;
   };
   const postfix = (): Poly | null => {
@@ -256,12 +369,10 @@ export function polynomialOf(side: string, variable: string): Poly | null {
     while (p && isOp('!')) {
       i++;
       const c = constant(p);
-      if (!c || c[1] !== 0) return null;
-      const k = c[0];
-      if (!Number.isInteger(k) || k < 0 || k > 170) return null;
-      let f = 1;
-      for (let n = 2; n <= k; n++) f *= n;
-      p = [rounded(f, k > 18 ? f * k * U : 0)];
+      if (!c || !('n' in c) || c.d !== 1n || c.n < 0n || c.n > 170n) return null;
+      let f = 1n;
+      for (let n = 2n; n <= c.n; n++) f *= n;
+      p = [fraction(f, 1n)];
     }
     return p;
   };
@@ -269,7 +380,7 @@ export function polynomialOf(side: string, variable: string): Poly | null {
     const t = peek();
     if (!t) return null;
     i++;
-    if (t.t === 'num') return [exact(t.v)];
+    if (t.t === 'num') return [literal(t.v)];
     if (t.t === 'lp') {
       const p = expr();
       if (peek()?.t !== 'rp') return null;
@@ -277,13 +388,10 @@ export function polynomialOf(side: string, variable: string): Poly | null {
       return p;
     }
     if (t.t !== 'id') return null;
-    if (t.v === variable) return [
-      [0, 0],
-      [1, 0],
-    ];
+    if (t.v === variable) return [ZERO, ONE];
     if (t.v in CONSTANTS) {
       const v = CONSTANTS[t.v] ?? NaN;
-      return [[v, Math.abs(v) * U]];
+      return [{ v, e: Math.abs(v) * U }];
     }
     if (!FUNCTIONS.has(t.v) || peek()?.t !== 'lp') return null; // another letter: not one variable
     i++;
@@ -299,15 +407,8 @@ export function polynomialOf(side: string, variable: string): Poly | null {
       if (n?.t === 'rp') break;
       if (n?.t !== 'comma') return null;
     }
-    // ", " and not ",": the calculator reads "5,100" as five thousand one hundred.
-    const raw = evaluate(`${t.v}(${args.map(([a]) => String(a)).join(', ')})`);
-    if (raw === null) return null;
-    // Only exp can underflow to an exact zero; round(0.4) = 0 is a real zero.
-    const v = t.v === 'exp' ? underflowed(raw, 1) : underflowed(raw);
-    // Exact integers in, an exact integer out (sqrt(4), max(5, 100)); otherwise a few ulps, plus
-    // whatever error the arguments carried.
-    const carried = args.reduce((sum, [a, e]) => sum + e * (1 + Math.abs(v) / Math.abs(a || 1)), 0);
-    return [carried === 0 && Number.isInteger(v) ? rounded(v, 0) : rounded(v, carried + Math.abs(v) * 4 * U)];
+    const r = applied(t.v, args);
+    return r ? [r] : null;
   };
   const p = expr();
   return p && i === toks.length && p.every(finite) ? p : null;
