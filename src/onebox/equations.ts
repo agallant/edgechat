@@ -41,6 +41,10 @@ export function detectEquation(message: string): EquationIntent | null {
   if (!l || !r) return null;
   const [c = 0, b = 0, a = 0] = add(l, scaled(r, -1));
   if (![a, b, c].every(Number.isFinite)) return null;
+  // Coefficients so far apart that scaling them would underflow one to zero (1e-200x² = 1e200)
+  // are left to the model rather than answered wrongly.
+  const largest = Math.max(Math.abs(a), Math.abs(b), Math.abs(c));
+  if ([a, b, c].some((v) => v !== 0 && Math.abs(v) / largest < 1e-150)) return null;
   if (a === 0 && b === 0) {
     // "2 = 2" or "x = x" isn't worth answering unless asked to solve it.
     if (!m[1] && !m[2] && !m[4] && !/solve/i.test(s)) return null;
@@ -69,7 +73,8 @@ function add(p: Poly, q: Poly): Poly {
     const sum = x + y;
     // Only a few units of rounding error count as cancelling: 0.1x + 0.2x - 0.3x is 0, but
     // 1000000000001x - 1000000000000x is still x.
-    out.push(Math.abs(sum) <= 8 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y)) ? 0 : sum);
+    // An overflow stays infinite (and is refused later) rather than "cancelling" to zero.
+    out.push(Number.isFinite(sum) && Math.abs(sum) <= 8 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y)) ? 0 : sum);
   }
   return trim(out);
 }
@@ -239,7 +244,8 @@ export function polynomialOf(side: string, variable: string): Poly | null {
       if (n?.t === 'rp') break;
       if (n?.t !== 'comma') return null;
     }
-    const v = evaluate(`${t.v}(${args.map((a) => String(a)).join(',')})`);
+    // ", " and not ",": the calculator reads "5,100" as five thousand one hundred.
+    const v = evaluate(`${t.v}(${args.map((a) => String(a)).join(', ')})`);
     return v === null ? null : [v];
   };
   const p = expr();

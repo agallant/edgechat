@@ -62,6 +62,9 @@ describe('equations', () => {
     expect(answer('solve 2pi x = 2pi').card?.headline).toBe('x = 1');
     expect(answer('solve 1000000000001x = 1000000000000x').card?.headline).toBe('x = 0');
     expect(answer('solve 0.1x + 0.2x = 0.3x').card?.headline).toBe('Any x');
+    expect(answer('solve x + 1000000000001 = 1000000000000').card?.headline).toBe('x = -1');
+    expect(answer('solve x = max(5, 100)').card?.headline).toBe('x = 100');
+    expect(answer('solve x = min(5, 100)').card?.headline).toBe('x = 5');
   });
 
   it('keeps small and large coefficients and roots', () => {
@@ -77,6 +80,8 @@ describe('equations', () => {
     expect(detectEquation('solve (x+1)(x+2)(x+3)(x+4)(x+5)(x+6)(x+7) = 1')).toBeNull();
     expect(detectEquation('solve sqrt(x) = 3')).toBeNull();
     expect(detectEquation('solve x/(x+1) = 2')).toBeNull();
+    expect(detectEquation('solve x = 1e308 + 1e308 - 1e308')).toBeNull();
+    expect(detectEquation('solve 1e-200x^2 = 1e200')).toBeNull();
   });
 
   it('routes', () => {
