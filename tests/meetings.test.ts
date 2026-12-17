@@ -34,6 +34,13 @@ describe('overlaps', () => {
     expect(slots.map((s) => [s.from.toISOString(), s.to.toISOString()])).toEqual([['2026-12-09T14:00:00.000Z', '2026-12-09T17:00:00.000Z']]);
   });
 
+  it('starts from the next quarter-hour', () => {
+    // At 14:14Z the shared hours have begun: offer what's left, not time already gone.
+    const { slots } = findOverlap(['Europe/London', 'America/New_York'], 540, 1020, new Date('2026-12-09T14:14:00Z'));
+    expect(slots[0]?.from.toISOString()).toBe('2026-12-09T14:15:00.000Z');
+    expect(slots[0]?.to.toISOString()).toBe('2026-12-09T17:00:00.000Z');
+  });
+
   it('only counts steps wholly inside everyone\'s hours', () => {
     // 9:00–9:05 in London and UTC: no 15-minute step fits, so there's no overlap to report.
     expect(findOverlap(['Europe/London', 'UTC'], 540, 545, now).slots).toEqual([]);

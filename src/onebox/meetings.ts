@@ -67,7 +67,8 @@ const HOUR = 60 / STEP;
  * When there are none, the single hour that is least far outside anyone's hours, as `nearest`.
  */
 export function findOverlap(zones: string[], start: number, end: number, now: Date): { slots: Slot[]; nearest: Slot | null } {
-  const base = Math.floor(now.getTime() / (STEP * 60_000)) * STEP * 60_000;
+  // Start at the next quarter-hour, so no suggested slot has already begun.
+  const base = Math.ceil(now.getTime() / (STEP * 60_000)) * STEP * 60_000;
   const slots: Slot[] = [];
   // For each step: whether it lies within everyone's hours, and how far outside the worst zone is.
   const inside: boolean[] = [];
