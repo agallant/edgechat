@@ -39,7 +39,7 @@ export function detectEquation(message: string): EquationIntent | null {
   const l = polynomialOf(lhs, variable);
   const r = polynomialOf(rhs, variable);
   if (!l || !r) return null;
-  const [c = 0, b = 0, a = 0] = add(l, scaled(r, -1));
+  const [c = 0, b = 0, a = 0] = add(l, negated(r)).map(([v]) => v);
   if (![a, b, c].every(Number.isFinite)) return null;
   // Coefficients so far apart that scaling them would underflow one to zero (1e-200x² = 1e200)
   // are left to the model rather than answered wrongly.
@@ -58,45 +58,69 @@ function standalone(v: string, flags = ''): RegExp {
 
 // ---- Reading a side as a polynomial ----
 
+/**
+ * A coefficient and a bound on its rounding error: the true value is within v ± e. Integers are
+ * exact until they pass 2^53; anything else picks up half an ulp per operation.
+ */
+type Coef = [v: number, e: number];
 /** Coefficients, lowest power first: [c, b, a] is a·x² + b·x + c. Degree two at most. */
-type Poly = number[];
+type Poly = Coef[];
+
+const U = Number.EPSILON / 2;
+const SAFE = 2 ** 53;
+
+/** The rounded result of an operation whose exact inputs carry error `e` between them. */
+function rounded(v: number, e: number): Coef {
+  return e === 0 && Number.isInteger(v) && Math.abs(v) <= SAFE ? [v, 0] : [v, e + Math.abs(v) * U];
+}
+
+const exact = (v: number): Coef => rounded(v, 0);
 
 const CONSTANTS: Record<string, number> = { pi: Math.PI, π: Math.PI, e: Math.E, tau: 2 * Math.PI };
 const FUNCTIONS = new Set(['sqrt', 'cbrt', 'abs', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'ln', 'log', 'log10', 'log2', 'exp', 'round', 'floor', 'ceil', 'min', 'max']);
 
-/** A sum, with terms that cancel to float noise (relative to what was added) set to exactly zero. */
+function plus([x, ex]: Coef, [y, ey]: Coef): Coef {
+  const [v, e] = rounded(x + y, ex + ey);
+  // A sum within its own rounding error of zero is zero: 0.1x + 0.2x - 0.3x cancels, but exact
+  // integers never do (1000000000000001 - 1000000000000000 is 1). An overflow stays infinite and
+  // is refused later.
+  return Number.isFinite(v) && v !== 0 && Math.abs(v) <= e ? [0, e] : [v, e];
+}
+
+function product([x, ex]: Coef, [y, ey]: Coef): Coef {
+  return rounded(x * y, Math.abs(x) * ey + Math.abs(y) * ex + ex * ey);
+}
+
 function add(p: Poly, q: Poly): Poly {
   const out: Poly = [];
-  for (let i = 0; i < Math.max(p.length, q.length); i++) {
-    const x = p[i] ?? 0;
-    const y = q[i] ?? 0;
-    const sum = x + y;
-    // Only a few units of rounding error count as cancelling: 0.1x + 0.2x - 0.3x is 0, but
-    // 1000000000001x - 1000000000000x is still x.
-    // An overflow stays infinite (and is refused later) rather than "cancelling" to zero.
-    out.push(Number.isFinite(sum) && Math.abs(sum) <= 8 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y)) ? 0 : sum);
-  }
+  for (let i = 0; i < Math.max(p.length, q.length); i++) out.push(plus(p[i] ?? [0, 0], q[i] ?? [0, 0]));
   return trim(out);
 }
 
-function scaled(p: Poly, k: number): Poly {
-  return trim(p.map((v) => v * k));
+function negated(p: Poly): Poly {
+  return p.map(([v, e]) => [-v, e]);
+}
+
+/** p divided by a constant, or null if the constant could be zero. */
+function divided(p: Poly, [k, ek]: Coef): Poly | null {
+  if (Math.abs(k) <= ek || k === 0) return null;
+  return trim(p.map(([v, e]) => rounded(v / k, (e + Math.abs(v / k) * ek) / Math.abs(k))));
 }
 
 function times(p: Poly, q: Poly): Poly | null {
   const out: Poly = [];
-  for (const [i, x] of p.entries()) for (const [j, y] of q.entries()) out[i + j] = (out[i + j] ?? 0) + x * y;
-  const r = trim(out.map((v) => v ?? 0));
+  for (const [i, x] of p.entries()) for (const [j, y] of q.entries()) out[i + j] = plus(out[i + j] ?? [0, 0], product(x, y));
+  const r = trim(out.map((c) => c ?? [0, 0]));
   return r.length > 3 ? null : r;
 }
 
 function trim(p: Poly): Poly {
   const out = [...p];
-  while (out.length > 1 && out[out.length - 1] === 0) out.pop();
+  while (out.length > 1 && out[out.length - 1]?.[0] === 0) out.pop();
   return out;
 }
 
-const constant = (p: Poly): number | null => (p.length === 1 ? (p[0] ?? 0) : null);
+const constant = (p: Poly): Coef | null => (p.length === 1 ? (p[0] ?? [0, 0]) : null);
 
 type Tok = { t: 'num'; v: number } | { t: 'op'; v: string } | { t: 'id'; v: string } | { t: 'lp' } | { t: 'rp' } | { t: 'comma' };
 
@@ -154,7 +178,7 @@ export function polynomialOf(side: string, variable: string): Poly | null {
       const minus = isOp('-');
       i++;
       const q = term();
-      p = q ? add(p, minus ? scaled(q, -1) : q) : null;
+      p = q ? add(p, minus ? negated(q) : q) : null;
     }
     return p;
   };
@@ -171,8 +195,7 @@ export function polynomialOf(side: string, variable: string): Poly | null {
         else {
           // Only division by a number: "1/x" isn't a polynomial.
           const k = constant(q);
-          if (k === null || k === 0) return null;
-          p = scaled(p, 1 / k);
+          p = k ? divided(p, k) : null;
         }
       } else if (t?.t === 'id' || t?.t === 'lp') {
         // Implicit multiplication: "2x", "3(y - 2)", "x(x + 1)".
@@ -186,7 +209,7 @@ export function polynomialOf(side: string, variable: string): Poly | null {
       const minus = isOp('-');
       i++;
       const p = unary();
-      return p && minus ? scaled(p, -1) : p;
+      return p && minus ? negated(p) : p;
     }
     return power();
   };
@@ -194,13 +217,20 @@ export function polynomialOf(side: string, variable: string): Poly | null {
     const base = postfix();
     if (!base || !isOp('^')) return base;
     i++;
-    const e = constant(unary() ?? [NaN, NaN]);
-    if (e === null || !Number.isFinite(e)) return null;
+    const exponent = unary();
+    const pe = exponent && constant(exponent);
+    if (!pe || !Number.isFinite(pe[0])) return null;
+    const [e, ee] = pe;
     const k = constant(base);
-    if (k !== null) return [Math.pow(k, e)];
+    if (k) {
+      const v = Math.pow(k[0], e);
+      // Error carried through from the base and the exponent, plus the rounding of pow itself.
+      const carried = Math.abs(v) * (Math.abs(e) * (k[1] / Math.abs(k[0] || 1)) + Math.abs(Math.log(Math.abs(k[0]) || 1)) * ee);
+      return [k[1] === 0 && ee === 0 && Number.isInteger(e) && e >= 0 ? rounded(v, 0) : rounded(v, carried + Math.abs(v) * 2 * U)];
+    }
     // A power of the variable needs a whole exponent, and the result must stay at degree two.
-    if (!Number.isInteger(e) || e < 0 || e > 2) return null;
-    let p: Poly | null = [1];
+    if (ee !== 0 || !Number.isInteger(e) || e < 0 || e > 2) return null;
+    let p: Poly | null = [[1, 0]];
     for (let n = 0; n < e && p; n++) p = times(p, base);
     return p;
   };
@@ -208,11 +238,13 @@ export function polynomialOf(side: string, variable: string): Poly | null {
     let p = primary();
     while (p && isOp('!')) {
       i++;
-      const k = constant(p);
-      if (k === null || !Number.isInteger(k) || k < 0 || k > 170) return null;
+      const c = constant(p);
+      if (!c || c[1] !== 0) return null;
+      const k = c[0];
+      if (!Number.isInteger(k) || k < 0 || k > 170) return null;
       let f = 1;
       for (let n = 2; n <= k; n++) f *= n;
-      p = [f];
+      p = [rounded(f, k > 18 ? f * k * U : 0)];
     }
     return p;
   };
@@ -220,7 +252,7 @@ export function polynomialOf(side: string, variable: string): Poly | null {
     const t = peek();
     if (!t) return null;
     i++;
-    if (t.t === 'num') return [t.v];
+    if (t.t === 'num') return [exact(t.v)];
     if (t.t === 'lp') {
       const p = expr();
       if (peek()?.t !== 'rp') return null;
@@ -228,16 +260,22 @@ export function polynomialOf(side: string, variable: string): Poly | null {
       return p;
     }
     if (t.t !== 'id') return null;
-    if (t.v === variable) return [0, 1];
-    if (t.v in CONSTANTS) return [CONSTANTS[t.v] ?? NaN];
+    if (t.v === variable) return [
+      [0, 0],
+      [1, 0],
+    ];
+    if (t.v in CONSTANTS) {
+      const v = CONSTANTS[t.v] ?? NaN;
+      return [[v, Math.abs(v) * U]];
+    }
     if (!FUNCTIONS.has(t.v) || peek()?.t !== 'lp') return null; // another letter: not one variable
     i++;
     // A function of a number is a number ("sqrt(2)x"); a function of the variable isn't a polynomial.
-    const args: number[] = [];
+    const args: Coef[] = [];
     for (;;) {
       const a = expr();
       const k = a && constant(a);
-      if (k === null || k === undefined) return null;
+      if (!k) return null;
       args.push(k);
       const n = peek();
       i++;
@@ -245,11 +283,15 @@ export function polynomialOf(side: string, variable: string): Poly | null {
       if (n?.t !== 'comma') return null;
     }
     // ", " and not ",": the calculator reads "5,100" as five thousand one hundred.
-    const v = evaluate(`${t.v}(${args.map((a) => String(a)).join(', ')})`);
-    return v === null ? null : [v];
+    const v = evaluate(`${t.v}(${args.map(([a]) => String(a)).join(', ')})`);
+    if (v === null) return null;
+    // Exact integers in, an exact integer out (sqrt(4), max(5, 100)); otherwise a few ulps, plus
+    // whatever error the arguments carried.
+    const carried = args.reduce((sum, [a, e]) => sum + e * (1 + Math.abs(v) / Math.abs(a || 1)), 0);
+    return [carried === 0 && Number.isInteger(v) ? rounded(v, 0) : rounded(v, carried + Math.abs(v) * 4 * U)];
   };
   const p = expr();
-  return p && i === toks.length && p.every(Number.isFinite) ? p : null;
+  return p && i === toks.length && p.every(([v, e]) => Number.isFinite(v) && Number.isFinite(e)) ? p : null;
 }
 
 /** Drop float noise from a result for display, without turning a small value into zero. */

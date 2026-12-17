@@ -63,6 +63,11 @@ describe('equations', () => {
     expect(answer('solve 1000000000001x = 1000000000000x').card?.headline).toBe('x = 0');
     expect(answer('solve 0.1x + 0.2x = 0.3x').card?.headline).toBe('Any x');
     expect(answer('solve 1.0000000000001x = x').card?.headline).toBe('x = 0');
+    expect(answer('solve x + 1000000000000001 = 1000000000000000').card?.headline).toBe('x = -1');
+    expect(answer('solve 0.1x + 0.7x = 0.8x').card?.headline).toBe('Any x');
+    expect(answer('solve 3 * 0.1x = 0.3x').card?.headline).toBe('Any x');
+    expect(answer('solve x/3 * 3 = x').card?.headline).toBe('Any x');
+    expect(answer('solve 2^10 x = 1024').card?.headline).toBe('x = 1');
     expect(answer('solve x + 1000000000001 = 1000000000000').card?.headline).toBe('x = -1');
     expect(answer('solve x = max(5, 100)').card?.headline).toBe('x = 100');
     expect(answer('solve x = min(5, 100)').card?.headline).toBe('x = 5');
