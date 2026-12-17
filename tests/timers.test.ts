@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { parseExport } from '../src/chat/store';
 import { DEFAULT_TOOLS, route, runTool } from '../src/onebox/router';
-import { answerTimer, clockFormat, detectTimer, durationWords, parseDuration } from '../src/onebox/timers';
+import {
+  answerTimer,
+  clockFormat,
+  detectTimer,
+  durationWords,
+  parseDuration,
+  primeTimerSound,
+  timerSoundReady,
+} from '../src/onebox/timers';
 
 describe('timers', () => {
   it.each([
@@ -23,6 +31,18 @@ describe('timers', () => {
     expect(detectTimer('set a timer')).toBeNull();
     expect(detectTimer('timer for 25 hours')).toBeNull();
     expect(detectTimer('5 minutes in seconds')).toBeNull();
+  });
+
+  it('turns long input away before any regex work', () => {
+    const long = `timer 5 min${'.'.repeat(40_000)}`;
+    const t0 = performance.now();
+    expect(detectTimer(long)).toBeNull();
+    primeTimerSound(long);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
+  it('reports no sound until a tap has opened audio', () => {
+    expect(timerSoundReady()).toBe(false);
   });
 
   it('formats', () => {

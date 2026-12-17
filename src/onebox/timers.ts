@@ -17,8 +17,10 @@ const DURATION = String.raw`(?:an? (?:hour|minute)|half an hour|${PART}(?:\s*(?:
 export const MAX_TIMER_SECONDS = 24 * 3600;
 
 export function detectTimer(message: string): TimerIntent | null {
-  const s = message
-    .trim()
+  // Bound the input first: the trailing-punctuation strip below backtracks on long runs.
+  const raw = message.trim();
+  if (raw.length > 120) return null;
+  const s = raw
     .toLowerCase()
     .replace(/[?!.]+$/, '')
     .replace(/^(?:(?:please|can you|could you|hey)\s+)+/, '');
@@ -92,7 +94,19 @@ let audio: AudioContext | null = null;
  * audio here when the message is a timer, and the beep can play when it ends.
  */
 export function primeTimerSound(message: string): void {
-  if (!detectTimer(message)) return;
+  if (detectTimer(message)) armTimerSound();
+}
+
+/** Whether a timer ending now could beep. */
+export function timerSoundReady(): boolean {
+  return audio?.state === 'running';
+}
+
+/**
+ * Opens the audio from a tap. A timer restored after a reload has no sending gesture to borrow,
+ * so its card offers a button that calls this.
+ */
+export function armTimerSound(): void {
   try {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
