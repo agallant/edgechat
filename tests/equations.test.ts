@@ -68,6 +68,10 @@ describe('equations', () => {
     expect(answer('solve 3 * 0.1x = 0.3x').card?.headline).toBe('Any x');
     expect(answer('solve x/3 * 3 = x').card?.headline).toBe('Any x');
     expect(answer('solve 2^10 x = 1024').card?.headline).toBe('x = 1');
+    expect(answer('solve round(0.4)x + x = 3').card?.headline).toBe('x = 3');
+    expect(answer('solve x^2 + 2x + 1 = 0').card?.headline).toBe('x = -1');
+    expect(answer('solve x^2 + 2x + 1.0000000000005 = 0').card?.headline).toMatch(/i$/);
+    expect(answer('solve (x - 0.1)(x - 0.1) = 0').card?.headline).toBe('x = 0.1');
     expect(answer('solve x + 1000000000001 = 1000000000000').card?.headline).toBe('x = -1');
     expect(answer('solve x = max(5, 100)').card?.headline).toBe('x = 100');
     expect(answer('solve x = min(5, 100)').card?.headline).toBe('x = 5');
@@ -88,6 +92,10 @@ describe('equations', () => {
     expect(detectEquation('solve x/(x+1) = 2')).toBeNull();
     expect(detectEquation('solve x = 1e308 + 1e308 - 1e308')).toBeNull();
     expect(detectEquation('solve 1e-200x^2 = 1e200')).toBeNull();
+    expect(detectEquation('solve 1e-400x^2 = 1e-200')).toBeNull();
+    expect(detectEquation('solve 1e-200 * 1e-200 x = 1')).toBeNull();
+    expect(detectEquation('solve 10^-400 x = 1')).toBeNull();
+    expect(detectEquation('solve exp(-1000) x = 1')).toBeNull();
   });
 
   it('routes', () => {

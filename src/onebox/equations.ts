@@ -76,6 +76,17 @@ function rounded(v: number, e: number): Coef {
 
 const exact = (v: number): Coef => rounded(v, 0);
 
+const MIN_NORMAL = 2.2250738585072014e-308;
+
+/**
+ * NaN, which is refused at the end, for a result that underflowed: a subnormal value, or zero from
+ * inputs that weren't (1e-200 · 1e-200). Otherwise the value itself.
+ */
+function underflowed(v: number, ...inputs: number[]): number {
+  if (v === 0) return inputs.length > 0 && inputs.every((x) => x !== 0) ? NaN : 0;
+  return Math.abs(v) < MIN_NORMAL ? NaN : v;
+}
+
 const CONSTANTS: Record<string, number> = { pi: Math.PI, π: Math.PI, e: Math.E, tau: 2 * Math.PI };
 const FUNCTIONS = new Set(['sqrt', 'cbrt', 'abs', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'ln', 'log', 'log10', 'log2', 'exp', 'round', 'floor', 'ceil', 'min', 'max']);
 
@@ -88,7 +99,7 @@ function plus([x, ex]: Coef, [y, ey]: Coef): Coef {
 }
 
 function product([x, ex]: Coef, [y, ey]: Coef): Coef {
-  return rounded(x * y, Math.abs(x) * ey + Math.abs(y) * ex + ex * ey);
+  return rounded(underflowed(x * y, x, y), Math.abs(x) * ey + Math.abs(y) * ex + ex * ey);
 }
 
 function add(p: Poly, q: Poly): Poly {
@@ -104,7 +115,7 @@ function negated(p: Poly): Poly {
 /** p divided by a constant, or null if the constant could be zero. */
 function divided(p: Poly, [k, ek]: Coef): Poly | null {
   if (Math.abs(k) <= ek || k === 0) return null;
-  return trim(p.map(([v, e]) => rounded(v / k, (e + Math.abs(v / k) * ek) / Math.abs(k))));
+  return trim(p.map(([v, e]) => rounded(underflowed(v / k, v), (e + Math.abs(v / k) * ek) / Math.abs(k))));
 }
 
 function times(p: Poly, q: Poly): Poly | null {
@@ -142,7 +153,9 @@ function tokens(src: string): Tok[] | null {
     }
     const num = /^(\d+(\.\d+)?|\.\d+)(e[+-]?\d+)?/.exec(s.slice(i));
     if (num) {
-      out.push({ t: 'num', v: Number(num[0]) });
+      // "1e-400" is too small for a float: refused rather than read as zero.
+      const v = Number(num[0]);
+      out.push({ t: 'num', v: underflowed(v, /[1-9]/.test(num[1] ?? '') ? 1 : 0) });
       i += num[0].length;
       continue;
     }
@@ -223,7 +236,7 @@ export function polynomialOf(side: string, variable: string): Poly | null {
     const [e, ee] = pe;
     const k = constant(base);
     if (k) {
-      const v = Math.pow(k[0], e);
+      const v = underflowed(Math.pow(k[0], e), k[0]);
       // Error carried through from the base and the exponent, plus the rounding of pow itself.
       const carried = Math.abs(v) * (Math.abs(e) * (k[1] / Math.abs(k[0] || 1)) + Math.abs(Math.log(Math.abs(k[0]) || 1)) * ee);
       return [k[1] === 0 && ee === 0 && Number.isInteger(e) && e >= 0 ? rounded(v, 0) : rounded(v, carried + Math.abs(v) * 2 * U)];
@@ -283,8 +296,10 @@ export function polynomialOf(side: string, variable: string): Poly | null {
       if (n?.t !== 'comma') return null;
     }
     // ", " and not ",": the calculator reads "5,100" as five thousand one hundred.
-    const v = evaluate(`${t.v}(${args.map(([a]) => String(a)).join(', ')})`);
-    if (v === null) return null;
+    const raw = evaluate(`${t.v}(${args.map(([a]) => String(a)).join(', ')})`);
+    if (raw === null) return null;
+    // Only exp can underflow to an exact zero; round(0.4) = 0 is a real zero.
+    const v = t.v === 'exp' ? underflowed(raw, 1) : underflowed(raw);
     // Exact integers in, an exact integer out (sqrt(4), max(5, 100)); otherwise a few ulps, plus
     // whatever error the arguments carried.
     const carried = args.reduce((sum, [a, e]) => sum + e * (1 + Math.abs(v) / Math.abs(a || 1)), 0);
@@ -316,8 +331,9 @@ export function solve(a0: number, b0: number, c0: number): Solution {
     return { kind: 'real', roots: [tidy(-c / b)] };
   }
   const d = b * b - 4 * a * c;
-  const scale = Math.max(b * b, Math.abs(4 * a * c));
-  if (Math.abs(d) <= 1e-12 * scale) return { kind: 'real', roots: [tidy(-b / (2 * a))] };
+  // A repeated root only when the discriminant is within its own rounding error of zero (a few
+  // ulps of b² and 4ac, after scaling), so x² + 2x + 1.0000000000005 = 0 is complex, not -1.
+  if (Math.abs(d) <= 8 * Number.EPSILON * (b * b + Math.abs(4 * a * c))) return { kind: 'real', roots: [tidy(-b / (2 * a))] };
   if (d < 0) return { kind: 'complex', re: tidy(-b / (2 * a)), im: tidy(Math.sqrt(-d) / Math.abs(2 * a)) };
   // The form that avoids cancellation between -b and the square root.
   const q = -0.5 * (b + Math.sign(b || 1) * Math.sqrt(d));
