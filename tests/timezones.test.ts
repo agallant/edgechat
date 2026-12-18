@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { detectDate, instantAt, zoneFor, zoneOffset } from '../src/onebox/datetime';
+import { detectDate, formatTimeIn, instantAt, zoneFor, zoneOffset } from '../src/onebox/datetime';
 import { DEFAULT_TOOLS, route, runTool } from '../src/onebox/router';
 
 const winter = new Date(Date.UTC(2026, 11, 9, 12, 0));
@@ -28,6 +28,9 @@ describe('time zone maths', () => {
     expect(zoneFor('utc')).toBe('UTC');
     expect(zoneFor('tokyo')).toBe('Asia/Tokyo');
     expect(zoneFor('atlantis')).toBeNull();
+    // Names inherited from Object are not zones.
+    expect(zoneFor('constructor')).toBeNull();
+    expect(zoneFor('toString')).toBeNull();
   });
 });
 
@@ -39,6 +42,8 @@ describe('detecting conversions', () => {
     ['15:00 utc to local time', { hour: 15, minute: 0, from: 'utc', to: null }],
     ['noon in sydney to my time', { hour: 12, minute: 0, from: 'sydney', to: null }],
     ["when it's 9am in tokyo, what time is it in london", { hour: 9, minute: 0, from: 'tokyo', to: 'london' }],
+    ['15:00 z to utc', { hour: 15, minute: 0, from: 'z', to: 'utc' }],
+    ['15:00 utc to z', { hour: 15, minute: 0, from: 'utc', to: 'z' }],
   ])('%s', (q, want) => {
     expect(detectDate(q, winter)).toEqual({ kind: 'convert', ...want });
   });
@@ -48,6 +53,7 @@ describe('detecting conversions', () => {
     expect(detectDate('13pm london in tokyo', winter)).toBeNull();
     expect(detectDate('25:00 london in tokyo', winter)).toBeNull();
     expect(detectDate('3pm london to london', winter)).toBeNull();
+    expect(detectDate('3pm x to london', winter)).toBeNull();
   });
 });
 
@@ -60,11 +66,13 @@ describe('answers', () => {
 
   it('converts, noting the day when it changes', async () => {
     const a = await ask('3pm London in Tokyo');
-    expect(a.card?.headline).toBe('12:00 AM');
-    expect(a.markdown).toContain('Thursday, December 10');
+    // Expected text comes from the same formatter, so the test passes in any host locale.
+    const tokyo = formatTimeIn('Asia/Tokyo', new Date(Date.UTC(2026, 11, 9, 15)));
+    expect(a.card?.headline).toBe(tokyo.time);
+    expect(a.markdown).toContain(tokyo.date);
     expect(a.card?.label).toBe('Time zones · London → Tokyo');
     const b = await ask('9am PST to CET', summer);
-    expect(b.card?.headline).toBe('6:00 PM');
+    expect(b.card?.headline).toBe(formatTimeIn('Europe/Paris', new Date(Date.UTC(2026, 6, 1, 16))).time);
     expect(b.card?.label).toBe('Time zones · PST → CET');
   });
 
@@ -79,7 +87,7 @@ describe('answers', () => {
       expect(off.markdown).toContain('Turn on Weather');
       expect(calls).toHaveLength(0);
       const on = await ask('3pm palo alto in london');
-      expect(on.card?.headline).toBe('11:00 PM');
+      expect(on.card?.headline).toBe(formatTimeIn('Europe/London', new Date(Date.UTC(2026, 11, 9, 23))).time);
       expect(calls).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();

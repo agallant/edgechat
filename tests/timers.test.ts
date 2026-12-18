@@ -8,12 +8,14 @@ import {
   durationWords,
   parseDuration,
   parseStopwatch,
+  primeTimerSound,
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
   stopwatchReset,
   stopwatchStart,
   stopwatchToggle,
+  timerSoundReady,
 } from '../src/onebox/timers';
 
 describe('timers', () => {
@@ -36,6 +38,23 @@ describe('timers', () => {
     expect(detectTimer('set a timer')).toBeNull();
     expect(detectTimer('timer for 25 hours')).toBeNull();
     expect(detectTimer('5 minutes in seconds')).toBeNull();
+  });
+
+  it('turns long input away before any regex work', () => {
+    const long = `timer 5 min${'.'.repeat(40_000)}x`;
+    const t0 = performance.now();
+    expect(detectTimer(long)).toBeNull();
+    primeTimerSound(long);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
+  it('still reads a timer followed by a long run of punctuation', () => {
+    expect(detectTimer(`timer 5 min${'.'.repeat(110)}`)).toEqual({ kind: 'timer', seconds: 300 });
+    expect(detectTimer(`timer 5 min${'!'.repeat(40_000)}`)).toEqual({ kind: 'timer', seconds: 300 });
+  });
+
+  it('reports no sound until a tap has opened audio', () => {
+    expect(timerSoundReady()).toBe(false);
   });
 
   it('formats', () => {

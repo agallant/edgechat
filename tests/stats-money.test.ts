@@ -50,6 +50,20 @@ describe('statistics', () => {
     expect(detectList('range of the Tesla Model 3')).toBeNull();
     expect(detectList('sort out my week')).toBeNull();
   });
+
+  it('reads each number once, the same way it checks the list', () => {
+    expect(detectList('mean of 10,2000')).toMatchObject({ values: [10, 2000] });
+    expect(detectList('mean of 1,234, 2,000')).toMatchObject({ values: [1234, 2000] });
+    expect(detectList('mean of 1,234,567 and 3')).toMatchObject({ values: [1234567, 3] });
+    expect(detectList('mean of 1.5; -2 .5')).toMatchObject({ values: [1.5, -2, 0.5] });
+    expect(detectList('mean of 1.2.3, 4')).toBeNull();
+  });
+
+  it('rejects a malformed list quickly', () => {
+    const start = performance.now();
+    expect(detectList(`mean of ${'111,'.repeat(26)}x`)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(200);
+  });
 });
 
 describe('lists', () => {
@@ -63,6 +77,8 @@ describe('lists', () => {
     expect(list('sort: pear, apple, fig').markdown).toBe('Sorted A to Z:\n\n```text\napple\nfig\npear\n```');
     expect(list('sort descending: 3, 10, 2').markdown).toContain('largest first');
     expect(list('sort and remove duplicates: b, a, b').markdown).toContain('a\nb\n```');
+    expect(list('sort: 1,000; 9; 10').markdown).toBe('Sorted smallest first:\n\n```text\n9\n10\n1,000\n```');
+    expect(list('remove duplicates: 1,000; 1,000; 9').markdown).toContain('1 duplicate; 2 left');
     expect(list('remove duplicates:\n- milk\n- eggs\n- Milk').markdown).toBe('Removed 1 duplicate; 2 left:\n\n```text\nmilk\neggs\n```');
   });
 });
@@ -85,13 +101,20 @@ describe('money', () => {
   it('answers compound interest', () => {
     expect(money('compound interest on $10,000 at 5% for 10 years').card?.headline).toBe('$16,288.95');
     expect(money('how much will £1000 invested at 12% for 1 year compounded monthly be worth').card?.headline).toBe('£1,126.83');
+    // An APY already includes compounding.
+    const apy = money('compound interest on $1000 at 12% apy compounded monthly for 1 year');
+    expect(apy.card?.headline).toBe('$1,120.00');
+    expect(apy.card?.lead).toBe('$1,000.00 at 12% APY for 1 year');
+    expect(money('compound interest on $1000 at 12% apr compounded monthly for 1 year').card?.headline).toBe('$1,126.83');
     expect(detectMoney('$1000 at 5% for 2 years')).toBeNull();
   });
 
   it('splits bills, rounding shares up', () => {
     expect(money('split $120 between 4 people with a 20% tip').card?.headline).toBe('$36.00 each');
     expect(money('split the bill of 100 3 ways').card?.headline).toBe('33.34 each');
-    expect(detectMoney('split 100 1 way')).toBeNull();
+    // Same wording either side of the limit: two people is a split, one isn't.
+    expect(detectMoney('split $100 2 ways')).not.toBeNull();
+    expect(detectMoney('split $100 1 ways')).toBeNull();
   });
 
   it('routes before the currency converter and calculator', () => {

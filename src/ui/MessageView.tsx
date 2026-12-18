@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { ChatMessage } from '../chat/store';
 import { TOOL_LABELS } from '../onebox/router';
 import {
+  armTimerSound,
   clockFormat,
   parseStopwatch,
   ring,
@@ -11,6 +12,7 @@ import {
   stopwatchReset,
   stopwatchStart,
   stopwatchToggle,
+  timerSoundReady,
   type StopwatchState,
 } from '../onebox/timers';
 import type { Card } from '../onebox/types';
@@ -59,12 +61,18 @@ function ToolCard({ card }: { card: Card }) {
  */
 function Countdown({ endsAt }: { endsAt: number; seconds: number }) {
   const [now, setNow] = useState(Date.now);
+  const [sound, setSound] = useState(timerSoundReady);
   const left = (endsAt - now) / 1000;
   useEffect(() => {
-    if (Date.now() >= endsAt) return;
+    // The effect runs after paint, so the deadline may have passed since the first render.
+    const start = Date.now();
+    setNow(start);
+    if (start >= endsAt) return;
     const id = setInterval(() => {
       const t = Date.now();
       setNow(t);
+      // Re-read on every tick: the browser can suspend audio at any time (a call, the lock screen).
+      setSound(timerSoundReady());
       if (t >= endsAt) {
         clearInterval(id);
         ring();
@@ -80,9 +88,22 @@ function Countdown({ endsAt }: { endsAt: number; seconds: number }) {
     );
   }
   return (
-    <div class="tool-headline timer-left" aria-label={`${Math.ceil(left)} seconds left`}>
-      {clockFormat(left)}
-    </div>
+    <>
+      <div class="tool-headline timer-left" aria-label={`${Math.ceil(left)} seconds left`}>
+        {clockFormat(left)}
+      </div>
+      {!sound && (
+        // After a reload the browser won't play sound until a tap, so offer one.
+        <button
+          type="button"
+          class="timer-sound"
+          // resume() settles asynchronously; the next tick picks up the new state.
+          onClick={armTimerSound}
+        >
+          Turn on sound
+        </button>
+      )}
+    </>
   );
 }
 

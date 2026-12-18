@@ -21,10 +21,19 @@ function displayNames(type: 'region' | 'currency'): Names | null {
 
 /**
  * Codes the browser names that aren't current ISO 3166-1 codes: withdrawn ones (DD East Germany,
- * SU, YU…), aliases (UK), groupings (EU, UN, QO), reserved places (AC, IC…) and pseudo-locales.
+ * SU, YU…), aliases (UK), groupings (EU, UN), and reserved places (AC, IC…). The user-assigned
+ * ranges (AA, QM–QZ, XA–XZ, ZZ) are skipped by `userAssigned`, so XK (Kosovo) isn't called ISO.
  */
-const NOT_ISO = new Set(
-  'AN BU CS DD DY FX HV NH RH SU TP UK VD YD YU ZR AC CP CQ DG EA EU EZ IC TA UN QO XA XB ZZ'.split(' '),
+const NOT_ISO = new Set('AN BU CS DD DY FX HV NH RH SU TP UK VD YD YU ZR AC CP CQ DG EA EU EZ IC TA UN'.split(' '));
+const userAssigned = (code: string) => code === 'AA' || code === 'ZZ' || code[0] === 'X' || (code[0] === 'Q' && code[1]! >= 'M');
+
+/**
+ * Currencies withdrawn from ISO 4217 that browsers may still list and name without a date range,
+ * such as HRK (replaced by the euro in 2023). Names with a date range, "(1964—2022)", are dropped
+ * as well.
+ */
+const WITHDRAWN = new Set(
+  'ANG BYR CYP EEK HRK LTL LVL MRO MTL SIT SKK SLL STD VEF ZWL ZWD ZMK GHC MZM ROL TRL CSD SDD AZM'.split(' '),
 );
 
 let regions: Map<string, string> | null = null;
@@ -39,7 +48,7 @@ function regionTable(): Map<string, string> {
   for (let a = 65; a <= 90; a++) {
     for (let b = 65; b <= 90; b++) {
       const code = String.fromCharCode(a, b);
-      if (NOT_ISO.has(code)) continue;
+      if (NOT_ISO.has(code) || userAssigned(code)) continue;
       const name = names.of(code);
       if (name && name !== code && !/unknown/i.test(name)) regions.set(code, name);
     }
@@ -54,18 +63,20 @@ function currencyTable(): Map<string, string> {
   const supported = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf;
   if (!names || !supported) return currencies;
   for (const code of supported('currency')) {
+    if (WITHDRAWN.has(code)) continue;
     const name = names.of(code);
-    if (name && name !== code) currencies.set(code, name);
+    if (name && name !== code && !/\(\d{4}\s*[–—-]\s*\d{4}\)/.test(name)) currencies.set(code, name);
   }
   return currencies;
 }
 
-const norm = (s: string) =>
+/** Folds a name for matching; drops "(…)" qualifiers unless `keep` is set. */
+const norm = (s: string, keep = false) =>
   s
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s*\(.*?\)/g, '')
+    .replace(/\s*\(.*?\)/g, (q) => (keep ? ` ${q} ` : ''))
     .replace(/&/g, ' and ')
     .replace(/\bsaint\b/g, 'st')
     .replace(/^the /, '')
@@ -123,9 +134,11 @@ export function countryByName(name: string): string | null {
 }
 
 export function currencyByName(name: string): string | null {
-  const n = norm(name).replace(/s$/, '');
-  if (CURRENCY_ALIASES[n]) return CURRENCY_ALIASES[n] ?? null;
-  for (const [code, full] of currencyTable()) if (norm(full).replace(/s$/, '') === n) return code;
+  // Qualifiers matter for currencies: "US Dollar (Next day)" is USN, not USD. So they are kept,
+  // and a qualified name only matches a currency whose own name has the same qualifier.
+  const n = norm(name, true).replace(/s$/, '');
+  if (!/\(/.test(name) && CURRENCY_ALIASES[n]) return CURRENCY_ALIASES[n] ?? null;
+  for (const [code, full] of currencyTable()) if (norm(full, true).replace(/s$/, '') === n) return code;
   return null;
 }
 

@@ -1253,6 +1253,17 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+.timer-sound {
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
 .stopwatch-actions {
   display: flex;
   flex-wrap: wrap;

@@ -14,10 +14,14 @@ const DURATION = String.raw`(?:an? (?:hour|minute)|half an hour|${PART}(?:\s*(?:
 export const MAX_TIMER_SECONDS = 24 * 3600;
 
 export function detectTimer(message: string): TimerIntent | null {
-  const s = message
-    .trim()
+  // Strip trailing punctuation with a scan: /[?!.]+$/ backtracks quadratically on long runs.
+  const raw = message.trim();
+  let end = raw.length;
+  while (end > 0 && '?!.'.includes(raw[end - 1] ?? '')) end--;
+  if (end > 120) return null;
+  const s = raw
+    .slice(0, end)
     .toLowerCase()
-    .replace(/[?!.]+$/, '')
     .replace(/^(?:(?:please|can you|could you|hey)\s+)+/, '');
   if (s.length > 80) return null;
   if (/^(?:(?:start|open|begin|new) )?(?:a |the )?stop ?watch(?: please)?$/.test(s)) return { kind: 'stopwatch' };
@@ -158,7 +162,19 @@ let audio: AudioContext | null = null;
  * audio here when the message is a timer, and the beep can play when it ends.
  */
 export function primeTimerSound(message: string): void {
-  if (detectTimer(message)?.kind !== 'timer') return;
+  if (detectTimer(message)?.kind === 'timer') armTimerSound();
+}
+
+/** Whether a timer ending now could beep. */
+export function timerSoundReady(): boolean {
+  return audio?.state === 'running';
+}
+
+/**
+ * Opens the audio from a tap. A timer restored after a reload has no sending gesture to borrow,
+ * so its card offers a button that calls this.
+ */
+export function armTimerSound(): void {
   try {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;

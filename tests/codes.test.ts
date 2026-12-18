@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { answerCode, countryByName, currencyByName, detectCode, flag } from '../src/onebox/codes';
 import { DEFAULT_TOOLS, route } from '../src/onebox/router';
 
@@ -37,6 +37,32 @@ describe('ISO codes', () => {
     expect(detectCode('what country is EU')).toBeNull();
     expect(detectCode('what currency is QQQ')).toBeNull();
     expect(detectCode('what country is best')).toBeNull();
+  });
+
+  it('skips user-assigned country codes and withdrawn currencies', () => {
+    expect(detectCode('what country is XK')).toBeNull(); // Kosovo: user-assigned, not ISO 3166-1
+    expect(detectCode('what country is QM')).toBeNull();
+    expect(detectCode('what currency is HRK')).toBeNull(); // the kuna, withdrawn in 2023
+    expect(detectCode('what currency is VEF')).toBeNull(); // named with a date range
+    expect(detectCode('what country is NZ')?.code).toBe('NZ');
+    expect(detectCode('what currency is CHF')?.code).toBe('CHF');
+  });
+
+  it('keeps currency qualifiers', async () => {
+    // A qualified name never falls back to the plain currency.
+    expect(currencyByName('US Dollar (Next day)')).toBeNull();
+    expect(currencyByName('US dollar')).toBe('USD');
+    // Where the browser lists USN, the qualified name finds it.
+    vi.resetModules();
+    const real = Intl.supportedValuesOf;
+    const spy = vi.spyOn(Intl, 'supportedValuesOf').mockImplementation((k) => (k === 'currency' ? [...real(k), 'USN'] : real(k)));
+    try {
+      const fresh = await import('../src/onebox/codes');
+      expect(fresh.currencyByName('US Dollar (Next day)')).toBe('USN');
+      expect(fresh.currencyByName('US Dollar')).toBe('USD');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('answers with a flag', () => {
