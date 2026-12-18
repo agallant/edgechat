@@ -144,6 +144,13 @@ describe('stopwatch', () => {
     expect(stopwatchRebase(paused, 3000, 100)).toBe(paused);
   });
 
+  it('banks the full time when Pause or Lap is tapped right after the clock went back', () => {
+    // Last reading at 6 s, the clock jumps back to 2 s, and the tap comes before the next tick.
+    const s = stopwatchStart(1000);
+    expect(stopwatchToggle(stopwatchRebase(s, 6000, 2000), 2000).banked).toBe(5000);
+    expect(stopwatchLap(stopwatchRebase(s, 6000, 2000), 2000).laps).toEqual([5000]);
+  });
+
   it('formats tenths without running ahead', () => {
     expect(stopwatchFormat(0)).toBe('0:00.0');
     expect(stopwatchFormat(42_399)).toBe('0:42.3');

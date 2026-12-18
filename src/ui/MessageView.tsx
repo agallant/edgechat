@@ -126,14 +126,21 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
   const running = state.since !== null;
   const stateRef = useRef(state);
   stateRef.current = state;
+  // The latest clock reading, so a clock set back is caught by a tick or by a tap, whichever comes first.
+  const lastRef = useRef(Date.now());
+  /** Reads the clock, re-anchoring first if the device clock has gone back since the last reading. */
+  const read = (): [StopwatchState, number] => {
+    const t = Date.now();
+    const s = stopwatchRebase(stateRef.current, lastRef.current, t);
+    lastRef.current = t;
+    return [s, t];
+  };
   useEffect(() => {
     if (!running) return;
-    let last = Date.now();
+    lastRef.current = Date.now();
     const id = setInterval(() => {
-      const t = Date.now();
-      // The device clock was set back: re-anchor so the count carries on from where it was.
-      if (t < last) update(stopwatchRebase(stateRef.current, last, t));
-      last = t;
+      const [s, t] = read();
+      if (s !== stateRef.current) update(s);
       setNow(t);
     }, 100);
     return () => clearInterval(id);
@@ -169,14 +176,14 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
         {stopwatchFormat(elapsed)}
       </div>
       <div class="stopwatch-actions">
-        <button type="button" class="btn small primary" onClick={() => update(stopwatchToggle(state, Date.now()))}>
+        <button type="button" class="btn small primary" onClick={() => update(stopwatchToggle(...read()))}>
           {running ? 'Pause' : elapsed > 0 ? 'Resume' : 'Start'}
         </button>
         <button
           type="button"
           class="btn small"
           disabled={!running || full}
-          onClick={() => update(stopwatchLap(state, Date.now()))}
+          onClick={() => update(stopwatchLap(...read()))}
         >
           Lap
         </button>
