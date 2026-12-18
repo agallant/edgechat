@@ -18,7 +18,7 @@ const ASK = /\b(air quality|aqi|air pollution|pollution levels?|smog levels?|pm 
 const HERE = new RegExp(
   String.raw`^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?(?:current\s+|local\s+)?` +
     String.raw`(?:air quality|aqi|air pollution|pollution levels?|smog levels?|pm ?2\.?5)(?: (?:here|like|near me|around me|where i am|in my area|outside))*$` +
-    String.raw`|^is the air (?:good|bad|ok|okay|safe|clean|healthy|polluted)(?: (?:here|outside|for (?:a )?(?:run|walk|running|walking)|to (?:run|walk|go out(?:side)?)))?$`,
+    String.raw`|^is the air (?:good|bad|ok|okay|safe|clean|healthy|polluted)(?: (?:here|outside))?$`,
 );
 
 export function detectAir(message: string): AirIntent | null {
@@ -32,7 +32,12 @@ export function detectAir(message: string): AirIntent | null {
   if (/\b(why|cause|causes|causing|explain|calculated|definition|define|mean|means|what is an?|essay|poem|history|affects?|effects?|impacts?|harm|health|reduce|improve|prevent|how (?:does|do|can)|difference|vs|about|facts?|tips?)\b/.test(s)) return null;
   // Pollution of something other than the air.
   if (/\b(water|noise|light|soil|plastic|ocean|river|sea|marine|land|sound)\s+pollution\b/.test(s)) return null;
-  const words = s.replace(/\b(today|right now|now|currently|this morning|this afternoon|this evening|outside)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const words = s
+    // An activity is not a place ("is the air good for a run").
+    .replace(/\b(?:for (?:a )?(?:run|walk|jog|bike ride|running|walking|jogging|cycling)|to (?:run|walk|jog|go out(?:side)?))\b/g, ' ')
+    .replace(/\b(today|right now|now|currently|this morning|this afternoon|this evening|outside)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   // Places may be postal codes too ("air quality in 98682"), which geocode understands.
   const after = /\b(?:in|at|for|near|around) ([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,60})$/u.exec(words);
   const before = /^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,40}?) (?:air quality|aqi|air pollution|pollution levels?)(?: like)?$/u.exec(words);
