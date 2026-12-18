@@ -9,7 +9,7 @@ import {
   parseDuration,
   parseStopwatch,
   primeTimerSound,
-  stopwatchBaseline,
+  stopwatchAdopt,
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
@@ -156,14 +156,39 @@ describe('stopwatch', () => {
     const shared = stopwatchStart(1000);
     // Tab A saw the clock go from 6 s back to 2 s and saved its rebased state.
     const fromA = stopwatchRebase(shared, 6000, 2000);
-    // Tab B, whose last reading was 6 s, adopts it and ticks at 2.1 s.
-    const last = stopwatchBaseline(shared, fromA, 6000);
-    const b = stopwatchRebase(fromA, last, 2100);
-    expect(stopwatchElapsed(b, 2100)).toBe(5100);
-    // A save from before the rollback keeps B's own reading, so B still banks the time itself.
-    const stale = { ...shared, laps: [500] };
-    const kept = stopwatchBaseline(shared, stale, 6000);
-    expect(stopwatchElapsed(stopwatchRebase(stale, kept, 2100), 2100)).toBe(5000);
+    // Tab B, whose last reading was 6 s, adopts it at 2 s and ticks at 2.1 s.
+    const b = stopwatchAdopt(shared, fromA, 6000, 2000);
+    expect(b.last).toBe(2000);
+    expect(stopwatchElapsed(stopwatchRebase(b.state, b.last, 2100), 2100)).toBe(5100);
+    // A save from before the rollback is re-anchored against B's own reading instead.
+    const stale = stopwatchAdopt(shared, { ...shared, laps: [500] }, 6000, 2100);
+    expect(stopwatchElapsed(stale.state, 2100)).toBe(5000);
+    expect(stale.last).toBe(2100);
+  });
+
+  it('spots another tab re-anchoring to the same start time', () => {
+    // A's rollback lands exactly on the old anchor, so only the epoch shows it re-anchored.
+    const shared = stopwatchStart(1000);
+    const fromA = stopwatchRebase(shared, 6000, 1000);
+    expect(fromA.since).toBe(shared.since);
+    const b = stopwatchAdopt(shared, fromA, 6000, 1100);
+    expect(stopwatchElapsed(stopwatchRebase(b.state, b.last, 1100), 1100)).toBe(5100);
+  });
+
+  it('takes the anchor of a resume from another tab', () => {
+    const paused = stopwatchToggle(stopwatchStart(1000), 4000); // 3 s banked
+    const resumed = stopwatchToggle(paused, 9000);
+    const b = stopwatchAdopt(paused, resumed, 8000, 9000);
+    expect(b.last).toBe(9000);
+    // Then the clock goes back to 7 s: still 3 s banked plus nothing lost or doubled.
+    expect(stopwatchElapsed(stopwatchRebase(b.state, b.last, 7000), 7000)).toBe(3000);
+    const reset = stopwatchAdopt(resumed, stopwatchReset(), 9500, 9600);
+    expect(reset).toEqual({ state: stopwatchReset(), last: 9600 });
+  });
+
+  it('keeps the rebase epoch when a state is saved and restored', () => {
+    const s = stopwatchRebase(stopwatchStart(1000), 6000, 1000);
+    expect(parseStopwatch(JSON.stringify(s))).toEqual(s);
   });
 
   it('formats tenths without running ahead', () => {

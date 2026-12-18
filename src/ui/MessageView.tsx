@@ -7,7 +7,7 @@ import {
   MAX_LAPS,
   parseStopwatch,
   ring,
-  stopwatchBaseline,
+  stopwatchAdopt,
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
@@ -137,8 +137,9 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
     return [s, t];
   };
   useEffect(() => {
+    // No baseline reset here: a local Start sets it in read(), and a resume adopted from another tab
+    // sets it in adopt().
     if (!running) return;
-    lastRef.current = Date.now();
     const id = setInterval(() => {
       const [s, t] = read();
       if (s !== stateRef.current) update(s);
@@ -150,11 +151,12 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
     // The same chat open in another tab: follow its pauses, laps and resets instead of overwriting them.
     const key = stopwatchKey(startedAt);
     const adopt = () => {
-      const next = loadStopwatch(startedAt);
-      lastRef.current = stopwatchBaseline(stateRef.current, next, lastRef.current);
+      const t = Date.now();
+      const { state: next, last } = stopwatchAdopt(stateRef.current, loadStopwatch(startedAt), lastRef.current, t);
+      lastRef.current = last;
       stateRef.current = next;
       setState(next);
-      setNow(Date.now());
+      setNow(t);
     };
     const onStorage = (e: StorageEvent) => {
       if (e.key === key) adopt();
