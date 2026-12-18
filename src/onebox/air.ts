@@ -15,6 +15,12 @@ export interface AirIntent {
 
 const ASK = /\b(air quality|aqi|air pollution|pollution levels?|smog levels?|pm ?2\.?5|is the air (?:good|bad|ok|okay|safe|clean|healthy|polluted))\b/;
 
+const HERE = new RegExp(
+  String.raw`^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?(?:current\s+|local\s+)?` +
+    String.raw`(?:air quality|aqi|air pollution|pollution levels?|smog levels?|pm ?2\.?5)(?: (?:here|like|near me|around me|where i am|in my area|outside))*$` +
+    String.raw`|^is the air (?:good|bad|ok|okay|safe|clean|healthy|polluted)(?: (?:here|outside|for (?:a )?(?:run|walk|running|walking)|to (?:run|walk|go out(?:side)?)))?$`,
+);
+
 export function detectAir(message: string): AirIntent | null {
   const s = message
     .trim()
@@ -23,14 +29,19 @@ export function detectAir(message: string): AirIntent | null {
     .replace(/’/g, "'");
   if (s.length > 120 || !ASK.test(s)) return null;
   // About air quality in general, not a reading ("what causes smog", "how is aqi calculated").
-  if (/\b(why|cause|causes|causing|explain|calculated|definition|define|mean|means|what is an?|essay|poem|history)\b/.test(s)) return null;
+  if (/\b(why|cause|causes|causing|explain|calculated|definition|define|mean|means|what is an?|essay|poem|history|affects?|effects?|impacts?|harm|health|reduce|improve|prevent|how (?:does|do|can)|difference|vs|about|facts?|tips?)\b/.test(s)) return null;
+  // Pollution of something other than the air.
+  if (/\b(water|noise|light|soil|plastic|ocean|river|sea|marine|land|sound)\s+pollution\b/.test(s)) return null;
   const words = s.replace(/\b(today|right now|now|currently|this morning|this afternoon|this evening|outside)\b/g, ' ').replace(/\s+/g, ' ').trim();
-  const after = /\b(?:in|at|for|near|around) (\p{L}[\p{L}\p{M} .,'-]{1,60})$/u.exec(words);
-  const before = /^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?(\p{L}[\p{L}\p{M} .,'-]{1,40}?) (?:air quality|aqi|air pollution|pollution levels?)(?: like)?$/u.exec(words);
-  const lead = /^(?:air quality|aqi|air pollution) (\p{L}[\p{L}\p{M} .,'-]{1,40})$/u.exec(words);
+  // Places may be postal codes too ("air quality in 98682"), which geocode understands.
+  const after = /\b(?:in|at|for|near|around) ([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,60})$/u.exec(words);
+  const before = /^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,40}?) (?:air quality|aqi|air pollution|pollution levels?)(?: like)?$/u.exec(words);
+  const lead = /^(?:air quality|aqi|air pollution) ([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,40})$/u.exec(words);
   let place = (after?.[1] ?? before?.[1] ?? lead?.[1] ?? '').replace(/\b(?:the|like|today)\b/g, '').replace(/\s+/g, ' ').replace(/[ ,.]+$/, '').trim();
   if (/^(?:here|my area|my location|me|outside|current|local|our|my)$/.test(place)) place = '';
-  return { kind: 'air', place: place || null };
+  if (place) return { kind: 'air', place };
+  // No place: only a plain request for a reading here, never a question that merely mentions the air.
+  return HERE.test(words) ? { kind: 'air', place: null } : null;
 }
 
 /** US AQI bands (EPA). */

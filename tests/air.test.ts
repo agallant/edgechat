@@ -29,6 +29,10 @@ describe('air quality', () => {
     ['is the air bad today', null],
     ['air quality', null],
     ['air quality here', null],
+    ['air quality in 98682', '98682'],
+    ['98682 aqi', '98682'],
+    ['what is the current aqi', null],
+    ['Paris pollution levels', 'paris'],
   ])('reads "%s"', (text, place) => {
     expect(detectAir(text)).toEqual({ kind: 'air', place });
   });
@@ -38,6 +42,10 @@ describe('air quality', () => {
       expect(detectAir(s), s).toBeNull();
     }
     expect(detectAir('weather in London')).toBeNull();
+    // Questions that only mention the air, and pollution of something else.
+    for (const s of ['How does air pollution affect health?', 'can air pollution give you a headache', 'water pollution levels in Paris', 'noise pollution levels near me', 'tell me about air quality']) {
+      expect(detectAir(s), s).toBeNull();
+    }
   });
 
   it('names the bands on both scales', () => {
