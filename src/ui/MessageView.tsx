@@ -1,6 +1,7 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { ChatMessage } from '../chat/store';
 import { TOOL_LABELS } from '../onebox/router';
+import { armTimerSound, clockFormat, ring, timerSoundReady } from '../onebox/timers';
 import type { Card } from '../onebox/types';
 import { CheckIcon, CopyIcon, RetryIcon } from './icons';
 import { Markdown } from './Markdown';
@@ -22,7 +23,7 @@ function ToolCard({ card }: { card: Card }) {
             {card.swatchText ? 'Aa' : ''}
           </span>
         )}
-        <div class="tool-headline">{card.headline}</div>
+        {card.timer ? <Countdown {...card.timer} /> : <div class="tool-headline">{card.headline}</div>}
       </div>
       {card.sub && <div class="tool-sub">{card.sub}</div>}
       {card.rows && card.rows.length > 0 && (
@@ -37,6 +38,58 @@ function ToolCard({ card }: { card: Card }) {
       )}
       {card.note && <p class="tool-note">{card.note}</p>}
     </div>
+  );
+}
+
+/**
+ * The time left on a timer, ticking. It rings once if it runs out while the page is open; one
+ * that ended while the page was closed just says when.
+ */
+function Countdown({ endsAt }: { endsAt: number; seconds: number }) {
+  const [now, setNow] = useState(Date.now);
+  const [sound, setSound] = useState(timerSoundReady);
+  const left = (endsAt - now) / 1000;
+  useEffect(() => {
+    // The effect runs after paint, so the deadline may have passed since the first render.
+    const start = Date.now();
+    setNow(start);
+    if (start >= endsAt) return;
+    const id = setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      // Re-read on every tick: the browser can suspend audio at any time (a call, the lock screen).
+      setSound(timerSoundReady());
+      if (t >= endsAt) {
+        clearInterval(id);
+        ring();
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [endsAt]);
+  if (left <= 0) {
+    return (
+      <div class="tool-headline" role="status">
+        Done
+      </div>
+    );
+  }
+  return (
+    <>
+      <div class="tool-headline timer-left" aria-label={`${Math.ceil(left)} seconds left`}>
+        {clockFormat(left)}
+      </div>
+      {!sound && (
+        // After a reload the browser won't play sound until a tap, so offer one.
+        <button
+          type="button"
+          class="timer-sound"
+          // resume() settles asynchronously; the next tick picks up the new state.
+          onClick={armTimerSound}
+        >
+          Turn on sound
+        </button>
+      )}
+    </>
   );
 }
 
