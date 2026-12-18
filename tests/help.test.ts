@@ -26,7 +26,8 @@ describe('slash shortcuts', () => {
     expect(names('/we')).toEqual(['weather']);
     expect(names('/ti')).toEqual(['timer', 'time']);
     // By title too, after names that start with it.
-    expect(names('/moon')).toEqual(['sun']);
+    expect(names('/moon')).toEqual(['moon']);
+    expect(names('/sunset')).toEqual(['sun']);
     for (const t of ['', 'weather', 'hi /we', '/weather Lisbon', '/xyzzy']) expect(names(t), t).toEqual([]);
   });
 
@@ -36,6 +37,12 @@ describe('slash shortcuts', () => {
     expect(expandSlash('/morse SOS')).toBe('SOS in morse code');
     expect(expandSlash('/calc 2+2')).toBe('2+2');
     expect(expandSlash('/stopwatch')).toBe('stopwatch');
+    // A bare shortcut drops its trailing "in", so "/weather" asks about here, not a place called "in".
+    expect(expandSlash('/weather')).toBe('weather');
+    expect(route(expandSlash('/weather'), DEFAULT_TOOLS)?.tool).toBe('weather');
+    expect(expandSlash('/sun')).toBe('sunrise');
+    // What was typed is kept literally, "$" included.
+    expect(expandSlash('/morse A$$B')).toBe('A$$B in morse code');
     // Unknown shortcuts, a shortcut with nothing to fill in, and ordinary messages stay as typed.
     for (const t of ['/xyzzy now', '/morse', '/calc', 'weather in Lisbon', 'a/b']) expect(expandSlash(t), t).toBe(t);
   });

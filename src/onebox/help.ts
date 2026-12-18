@@ -89,7 +89,7 @@ export const HELP: HelpSection[] = [
       c('date', 'Dates', 'days until ', 'datetime', 'offline', 'days until christmas', 'what day is 4 july 2027'),
       c('time', 'Time zones', 'time in ', 'datetime', 'offline', 'time in Tokyo', '3pm London in New York'),
       c('meet', 'Meeting times', 'meeting time for ', 'datetime', 'offline', 'meeting time for London and New York'),
-      c('sun', 'Sunrise and moon', 'sunrise in ', 'sky', 'offline', 'sunrise in Paris', 'moon phase'),
+      c('moon', 'Moon phase', 'moon phase', 'sky', 'offline', 'moon phase', 'when is the next full moon'),
       c('roll', 'Dice and random', 'roll ', 'random', 'offline', 'roll 2d6', 'flip a coin', 'random number between 1 and 100'),
     ],
   },
@@ -136,6 +136,7 @@ export const HELP: HelpSection[] = [
     commands: [
       c('weather', 'Weather', 'weather in ', 'weather', 'weather', 'weather in Lisbon', 'will it rain tomorrow'),
       c('air', 'Air quality', 'air quality in ', 'weather', 'weather', 'air quality in Delhi'),
+      c('sun', 'Sunrise and sunset', 'sunrise in ', 'sky', 'weather', 'sunrise in Paris', 'sunset in Tokyo'),
       c('rate', 'Exchange rates', 'convert ', 'currency', 'currency', '100 USD to EUR'),
       c('define', 'Definitions', 'define ', 'dictionary', 'dictionary', 'define serendipity'),
       c('wiki', 'Facts from Wikipedia', 'who was ', 'wikipedia', 'wikipedia', 'who was Ada Lovelace', 'what is photosynthesis'),
@@ -174,8 +175,10 @@ export function expandSlash(text: string): string {
   const cmd = COMMANDS.find((x) => x.command === (m[1] ?? '').toLowerCase());
   if (!cmd) return text;
   const rest = (m[2] ?? '').trim();
-  if (!rest) return cmd.insert.includes('{}') ? text : cmd.insert.trim() || text;
-  if (cmd.insert.includes('{}')) return cmd.insert.replace('{}', rest);
+  // Nothing typed after it: the lead-in without a dangling "in"/"for" ("/weather" → "weather", here).
+  if (!rest) return cmd.insert.includes('{}') ? text : cmd.insert.trim().replace(/\s+(?:in|for|of|at|near|to)$/i, '') || text;
+  // A function, so "$" in what was typed stays as typed.
+  if (cmd.insert.includes('{}')) return cmd.insert.replace('{}', () => rest);
   return cmd.insert.endsWith(' ') || !cmd.insert ? `${cmd.insert}${rest}` : `${cmd.insert} ${rest}`;
 }
 

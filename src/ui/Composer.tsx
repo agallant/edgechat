@@ -23,6 +23,8 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   const ref = useRef<HTMLTextAreaElement>(null);
   /** What to select once the text is in the box. */
   const selection = useRef<{ start: number; end: number } | null>(null);
+  // Bumped with each request to select, so it's applied even when the text is already the same.
+  const [selectAsk, setSelectAsk] = useState(0);
   // "/" shortcuts: listed while the message is just "/" and letters; Escape hides them for that text.
   const matches = slashMatches(text);
   const [active, setActive] = useState(0);
@@ -38,7 +40,12 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     if (!el || !sel) return;
     selection.current = null;
     el.setSelectionRange(sel.start, sel.end);
-  }, [text]);
+  }, [text, selectAsk]);
+
+  // Keep the option that Enter would pick in view when the list scrolls.
+  useEffect(() => {
+    if (current) document.getElementById(`slash-${current.command}`)?.scrollIntoView({ block: 'nearest' });
+  }, [current?.command]);
 
   // Grow with the content, up to a cap set in CSS.
   useEffect(() => {
@@ -52,6 +59,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     if (!prefill) return;
     const end = prefill.end ?? prefill.text.length;
     selection.current = { start: prefill.start ?? end, end };
+    setSelectAsk((n) => n + 1);
     setText(prefill.text);
     ref.current?.focus();
     onPrefilled?.();
@@ -63,11 +71,13 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     primeTimerSound(expandSlash(text));
     onSend(text);
     setText('');
+    setHiddenFor(null);
   };
 
   const pick = (cmd: HelpCommand) => {
     const p = pickedText(cmd);
     selection.current = { start: p.start, end: p.end };
+    setSelectAsk((n) => n + 1);
     setText(p.text);
     ref.current?.focus();
   };
@@ -112,8 +122,15 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
         enterkeyhint={phone ? 'enter' : 'send'}
         aria-controls={open ? 'slash-menu' : undefined}
         aria-activedescendant={current ? `slash-${current.command}` : undefined}
-        onInput={(e) => setText(e.currentTarget.value)}
+        onInput={(e) => {
+          // Typing wins over a selection still waiting to be applied, and brings a hidden list back.
+          selection.current = null;
+          setHiddenFor(null);
+          setText(e.currentTarget.value);
+        }}
         onKeyDown={(e) => {
+          // Keys while an input method is composing are its own: Enter confirms, arrows pick a candidate.
+          if (e.isComposing) return;
           if (open && current) {
             const i = matches.indexOf(current);
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -121,7 +138,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
               setActive((i + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length);
               return;
             }
-            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+            if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey) {
               e.preventDefault();
               pick(current);
               return;
