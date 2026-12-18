@@ -167,16 +167,25 @@ export function isHelpCommand(text: string): boolean {
 
 /**
  * A message written with a shortcut, as the question it stands for: "/weather Lisbon" →
- * "weather in Lisbon", "/calc 2+2" → "2+2". Anything else is returned unchanged.
+ * "weather in Lisbon", "/calc 2+2" → "2+2". A picked lead-in sent with nothing typed after it
+ * loses its dangling "in" ("weather in " → "weather"). Anything else is returned unchanged.
  */
+/** A lead-in sent with nothing after it, without its dangling "in"/"for": "weather in" → "weather". */
+const bare = (cmd: HelpCommand) => cmd.insert.trim().replace(/\s+(?:in|for|of|at|near|to)$/i, '');
+
 export function expandSlash(text: string): string {
   const m = /^\s*\/([a-z0-9]+)(?:\s+([\s\S]*))?$/i.exec(text);
-  if (!m) return text;
+  if (!m) {
+    // A picked lead-in sent as it is ("weather in "): ask about here, not a place called "in".
+    const t = text.trim().toLowerCase();
+    const cmd = t && COMMANDS.find((x) => !x.insert.includes('{}') && x.insert.trim().toLowerCase() === t);
+    return cmd && bare(cmd) ? bare(cmd) : text;
+  }
   const cmd = COMMANDS.find((x) => x.command === (m[1] ?? '').toLowerCase());
   if (!cmd) return text;
   const rest = (m[2] ?? '').trim();
   // Nothing typed after it: the lead-in without a dangling "in"/"for" ("/weather" → "weather", here).
-  if (!rest) return cmd.insert.includes('{}') ? text : cmd.insert.trim().replace(/\s+(?:in|for|of|at|near|to)$/i, '') || text;
+  if (!rest) return cmd.insert.includes('{}') ? text : bare(cmd) || text;
   // A function, so "$" in what was typed stays as typed.
   if (cmd.insert.includes('{}')) return cmd.insert.replace('{}', () => rest);
   return cmd.insert.endsWith(' ') || !cmd.insert ? `${cmd.insert}${rest}` : `${cmd.insert} ${rest}`;

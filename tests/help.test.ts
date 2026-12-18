@@ -41,6 +41,12 @@ describe('slash shortcuts', () => {
     expect(expandSlash('/weather')).toBe('weather');
     expect(route(expandSlash('/weather'), DEFAULT_TOOLS)?.tool).toBe('weather');
     expect(expandSlash('/sun')).toBe('sunrise');
+    // A picked lead-in sent with nothing typed after it does the same; with a place it's untouched.
+    expect(expandSlash('weather in ')).toBe('weather');
+    expect(expandSlash('Weather in')).toBe('weather');
+    expect(route(expandSlash(pickedText(COMMANDS.find((x) => x.command === 'weather')!).text), DEFAULT_TOOLS)?.tool).toBe('weather');
+    expect(expandSlash('weather in Lisbon')).toBe('weather in Lisbon');
+    expect(expandSlash('in')).toBe('in');
     // What was typed is kept literally, "$" included.
     expect(expandSlash('/morse A$$B')).toBe('A$$B in morse code');
     // Unknown shortcuts, a shortcut with nothing to fill in, and ordinary messages stay as typed.
