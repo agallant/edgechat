@@ -48,9 +48,10 @@ describe('timers', () => {
     expect(performance.now() - t0).toBeLessThan(200);
   });
 
-  it('still reads a timer followed by a long run of punctuation', () => {
+  it('still reads every timer the router accepts', () => {
     expect(detectTimer(`timer 5 min${'.'.repeat(110)}`)).toEqual({ kind: 'timer', seconds: 300 });
     expect(detectTimer(`timer 5 min${'!'.repeat(40_000)}`)).toEqual({ kind: 'timer', seconds: 300 });
+    expect(detectTimer(`please${' '.repeat(110)}timer 5 min`)).toEqual({ kind: 'timer', seconds: 300 });
   });
 
   it('reports no sound until a tap has opened audio', () => {

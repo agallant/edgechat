@@ -18,7 +18,8 @@ export function detectTimer(message: string): TimerIntent | null {
   const raw = message.trim();
   let end = raw.length;
   while (end > 0 && '?!.'.includes(raw[end - 1] ?? '')) end--;
-  if (end > 120) return null;
+  // The router takes messages up to 300 characters; anything longer is not a timer request.
+  if (end > 300) return null;
   const s = raw
     .slice(0, end)
     .toLowerCase()
