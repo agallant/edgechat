@@ -199,9 +199,23 @@ export function pickedAlone(text: string): string {
   return (cmd && bare(cmd)) || text;
 }
 
-/** Whether the text is a shortcut's template as picked, still waiting for its subject: " in morse code". */
+/**
+ * Whether the text is a shortcut's template with nothing but spaces where its subject goes:
+ * " in morse code", "  in morse code", " to rgb".
+ */
 export function isUnfilled(text: string): boolean {
-  return COMMANDS.some((x) => x.insert.includes('{}') && x.insert.replace('{}', '') === text);
+  return COMMANDS.some((x) => {
+    const at = x.insert.indexOf('{}');
+    if (at === -1) return false;
+    const before = x.insert.slice(0, at);
+    const after = x.insert.slice(at + 2);
+    return (
+      text.length >= before.length + after.length &&
+      text.startsWith(before) &&
+      text.endsWith(after) &&
+      !text.slice(before.length, text.length - after.length).trim()
+    );
+  });
 }
 
 /**

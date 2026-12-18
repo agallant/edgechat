@@ -40,7 +40,9 @@ describe('help', () => {
   it('knows a picked template still waiting for its subject', () => {
     const morse = pickedText(COMMANDS.find((x) => x.command === 'morse')!).text;
     expect(isUnfilled(morse)).toBe(true);
-    for (const t of ['SOS in morse code', 'weather in ', 'in morse code', '']) expect(isUnfilled(t), t).toBe(false);
+    // Spaces where the subject goes count as nothing typed, for every template.
+    for (const t of ['   in morse code', ' to rgb', '\t to rgb']) expect(isUnfilled(t), t).toBe(true);
+    for (const t of ['SOS in morse code', ' x in morse code', 'red to rgb', 'weather in ', '']) expect(isUnfilled(t), t).toBe(false);
   });
 
   it('has one entry per shortcut', () => {

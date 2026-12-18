@@ -25,6 +25,8 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   const selection = useRef<{ start: number; end: number } | null>(null);
   /** The text a shortcut put in the box, until it's edited: sent alone, it drops its "in". */
   const picked = useRef<string | null>(null);
+  /** Whether a template ("{} in morse code") was put in the box since the last send, edited or not. */
+  const template = useRef(false);
   // Bumped with each request to select, so it's applied even when the text is already the same.
   const [selectAsk, setSelectAsk] = useState(0);
   // "/" shortcuts: listed while the message is just "/" and letters; Escape hides them for that text.
@@ -63,6 +65,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     selection.current = { start: prefill.start ?? end, end };
     setSelectAsk((n) => n + 1);
     picked.current = prefill.text;
+    template.current = isUnfilled(prefill.text);
     setText(prefill.text);
     ref.current?.focus();
     onPrefilled?.();
@@ -70,14 +73,15 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
 
   const submit = () => {
     if (disabled || busy || !text.trim()) return;
-    // A picked template with nothing typed into it yet (" in morse code"): wait for the subject.
-    if (picked.current === text && isUnfilled(text)) {
+    // A picked template with no subject typed into it, even after edits: wait for the subject.
+    if (template.current && isUnfilled(text)) {
       ref.current?.focus();
       return;
     }
     // Still inside the tap or key press, the only time a browser lets a page start its audio.
     const out = picked.current === text ? pickedAlone(text) : text;
     picked.current = null;
+    template.current = false;
     primeTimerSound(expandSlash(out));
     onSend(out);
     setText('');
@@ -89,6 +93,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     selection.current = { start: p.start, end: p.end };
     setSelectAsk((n) => n + 1);
     picked.current = p.text;
+    template.current = isUnfilled(p.text);
     setText(p.text);
     ref.current?.focus();
   };
