@@ -17,12 +17,14 @@ const DURATION = String.raw`(?:an? (?:hour|minute)|half an hour|${PART}(?:\s*(?:
 export const MAX_TIMER_SECONDS = 24 * 3600;
 
 export function detectTimer(message: string): TimerIntent | null {
-  // Bound the input first: the trailing-punctuation strip below backtracks on long runs.
+  // Strip trailing punctuation with a scan: /[?!.]+$/ backtracks quadratically on long runs.
   const raw = message.trim();
-  if (raw.length > 120) return null;
+  let end = raw.length;
+  while (end > 0 && '?!.'.includes(raw[end - 1] ?? '')) end--;
+  if (end > 120) return null;
   const s = raw
+    .slice(0, end)
     .toLowerCase()
-    .replace(/[?!.]+$/, '')
     .replace(/^(?:(?:please|can you|could you|hey)\s+)+/, '');
   if (s.length > 80) return null;
   let m = new RegExp(String.raw`^(?:set |start |make |create )?(?:a |an )?(?:timer|countdown)(?: for| of)? (${DURATION})(?: (?:for|called|named) (?<label>.+))?$`).exec(s);
