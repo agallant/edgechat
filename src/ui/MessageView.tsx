@@ -57,6 +57,8 @@ function Countdown({ endsAt }: { endsAt: number; seconds: number }) {
     const id = setInterval(() => {
       const t = Date.now();
       setNow(t);
+      // Re-read on every tick: the browser can suspend audio at any time (a call, the lock screen).
+      setSound(timerSoundReady());
       if (t >= endsAt) {
         clearInterval(id);
         ring();
@@ -81,11 +83,8 @@ function Countdown({ endsAt }: { endsAt: number; seconds: number }) {
         <button
           type="button"
           class="timer-sound"
-          onClick={() => {
-            armTimerSound();
-            // resume() settles asynchronously; check again shortly.
-            setTimeout(() => setSound(timerSoundReady()), 100);
-          }}
+          // resume() settles asynchronously; the next tick picks up the new state.
+          onClick={armTimerSound}
         >
           Turn on sound
         </button>
