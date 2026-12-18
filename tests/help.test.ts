@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMMANDS, expandSlash, HELP, isHelpCommand, isOff, pickedText, slashMatches } from '../src/onebox/help';
+import { COMMANDS, expandSlash, HELP, isHelpCommand, isOff, pickedAlone, pickedText, slashMatches } from '../src/onebox/help';
 import { DEFAULT_TOOLS, route, type ToolSettings } from '../src/onebox/router';
 
 describe('help', () => {
@@ -27,6 +27,14 @@ describe('help', () => {
       });
       expect(answered, `${c.command} without ${k}`).toBe(false);
     }
+  });
+
+  it('sends a picked lead-in on its own as asking about here', () => {
+    const weather = pickedText(COMMANDS.find((x) => x.command === 'weather')!).text;
+    expect(pickedAlone(weather)).toBe('weather');
+    expect(route(pickedAlone(weather), DEFAULT_TOOLS)?.tool).toBe('weather');
+    // Anything but a lead-in exactly as picked stays as it is.
+    for (const t of ['weather in Lisbon', 'Weather in ', 'STOPWATCH', 'stopwatch', 'in', '']) expect(pickedAlone(t), t).toBe(t);
   });
 
   it('has one entry per shortcut', () => {
@@ -59,12 +67,8 @@ describe('slash shortcuts', () => {
     expect(expandSlash('/weather')).toBe('weather');
     expect(route(expandSlash('/weather'), DEFAULT_TOOLS)?.tool).toBe('weather');
     expect(expandSlash('/sun')).toBe('sunrise');
-    // A picked lead-in sent with nothing typed after it does the same; with a place it's untouched.
-    expect(expandSlash('weather in ')).toBe('weather');
-    expect(expandSlash('Weather in')).toBe('weather');
-    expect(route(expandSlash(pickedText(COMMANDS.find((x) => x.command === 'weather')!).text), DEFAULT_TOOLS)?.tool).toBe('weather');
-    expect(expandSlash('weather in Lisbon')).toBe('weather in Lisbon');
-    expect(expandSlash('in')).toBe('in');
+    // Messages without a shortcut are sent as typed, case and all.
+    for (const t of ['weather in ', 'time in', 'STOPWATCH']) expect(expandSlash(t), t).toBe(t);
     // What was typed is kept literally, "$" included.
     expect(expandSlash('/morse A$$B')).toBe('A$$B in morse code');
     // Unknown shortcuts, a shortcut with nothing to fill in, and ordinary messages stay as typed.

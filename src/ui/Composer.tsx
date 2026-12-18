@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { expandSlash, pickedText, slashMatches, type HelpCommand } from '../onebox/help';
+import { expandSlash, pickedAlone, pickedText, slashMatches, type HelpCommand } from '../onebox/help';
 import { primeTimerSound } from '../onebox/timers';
 import { SendIcon, StopIcon } from './icons';
 import { enterSends, isPhone } from './keys';
@@ -23,6 +23,8 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   const ref = useRef<HTMLTextAreaElement>(null);
   /** What to select once the text is in the box. */
   const selection = useRef<{ start: number; end: number } | null>(null);
+  /** The text a shortcut put in the box, until it's edited: sent alone, it drops its "in". */
+  const picked = useRef<string | null>(null);
   // Bumped with each request to select, so it's applied even when the text is already the same.
   const [selectAsk, setSelectAsk] = useState(0);
   // "/" shortcuts: listed while the message is just "/" and letters; Escape hides them for that text.
@@ -60,6 +62,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     const end = prefill.end ?? prefill.text.length;
     selection.current = { start: prefill.start ?? end, end };
     setSelectAsk((n) => n + 1);
+    picked.current = prefill.text;
     setText(prefill.text);
     ref.current?.focus();
     onPrefilled?.();
@@ -68,8 +71,10 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   const submit = () => {
     if (disabled || busy || !text.trim()) return;
     // Still inside the tap or key press, the only time a browser lets a page start its audio.
-    primeTimerSound(expandSlash(text));
-    onSend(text);
+    const out = picked.current === text ? pickedAlone(text) : text;
+    picked.current = null;
+    primeTimerSound(expandSlash(out));
+    onSend(out);
     setText('');
     setHiddenFor(null);
   };
@@ -78,6 +83,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     const p = pickedText(cmd);
     selection.current = { start: p.start, end: p.end };
     setSelectAsk((n) => n + 1);
+    picked.current = p.text;
     setText(p.text);
     ref.current?.focus();
   };
@@ -125,6 +131,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
         onInput={(e) => {
           // Typing wins over a selection still waiting to be applied, and brings a hidden list back.
           selection.current = null;
+          picked.current = null;
           setHiddenFor(null);
           setText(e.currentTarget.value);
         }}

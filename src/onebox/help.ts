@@ -171,20 +171,14 @@ export function isHelpCommand(text: string): boolean {
 
 /**
  * A message written with a shortcut, as the question it stands for: "/weather Lisbon" →
- * "weather in Lisbon", "/calc 2+2" → "2+2". A picked lead-in sent with nothing typed after it
- * loses its dangling "in" ("weather in " → "weather"). Anything else is returned unchanged.
+ * "weather in Lisbon", "/calc 2+2" → "2+2". Anything else is returned unchanged.
  */
 /** A lead-in sent with nothing after it, without its dangling "in"/"for": "weather in" → "weather". */
 const bare = (cmd: HelpCommand) => cmd.insert.trim().replace(/\s+(?:in|for|of|at|near|to)$/i, '');
 
 export function expandSlash(text: string): string {
   const m = /^\s*\/([a-z0-9]+)(?:\s+([\s\S]*))?$/i.exec(text);
-  if (!m) {
-    // A picked lead-in sent as it is ("weather in "): ask about here, not a place called "in".
-    const t = text.trim().toLowerCase();
-    const cmd = t && COMMANDS.find((x) => !x.insert.includes('{}') && x.insert.trim().toLowerCase() === t);
-    return cmd && bare(cmd) ? bare(cmd) : text;
-  }
+  if (!m) return text;
   const cmd = COMMANDS.find((x) => x.command === (m[1] ?? '').toLowerCase());
   if (!cmd) return text;
   const rest = (m[2] ?? '').trim();
@@ -193,6 +187,16 @@ export function expandSlash(text: string): string {
   // A function, so "$" in what was typed stays as typed.
   if (cmd.insert.includes('{}')) return cmd.insert.replace('{}', () => rest);
   return cmd.insert.endsWith(' ') || !cmd.insert ? `${cmd.insert}${rest}` : `${cmd.insert} ${rest}`;
+}
+
+/**
+ * What to send for a shortcut's lead-in, picked and then sent with nothing typed after it:
+ * "weather in " → "weather", so it asks about here, not a place called "in". Only for the text
+ * exactly as picked; the composer calls it only while that text is unedited.
+ */
+export function pickedAlone(text: string): string {
+  const cmd = COMMANDS.find((x) => x.insert && !x.insert.includes('{}') && x.insert === text);
+  return (cmd && bare(cmd)) || text;
 }
 
 /**
