@@ -128,6 +128,17 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
     const id = setInterval(() => setNow(Date.now()), 100);
     return () => clearInterval(id);
   }, [running]);
+  useEffect(() => {
+    // The same chat open in another tab: follow its pauses, laps and resets instead of overwriting them.
+    const key = stopwatchKey(startedAt);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== key) return;
+      setState(loadStopwatch(startedAt));
+      setNow(Date.now());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [startedAt]);
   const update = (next: StopwatchState) => {
     setState(next);
     setNow(Date.now());
