@@ -112,8 +112,13 @@ export function stopwatchStart(startedAt: number): StopwatchState {
   return { banked: 0, since: startedAt, laps: [] };
 }
 
+/**
+ * Wall-clock time, so a stopwatch keeps counting across a reload. If the device clock is set back,
+ * the total holds at the last lap rather than going backwards, so splits are never negative.
+ */
 export function stopwatchElapsed(s: StopwatchState, now: number): number {
-  return s.banked + (s.since === null ? 0 : Math.max(0, now - s.since));
+  const run = s.banked + (s.since === null ? 0 : Math.max(0, now - s.since));
+  return Math.max(run, s.laps[s.laps.length - 1] ?? 0);
 }
 
 /** Pause a running stopwatch, or carry on with a paused one. */

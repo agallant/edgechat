@@ -124,6 +124,15 @@ describe('stopwatch', () => {
     expect(stopwatchReset()).toEqual({ banked: 0, since: null, laps: [] });
   });
 
+  it('never runs backwards when the device clock is set back', () => {
+    let s = stopwatchLap(stopwatchStart(1000), 3000);
+    s = stopwatchLap(s, 1500); // clock moved back 1.5 s
+    expect(s.laps).toEqual([2000, 2000]);
+    expect(stopwatchElapsed(s, 1200)).toBe(2000);
+    s = stopwatchToggle(s, 1200); // pausing keeps the total too
+    expect(s.banked).toBe(2000);
+  });
+
   it('formats tenths without running ahead', () => {
     expect(stopwatchFormat(0)).toBe('0:00.0');
     expect(stopwatchFormat(42_399)).toBe('0:42.3');

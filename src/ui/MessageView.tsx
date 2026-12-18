@@ -4,6 +4,7 @@ import { TOOL_LABELS } from '../onebox/router';
 import {
   armTimerSound,
   clockFormat,
+  MAX_LAPS,
   parseStopwatch,
   ring,
   stopwatchElapsed,
@@ -137,6 +138,7 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
     }
   };
   const elapsed = stopwatchElapsed(state, now);
+  const full = state.laps.length >= MAX_LAPS;
   return (
     <>
       <div class="tool-headline timer-left" role="timer" aria-label={`${Math.floor(elapsed / 1000)} seconds${running ? '' : ', paused'}`}>
@@ -146,13 +148,19 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
         <button type="button" class="btn small primary" onClick={() => update(stopwatchToggle(state, Date.now()))}>
           {running ? 'Pause' : elapsed > 0 ? 'Resume' : 'Start'}
         </button>
-        <button type="button" class="btn small" disabled={!running} onClick={() => update(stopwatchLap(state, Date.now()))}>
+        <button
+          type="button"
+          class="btn small"
+          disabled={!running || full}
+          onClick={() => update(stopwatchLap(state, Date.now()))}
+        >
           Lap
         </button>
         <button type="button" class="btn small" disabled={elapsed === 0 && state.laps.length === 0} onClick={() => update(stopwatchReset())}>
           Reset
         </button>
       </div>
+      {full && <p class="stopwatch-total">Lap limit reached ({MAX_LAPS}).</p>}
       {state.laps.length > 0 && (
         <ol class="stopwatch-laps">
           {state.laps.map((total, i) => (
