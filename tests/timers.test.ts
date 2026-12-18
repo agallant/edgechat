@@ -8,12 +8,16 @@ import {
   durationWords,
   parseDuration,
   parseStopwatch,
+  primeTimerSound,
+  stopwatchAdopt,
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
+  stopwatchRebase,
   stopwatchReset,
   stopwatchStart,
   stopwatchToggle,
+  timerSoundReady,
 } from '../src/onebox/timers';
 
 describe('timers', () => {
@@ -36,6 +40,24 @@ describe('timers', () => {
     expect(detectTimer('set a timer')).toBeNull();
     expect(detectTimer('timer for 25 hours')).toBeNull();
     expect(detectTimer('5 minutes in seconds')).toBeNull();
+  });
+
+  it('turns long input away before any regex work', () => {
+    const long = `timer 5 min${'.'.repeat(40_000)}x`;
+    const t0 = performance.now();
+    expect(detectTimer(long)).toBeNull();
+    primeTimerSound(long);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
+  it('still reads every timer the router accepts', () => {
+    expect(detectTimer(`timer 5 min${'.'.repeat(110)}`)).toEqual({ kind: 'timer', seconds: 300 });
+    expect(detectTimer(`timer 5 min${'!'.repeat(40_000)}`)).toEqual({ kind: 'timer', seconds: 300 });
+    expect(detectTimer(`please${' '.repeat(110)}timer 5 min`)).toEqual({ kind: 'timer', seconds: 300 });
+  });
+
+  it('reports no sound until a tap has opened audio', () => {
+    expect(timerSoundReady()).toBe(false);
   });
 
   it('formats', () => {
@@ -102,6 +124,84 @@ describe('stopwatch', () => {
     s = stopwatchLap(s, 11_500);
     expect(s.laps).toEqual([2500, 4500]);
     expect(stopwatchReset()).toEqual({ banked: 0, since: null, laps: [] });
+  });
+
+  it('never runs backwards when the device clock is set back', () => {
+    let s = stopwatchLap(stopwatchStart(1000), 3000);
+    s = stopwatchLap(s, 1500); // clock moved back 1.5 s
+    expect(s.laps).toEqual([2000, 2000]);
+    expect(stopwatchElapsed(s, 1200)).toBe(2000);
+    s = stopwatchToggle(s, 1200); // pausing keeps the total too
+    expect(s.banked).toBe(2000);
+  });
+
+  it('re-anchors when the clock goes back with no laps to hold it', () => {
+    let s = stopwatchStart(1000);
+    s = stopwatchRebase(s, 6000, 2000); // 5 s counted, then the clock moved back 4 s
+    expect(stopwatchElapsed(s, 2000)).toBe(5000);
+    expect(stopwatchElapsed(s, 3000)).toBe(6000);
+    expect(stopwatchRebase(s, 3000, 3100)).toBe(s); // forward time changes nothing
+    const paused = stopwatchToggle(s, 3000);
+    expect(stopwatchRebase(paused, 3000, 100)).toBe(paused);
+  });
+
+  it('banks the full time when Pause or Lap is tapped right after the clock went back', () => {
+    // Last reading at 6 s, the clock jumps back to 2 s, and the tap comes before the next tick.
+    const s = stopwatchStart(1000);
+    expect(stopwatchToggle(stopwatchRebase(s, 6000, 2000), 2000).banked).toBe(5000);
+    expect(stopwatchLap(stopwatchRebase(s, 6000, 2000), 2000).laps).toEqual([5000]);
+  });
+
+  it('does not bank a clock rollback twice across two tabs', () => {
+    const shared = stopwatchStart(1000);
+    // Tab A saw the clock go from 6 s back to 2 s and saved its rebased state.
+    const fromA = stopwatchRebase(shared, 6000, 2000);
+    // Tab B, whose last reading was 6 s, adopts it at 2 s and ticks at 2.1 s.
+    const b = stopwatchAdopt(shared, fromA, 6000, 2000);
+    expect(b.last).toBe(2000);
+    expect(stopwatchElapsed(stopwatchRebase(b.state, b.last, 2100), 2100)).toBe(5100);
+    // A save from before the rollback is re-anchored against B's own reading instead.
+    const stale = stopwatchAdopt(shared, { ...shared, laps: [500] }, 6000, 2100);
+    expect(stopwatchElapsed(stale.state, 2100)).toBe(5000);
+    expect(stale.last).toBe(2100);
+  });
+
+  it('spots another tab re-anchoring to the same start time', () => {
+    // A's rollback lands exactly on the old anchor, so only the epoch shows it re-anchored.
+    const shared = stopwatchStart(1000);
+    const fromA = stopwatchRebase(shared, 6000, 1000);
+    expect(fromA.since).toBe(shared.since);
+    const b = stopwatchAdopt(shared, fromA, 6000, 1100);
+    expect(stopwatchElapsed(stopwatchRebase(b.state, b.last, 1100), 1100)).toBe(5100);
+  });
+
+  it('takes the anchor of a resume from another tab', () => {
+    const paused = stopwatchToggle(stopwatchStart(1000), 4000); // 3 s banked
+    const resumed = stopwatchToggle(paused, 9000);
+    const b = stopwatchAdopt(paused, resumed, 8000, 9000);
+    expect(b.last).toBe(9000);
+    // Then the clock goes back to 7 s: still 3 s banked plus nothing lost or doubled.
+    expect(stopwatchElapsed(stopwatchRebase(b.state, b.last, 7000), 7000)).toBe(3000);
+    const reset = stopwatchAdopt(resumed, stopwatchReset(), 9500, 9600);
+    expect(reset).toEqual({ state: stopwatchReset(), last: 9600 });
+  });
+
+  it('banks a rollback already past the adopted anchor', () => {
+    const resumed = stopwatchToggle(stopwatchToggle(stopwatchStart(1000), 4000), 9000); // 3 s banked, running from 9 s
+    const b = stopwatchAdopt(stopwatchToggle(stopwatchStart(1000), 4000), resumed, 8000, 10_000);
+    expect(b.state).toBe(resumed); // nothing to re-anchor: kept as saved, so it isn't written back
+    expect(stopwatchElapsed(b.state, 10_000)).toBe(4000);
+    // The clock falls to 9.5 s before the next reading: the time shown doesn't drop.
+    expect(stopwatchElapsed(stopwatchRebase(b.state, b.last, 9500), 9500)).toBe(4000);
+    // And if it was already behind the anchor when adopted, that is banked at once.
+    const behind = stopwatchAdopt(stopwatchToggle(stopwatchStart(1000), 4000), resumed, 8000, 8500);
+    expect(behind.state).not.toBe(resumed);
+    expect(stopwatchElapsed(behind.state, 8500)).toBe(3000);
+  });
+
+  it('keeps the rebase epoch when a state is saved and restored', () => {
+    const s = stopwatchRebase(stopwatchStart(1000), 6000, 1000);
+    expect(parseStopwatch(JSON.stringify(s))).toEqual(s);
   });
 
   it('formats tenths without running ahead', () => {

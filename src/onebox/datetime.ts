@@ -146,7 +146,7 @@ export function zoneForCity(place: string): string | null {
     const city = z.split('/').pop()?.toLowerCase().replace(/[^a-z]/g, '');
     if (city === want) return z;
   }
-  return ALIASES[want] ?? null;
+  return own(ALIASES, want) ?? null;
 }
 
 // Common places whose zone isn't named after them.
@@ -199,9 +199,10 @@ export function formatTimeIn(zone: string, now = new Date()): { time: string; da
 // ---- Converting a time between places ----
 
 const CLOCK = String.raw`(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?|(noon|midday|midnight)`;
-const PLACE = String.raw`([a-z][a-z .'-]{1,40}?)`;
+// "z" (Zulu, UTC) is the one place name a single letter long.
+const PLACE = String.raw`(z|[a-z][a-z .'-]{1,40}?)`;
 // The last place takes the rest of the message; placeOf drops a trailing "time" ("tokyo time").
-const LAST_PLACE = String.raw`([a-z][a-z .'-]{1,45})`;
+const LAST_PLACE = String.raw`(z|[a-z][a-z .'-]{1,45})`;
 const LOCAL = /^(?:my time|my time zone|local time|local|here|my zone)$/;
 
 function detectConvert(s: string): DateIntent | null {
@@ -240,7 +241,7 @@ function placeOf(text: string): string | null | undefined {
   const t = text.trim().replace(/^the /, '');
   if (LOCAL.test(t)) return null;
   const place = t.replace(/ time$/, '').trim();
-  return place.length >= 2 ? place : undefined;
+  return place.length >= 2 || place === 'z' ? place : undefined;
 }
 
 /** Zone abbreviations people type. Each maps to a place, so summer time is handled for them. */
@@ -277,20 +278,38 @@ const ABBREVIATIONS: Record<string, string> = {
 /** A time zone for a place name or a zone abbreviation, from the browser's own data. */
 export function zoneFor(place: string): string | null {
   const key = place.toLowerCase().replace(/[^a-z]/g, '');
-  return ABBREVIATIONS[key] ?? zoneForCity(place);
+  return own(ABBREVIATIONS, key) ?? zoneForCity(place);
+}
+
+/** A map's own entry, never one inherited from Object ("constructor", "tostring"). */
+function own(map: Record<string, string>, key: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
+const wallClocks = new Map<string, Intl.DateTimeFormat>();
+
+/** One formatter per zone, reused: building them is the slow part of `zoneOffset`. */
+function wallClock(zone: string): Intl.DateTimeFormat {
+  let f = wallClocks.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+    });
+    if (wallClocks.size > 64) wallClocks.clear();
+    wallClocks.set(zone, f);
+  }
+  return f;
 }
 
 /** Minutes a zone is ahead of UTC at an instant. */
 export function zoneOffset(zone: string, at: Date): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-  }).formatToParts(at);
+  const parts = wallClock(zone).formatToParts(at);
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
   const wall = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'));
   return Math.round((wall - Math.floor(at.getTime() / 60_000) * 60_000) / 60_000);

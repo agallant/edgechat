@@ -3,7 +3,7 @@
  * parser.
  */
 import MarkdownIt from 'markdown-it';
-import type Token from 'markdown-it/lib/token.mjs';
+import type { Token } from 'markdown-it';
 import { FRONT_MATTER, oneLine, stripComments } from './slides';
 
 // With HTML on, a comment is its own token, so it can be dropped without touching code blocks.

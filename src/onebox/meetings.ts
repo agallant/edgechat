@@ -25,7 +25,7 @@ export function detectMeeting(s: string): MeetingIntent | null {
     .split(/\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*/)
     .map((p) => p.trim().replace(/^the /, ''))
     .filter(Boolean);
-  if (places.length < 2 || places.length > 6 || places.some((p) => p.length > 40 || !/^[a-z][a-z .'-]*$/.test(p))) return null;
+  if (places.length < 2 || places.length > 6 || places.some((p) => p.length > 40 || !/^\p{L}[\p{L}\p{M} .'-]*$/u.test(p))) return null;
   let start = 9 * 60;
   let end = 17 * 60;
   if (m[1]) {
@@ -47,7 +47,7 @@ function clock(h?: string, min?: string, ampm?: string): number | null {
   if (ampm) {
     if (hour < 1 || hour > 12) return null;
     hour = (hour % 12) + (ampm === 'pm' ? 12 : 0);
-  } else if (hour > 24) return null;
+  } else if (hour > 24 || (hour === 24 && minute > 0)) return null;
   return hour * 60 + minute;
 }
 
@@ -59,34 +59,66 @@ export interface Slot {
 
 const STEP = 15;
 
+const DAY = (24 * 60) / STEP;
+const HOUR = 60 / STEP;
+
 /**
  * Stretches of the coming day when it's within working hours in every zone, in 15-minute steps.
- * When there are none, the single slot that is least far outside anyone's hours, as `nearest`.
+ * When there are none, the single hour that is least far outside anyone's hours, as `nearest`.
  */
 export function findOverlap(zones: string[], start: number, end: number, now: Date): { slots: Slot[]; nearest: Slot | null } {
-  const base = Math.floor(now.getTime() / (STEP * 60_000)) * STEP * 60_000;
+  // Start at the next quarter-hour, so no suggested slot has already begun.
+  const base = Math.ceil(now.getTime() / (STEP * 60_000)) * STEP * 60_000;
   const slots: Slot[] = [];
-  let best: { at: number; miss: number } | null = null;
-  let open: number | null = null;
-  for (let i = 0; i <= (24 * 60) / STEP; i++) {
+  // For each step: whether it lies within everyone's hours, and how far outside the worst zone is.
+  const inside: boolean[] = [];
+  const miss: number[] = [];
+  for (let i = 0; i < DAY + HOUR; i++) {
     const t = base + i * STEP * 60_000;
-    const misses = zones.map((z) => {
+    let all = true;
+    let worst = 0;
+    for (const z of zones) {
       const local = (((t / 60_000 + zoneOffset(z, new Date(t))) % 1440) + 1440) % 1440;
-      // Minutes outside the day, measured the short way round the clock.
-      if (local >= start && local + STEP <= end) return 0;
+      if (local >= start && local + STEP <= end) continue;
+      all = false;
+      // Minutes outside the day, measured the short way round the clock; at least 1 when outside.
       const before = (start - local + 1440) % 1440;
       const after = (local + STEP - end + 1440) % 1440;
-      return Math.min(before, after);
-    });
-    const ok = misses.every((v) => v === 0) && i < (24 * 60) / STEP;
+      worst = Math.max(worst, Math.max(1, Math.min(before, after)));
+    }
+    inside.push(all);
+    miss.push(worst);
+  }
+  let open: number | null = null;
+  for (let i = 0; i <= DAY; i++) {
+    const t = base + i * STEP * 60_000;
+    const ok = i < DAY && inside[i]!;
     if (ok && open === null) open = t;
     if (!ok && open !== null) {
       slots.push({ from: new Date(open), to: new Date(t) });
       open = null;
     }
-    const miss = Math.max(...misses);
-    if (i < (24 * 60) / STEP && (!best || miss < best.miss)) best = { at: t, miss };
   }
-  const nearest = slots.length || !best ? null : { from: new Date(best.at), to: new Date(best.at + 60 * 60_000) };
-  return { slots, nearest };
+  if (slots.length) return { slots, nearest: null };
+  // The fallback is a whole hour, so rank whole hours: each by its worst quarter.
+  let best: { at: number; miss: number } | null = null;
+  for (let i = 0; i < DAY; i++) {
+    const m = Math.max(...miss.slice(i, i + HOUR));
+    if (!best || m < best.miss) best = { at: base + i * STEP * 60_000, miss: m };
+  }
+  return { slots, nearest: best ? { from: new Date(best.at), to: new Date(best.at + 60 * 60_000) } : null };
+}
+
+/**
+ * A meeting's local date and times in a zone, in the device's locale: "Wed, Dec 9, 2:00 PM – 5:00 PM".
+ * The date matters because places across the date line meet on different days. The end gets its
+ * own date only when it falls on another day.
+ */
+export function meetingRange(zone: string | undefined, from: Date, to: Date): string {
+  const day = new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: 'short', month: 'short', day: 'numeric' });
+  const time = new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: 'numeric', minute: '2-digit' });
+  // The end is exclusive, so a meeting ending at midnight still belongs to the day it started.
+  const last = new Date(to.getTime() - 60_000);
+  const sameDay = day.format(from) === day.format(last);
+  return `${day.format(from)}, ${time.format(from)} – ${sameDay ? '' : `${day.format(to)}, `}${time.format(to)}`;
 }

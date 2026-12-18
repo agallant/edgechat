@@ -15,6 +15,16 @@ export interface AirIntent {
 
 const ASK = /\b(air quality|aqi|air pollution|pollution levels?|smog levels?|pm ?2\.?5|is the air (?:good|bad|ok|okay|safe|clean|healthy|polluted))\b/;
 
+const HERE = new RegExp(
+  String.raw`^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?(?:current\s+|local\s+)?` +
+    String.raw`(?:air quality|aqi|air pollution|pollution levels?|smog levels?|pm ?2\.?5)(?: (?:here|like|near me|around me|where i am|outside|(?:in|at|near|around|for) my (?:area|location|place|neighbou?rhood)))*$` +
+    String.raw`|^is the air (?:good|bad|ok|okay|safe|clean|healthy|polluted)(?: (?:here|outside))?$`,
+);
+
+// Matched with a leading "the" removed ("for the weekend" → "weekend"); the place itself keeps it ("The Hague").
+const TIME =
+  /^(?:winter|summer|spring|autumn|fall|(?:winter|summer)time|tomorrow|tonight|morning|evening|afternoon|future|weekend|(?:this|next) (?:week|weekend|month|year)|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|january|february|march|april|may|june|july|august|september|october|november|december)$/;
+
 export function detectAir(message: string): AirIntent | null {
   const s = message
     .trim()
@@ -23,14 +33,28 @@ export function detectAir(message: string): AirIntent | null {
     .replace(/’/g, "'");
   if (s.length > 120 || !ASK.test(s)) return null;
   // About air quality in general, not a reading ("what causes smog", "how is aqi calculated").
-  if (/\b(why|cause|causes|causing|explain|calculated|definition|define|mean|means|what is an?|essay|poem|history)\b/.test(s)) return null;
-  const words = s.replace(/\b(today|right now|now|currently|this morning|this afternoon|this evening|outside)\b/g, ' ').replace(/\s+/g, ' ').trim();
-  const after = /\b(?:in|at|for|near|around) (\p{L}[\p{L}\p{M} .,'-]{1,60})$/u.exec(words);
-  const before = /^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?(\p{L}[\p{L}\p{M} .,'-]{1,40}?) (?:air quality|aqi|air pollution|pollution levels?)(?: like)?$/u.exec(words);
-  const lead = /^(?:air quality|aqi|air pollution) (\p{L}[\p{L}\p{M} .,'-]{1,40})$/u.exec(words);
-  let place = (after?.[1] ?? before?.[1] ?? lead?.[1] ?? '').replace(/\b(?:the|like|today)\b/g, '').replace(/\s+/g, ' ').replace(/[ ,.]+$/, '').trim();
+  if (/\b(why|cause|causes|causing|explain|calculated|definition|define|mean|means|what is an?|essay|poem|history|affects?|effects?|impacts?|harm|health|reduce|improve|prevent|how (?:does|do|can)|difference|vs|about|facts?|tips?)\b/.test(s)) return null;
+  // Pollution of something other than the air.
+  if (/\b(water|noise|light|soil|plastic|ocean|river|sea|marine|land|sound)\s+pollution\b/.test(s)) return null;
+  const words = s
+    // An activity is not a place ("is the air good for a run").
+    // Only a whole phrase, at the end or before where/when, so "for Running Springs" keeps its place.
+    .replace(/\b(?:for (?:a )?(?:run|walk|jog|bike ride|running|walking|jogging|cycling)|to (?:run|walk|jog|go out(?:side)?))(?=$| (?:in|at|near|around|here|outside|today|now|right now|currently|this (?:morning|afternoon|evening))\b)/g, ' ')
+    .replace(/\b(today|right now|now|currently|this morning|this afternoon|this evening|outside)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Places may be postal codes too ("air quality in 98682"), which geocode understands.
+  const after = /\b(?:in|at|for|near|around) ([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,60})$/u.exec(words);
+  const before = /^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,40}?) (?:air quality|aqi|air pollution|pollution levels?)(?: like)?$/u.exec(words);
+  const lead = /^(?:air quality|aqi|air pollution) ([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,40})$/u.exec(words);
+  // A reading here, even if a place pattern would also match ("show me air quality", "aqi at my location").
+  if (HERE.test(words)) return { kind: 'air', place: null };
+  let place = (after?.[1] ?? before?.[1] ?? lead?.[1] ?? '').replace(/\b(?:like|today)\b/g, '').replace(/\s+/g, ' ').replace(/[ ,.]+$/, '').trim();
   if (/^(?:here|my area|my location|me|outside|current|local|our|my)$/.test(place)) place = '';
-  return { kind: 'air', place: place || null };
+  // A time, not a place: a forecast or a general question ("worse in winter", "for tomorrow"), for the model.
+  if (TIME.test(place.replace(/^the /, ''))) return null;
+  // No place, and not a plain request for a reading here: a question that merely mentions the air.
+  return place ? { kind: 'air', place } : null;
 }
 
 /** US AQI bands (EPA). */
@@ -62,6 +86,7 @@ function advice(usAqi: number): string {
   return 'Everyone should avoid long or hard effort outside.';
 }
 
+/** The US scale for a browser set to the US region in any language (en-US, es-US), where the EPA AQI is what's reported. */
 function usesUsScale(): boolean {
   const lang = typeof navigator !== 'undefined' ? navigator.language : 'en-US';
   return /-US$/i.test(lang);
