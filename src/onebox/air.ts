@@ -23,7 +23,7 @@ const HERE = new RegExp(
 
 // Matched after "the" is removed from the place ("for the weekend" → "weekend").
 const TIME =
-  /^(?:winter|summer|spring|autumn|fall|(?:winter|summer)time|tomorrow|tonight|morning|evening|afternoon|future|weekend|(?:this|next) (?:week|weekend|month|year)|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|january|february|march|april|may|june|july|august|september|october|november|december|\d{4})$/;
+  /^(?:winter|summer|spring|autumn|fall|(?:winter|summer)time|tomorrow|tonight|morning|evening|afternoon|future|weekend|(?:this|next) (?:week|weekend|month|year)|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|january|february|march|april|may|june|july|august|september|october|november|december)$/;
 
 export function detectAir(message: string): AirIntent | null {
   const s = message
@@ -38,7 +38,8 @@ export function detectAir(message: string): AirIntent | null {
   if (/\b(water|noise|light|soil|plastic|ocean|river|sea|marine|land|sound)\s+pollution\b/.test(s)) return null;
   const words = s
     // An activity is not a place ("is the air good for a run").
-    .replace(/\b(?:for (?:a )?(?:run|walk|jog|bike ride|running|walking|jogging|cycling)|to (?:run|walk|jog|go out(?:side)?))\b/g, ' ')
+    // Only a whole phrase, at the end or before where/when, so "for Running Springs" keeps its place.
+    .replace(/\b(?:for (?:a )?(?:run|walk|jog|bike ride|running|walking|jogging|cycling)|to (?:run|walk|jog|go out(?:side)?))(?=$| (?:in|at|near|around|here|outside|today|now|right now)\b)/g, ' ')
     .replace(/\b(today|right now|now|currently|this morning|this afternoon|this evening|outside)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
