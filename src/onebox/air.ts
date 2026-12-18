@@ -21,8 +21,9 @@ const HERE = new RegExp(
     String.raw`|^is the air (?:good|bad|ok|okay|safe|clean|healthy|polluted)(?: (?:here|outside))?$`,
 );
 
+// Matched after "the" is removed from the place ("for the weekend" → "weekend").
 const TIME =
-  /^(?:the )?(?:winter|summer|spring|autumn|fall|(?:the )?(?:winter|summer)time|tomorrow|tonight|the morning|the evening|the afternoon|the future|the weekend|(?:this|next) (?:week|weekend|month|year)|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|january|february|march|april|may|june|july|august|september|october|november|december|\d{4})$/;
+  /^(?:winter|summer|spring|autumn|fall|(?:winter|summer)time|tomorrow|tonight|morning|evening|afternoon|future|weekend|(?:this|next) (?:week|weekend|month|year)|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|january|february|march|april|may|june|july|august|september|october|november|december|\d{4})$/;
 
 export function detectAir(message: string): AirIntent | null {
   const s = message
