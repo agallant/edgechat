@@ -21,8 +21,8 @@ export interface HelpCommand {
   examples: string[];
   /** The tool that answers the examples. */
   tool: ToolId;
-  /** The Settings → Smart answers switch it needs. */
-  needs: keyof ToolSettings;
+  /** The Settings → Smart answers switches it needs, all of them on. */
+  needs: (keyof ToolSettings)[];
 }
 
 export interface HelpSection {
@@ -67,15 +67,19 @@ const ARGS: Record<string, string> = {
   wiki: "Ada Lovelace",
 };
 
-const c = (command: string, title: string, insert: string, tool: ToolId, needs: keyof ToolSettings, ...examples: string[]): HelpCommand => ({
+type Needs = keyof ToolSettings | (keyof ToolSettings)[];
+const c = (command: string, title: string, insert: string, tool: ToolId, needs: Needs, ...examples: string[]): HelpCommand => ({
   command,
   title,
   insert,
   arg: ARGS[command] ?? '',
   examples,
   tool,
-  needs,
+  needs: Array.isArray(needs) ? needs : [needs],
 });
+
+/** Whether a switch it needs is off in Settings, so its examples won't be answered by EdgeChat. */
+export const isOff = (cmd: HelpCommand, tools: ToolSettings) => cmd.needs.some((k) => !tools[k]);
 
 export const HELP: HelpSection[] = [
   {
@@ -136,7 +140,7 @@ export const HELP: HelpSection[] = [
     commands: [
       c('weather', 'Weather', 'weather in ', 'weather', 'weather', 'weather in Lisbon', 'will it rain tomorrow'),
       c('air', 'Air quality', 'air quality in ', 'weather', 'weather', 'air quality in Delhi'),
-      c('sun', 'Sunrise and sunset', 'sunrise in ', 'sky', 'weather', 'sunrise in Paris', 'sunset in Tokyo'),
+      c('sun', 'Sunrise and sunset', 'sunrise in ', 'sky', ['offline', 'weather'], 'sunrise in Paris', 'sunset in Tokyo'),
       c('rate', 'Exchange rates', 'convert ', 'currency', 'currency', '100 USD to EUR'),
       c('define', 'Definitions', 'define ', 'dictionary', 'dictionary', 'define serendipity'),
       c('wiki', 'Facts from Wikipedia', 'who was ', 'wikipedia', 'wikipedia', 'who was Ada Lovelace', 'what is photosynthesis'),

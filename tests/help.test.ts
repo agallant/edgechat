@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { COMMANDS, expandSlash, HELP, isHelpCommand, pickedText, slashMatches } from '../src/onebox/help';
-import { DEFAULT_TOOLS, route } from '../src/onebox/router';
+import { COMMANDS, expandSlash, HELP, isHelpCommand, isOff, pickedText, slashMatches } from '../src/onebox/help';
+import { DEFAULT_TOOLS, route, type ToolSettings } from '../src/onebox/router';
 
 describe('help', () => {
   it.each(COMMANDS.flatMap((c) => c.examples.map((e) => [c.command, e, c.tool] as const)))('/%s: "%s" goes to %s', (_cmd, example, tool) => {
@@ -9,6 +9,24 @@ describe('help', () => {
 
   it.each(COMMANDS.map((c) => [c.command, c.arg, c.tool] as const))('/%s %s goes to %s', (cmd, arg, tool) => {
     expect(route(expandSlash(`/${cmd} ${arg}`), DEFAULT_TOOLS)?.tool).toBe(tool);
+  });
+
+  // "Off in Settings" is shown exactly when a switch its examples need is off.
+  it.each(COMMANDS.map((c) => [c.command, c] as const))('/%s lists the switches it needs', (_cmd, c) => {
+    const none = Object.fromEntries(Object.keys(DEFAULT_TOOLS).map((k) => [k, false])) as unknown as ToolSettings;
+    const only = { ...none, ...Object.fromEntries(c.needs.map((k) => [k, true])) };
+    expect(isOff(c, only)).toBe(false);
+    for (const e of c.examples) expect(route(e, only)?.tool, e).toBe(c.tool);
+    for (const k of c.needs) {
+      const without = { ...only, [k]: false };
+      expect(isOff(c, without)).toBe(true);
+      // Without it, the example goes elsewhere, or (sunrise) is answered without the place lookup.
+      const answered = c.examples.every((e) => {
+        const r = route(e, without);
+        return r?.tool === c.tool && !(r.tool === 'sky' && !r.lookup);
+      });
+      expect(answered, `${c.command} without ${k}`).toBe(false);
+    }
   });
 
   it('has one entry per shortcut', () => {

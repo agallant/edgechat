@@ -1,4 +1,4 @@
-import { HELP, pickedText, type HelpCommand } from '../onebox/help';
+import { HELP, isOff, pickedText, type HelpCommand } from '../onebox/help';
 import { settings } from '../settings';
 import { compose, go } from './nav';
 import { Page } from './Page';
@@ -9,7 +9,7 @@ import { Page } from './Page';
  */
 export function HelpView() {
   const tools = settings.value.tools;
-  const off = (c: HelpCommand) => !tools[c.needs];
+  const off = (c: HelpCommand) => isOff(c, tools);
   return (
     <Page title="What can I ask?">
       <p class="hint">
