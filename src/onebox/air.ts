@@ -17,9 +17,12 @@ const ASK = /\b(air quality|aqi|air pollution|pollution levels?|smog levels?|pm 
 
 const HERE = new RegExp(
   String.raw`^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?(?:current\s+|local\s+)?` +
-    String.raw`(?:air quality|aqi|air pollution|pollution levels?|smog levels?|pm ?2\.?5)(?: (?:here|like|near me|around me|where i am|in my area|outside))*$` +
+    String.raw`(?:air quality|aqi|air pollution|pollution levels?|smog levels?|pm ?2\.?5)(?: (?:here|like|near me|around me|where i am|outside|(?:in|at|near|around|for) my (?:area|location|place|neighbou?rhood)))*$` +
     String.raw`|^is the air (?:good|bad|ok|okay|safe|clean|healthy|polluted)(?: (?:here|outside))?$`,
 );
+
+const TIME =
+  /^(?:the )?(?:winter|summer|spring|autumn|fall|(?:the )?(?:winter|summer)time|tomorrow|tonight|the morning|the evening|the afternoon|the future|the weekend|(?:this|next) (?:week|weekend|month|year)|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|january|february|march|april|may|june|july|august|september|october|november|december|\d{4})$/;
 
 export function detectAir(message: string): AirIntent | null {
   const s = message
@@ -42,11 +45,14 @@ export function detectAir(message: string): AirIntent | null {
   const after = /\b(?:in|at|for|near|around) ([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,60})$/u.exec(words);
   const before = /^(?:(?:what's|whats|what is|how's|hows|how is|check|show me|get me)\s+)?(?:the\s+)?([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,40}?) (?:air quality|aqi|air pollution|pollution levels?)(?: like)?$/u.exec(words);
   const lead = /^(?:air quality|aqi|air pollution) ([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,40})$/u.exec(words);
+  // A reading here, even if a place pattern would also match ("show me air quality", "aqi at my location").
+  if (HERE.test(words)) return { kind: 'air', place: null };
   let place = (after?.[1] ?? before?.[1] ?? lead?.[1] ?? '').replace(/\b(?:the|like|today)\b/g, '').replace(/\s+/g, ' ').replace(/[ ,.]+$/, '').trim();
   if (/^(?:here|my area|my location|me|outside|current|local|our|my)$/.test(place)) place = '';
-  if (place) return { kind: 'air', place };
-  // No place: only a plain request for a reading here, never a question that merely mentions the air.
-  return HERE.test(words) ? { kind: 'air', place: null } : null;
+  // A time, not a place: a forecast or a general question ("worse in winter", "for tomorrow"), for the model.
+  if (TIME.test(place)) return null;
+  // No place, and not a plain request for a reading here: a question that merely mentions the air.
+  return place ? { kind: 'air', place } : null;
 }
 
 /** US AQI bands (EPA). */
@@ -78,6 +84,7 @@ function advice(usAqi: number): string {
   return 'Everyone should avoid long or hard effort outside.';
 }
 
+/** The US scale for a browser set to the US region in any language (en-US, es-US), where the EPA AQI is what's reported. */
 function usesUsScale(): boolean {
   const lang = typeof navigator !== 'undefined' ? navigator.language : 'en-US';
   return /-US$/i.test(lang);
