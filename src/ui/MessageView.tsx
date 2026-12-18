@@ -1,7 +1,22 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ChatMessage } from '../chat/store';
 import { TOOL_LABELS } from '../onebox/router';
-import { armTimerSound, clockFormat, ring, timerSoundReady } from '../onebox/timers';
+import {
+  armTimerSound,
+  clockFormat,
+  MAX_LAPS,
+  parseStopwatch,
+  ring,
+  stopwatchElapsed,
+  stopwatchFormat,
+  stopwatchLap,
+  stopwatchRebase,
+  stopwatchReset,
+  stopwatchStart,
+  stopwatchToggle,
+  timerSoundReady,
+  type StopwatchState,
+} from '../onebox/timers';
 import type { Card } from '../onebox/types';
 import { CheckIcon, CopyIcon, RetryIcon } from './icons';
 import { Markdown } from './Markdown';
@@ -23,8 +38,9 @@ function ToolCard({ card }: { card: Card }) {
             {card.swatchText ? 'Aa' : ''}
           </span>
         )}
-        {card.timer ? <Countdown {...card.timer} /> : <div class="tool-headline">{card.headline}</div>}
+        {card.timer ? <Countdown {...card.timer} /> : card.stopwatch ? null : <div class="tool-headline">{card.headline}</div>}
       </div>
+      {card.stopwatch && <Stopwatch startedAt={card.stopwatch.startedAt} />}
       {card.sub && <div class="tool-sub">{card.sub}</div>}
       {card.rows && card.rows.length > 0 && (
         <dl class="tool-rows">
@@ -88,6 +104,97 @@ function Countdown({ endsAt }: { endsAt: number; seconds: number }) {
         >
           Turn on sound
         </button>
+      )}
+    </>
+  );
+}
+
+const stopwatchKey = (startedAt: number) => `edgechat-stopwatch-${startedAt}`;
+
+function loadStopwatch(startedAt: number): StopwatchState {
+  try {
+    return parseStopwatch(localStorage.getItem(stopwatchKey(startedAt))) ?? stopwatchStart(startedAt);
+  } catch {
+    return stopwatchStart(startedAt);
+  }
+}
+
+/** A stopwatch counting up, with pause, laps and reset. Its state is saved per card. */
+function Stopwatch({ startedAt }: { startedAt: number }) {
+  const [state, setState] = useState(() => loadStopwatch(startedAt));
+  const [now, setNow] = useState(Date.now);
+  const running = state.since !== null;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  useEffect(() => {
+    if (!running) return;
+    let last = Date.now();
+    const id = setInterval(() => {
+      const t = Date.now();
+      // The device clock was set back: re-anchor so the count carries on from where it was.
+      if (t < last) update(stopwatchRebase(stateRef.current, last, t));
+      last = t;
+      setNow(t);
+    }, 100);
+    return () => clearInterval(id);
+  }, [running]);
+  useEffect(() => {
+    // The same chat open in another tab: follow its pauses, laps and resets instead of overwriting them.
+    const key = stopwatchKey(startedAt);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== key) return;
+      setState(loadStopwatch(startedAt));
+      setNow(Date.now());
+    };
+    window.addEventListener('storage', onStorage);
+    // A save from another tab may have landed between the first render and now.
+    setState(loadStopwatch(startedAt));
+    setNow(Date.now());
+    return () => window.removeEventListener('storage', onStorage);
+  }, [startedAt]);
+  const update = (next: StopwatchState) => {
+    setState(next);
+    setNow(Date.now());
+    try {
+      localStorage.setItem(stopwatchKey(startedAt), JSON.stringify(next));
+    } catch {
+      // Storage full or blocked: it still works until the page closes.
+    }
+  };
+  const elapsed = stopwatchElapsed(state, now);
+  const full = state.laps.length >= MAX_LAPS;
+  return (
+    <>
+      <div class="tool-headline timer-left" role="timer" aria-label={`${Math.floor(elapsed / 1000)} seconds${running ? '' : ', paused'}`}>
+        {stopwatchFormat(elapsed)}
+      </div>
+      <div class="stopwatch-actions">
+        <button type="button" class="btn small primary" onClick={() => update(stopwatchToggle(state, Date.now()))}>
+          {running ? 'Pause' : elapsed > 0 ? 'Resume' : 'Start'}
+        </button>
+        <button
+          type="button"
+          class="btn small"
+          disabled={!running || full}
+          onClick={() => update(stopwatchLap(state, Date.now()))}
+        >
+          Lap
+        </button>
+        <button type="button" class="btn small" disabled={elapsed === 0 && state.laps.length === 0} onClick={() => update(stopwatchReset())}>
+          Reset
+        </button>
+      </div>
+      {full && <p class="stopwatch-total">Lap limit reached ({MAX_LAPS}).</p>}
+      {state.laps.length > 0 && (
+        <ol class="stopwatch-laps">
+          {state.laps.map((total, i) => (
+            <li key={i}>
+              <span>Lap {i + 1}</span>
+              <span>{stopwatchFormat(total - (state.laps[i - 1] ?? 0))}</span>
+              <span class="stopwatch-total">{stopwatchFormat(total)}</span>
+            </li>
+          ))}
+        </ol>
       )}
     </>
   );
