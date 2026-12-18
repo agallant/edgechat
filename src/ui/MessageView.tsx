@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ChatMessage } from '../chat/store';
 import { TOOL_LABELS } from '../onebox/router';
 import {
@@ -10,6 +10,7 @@ import {
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
+  stopwatchRebase,
   stopwatchReset,
   stopwatchStart,
   stopwatchToggle,
@@ -123,9 +124,18 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
   const [state, setState] = useState(() => loadStopwatch(startedAt));
   const [now, setNow] = useState(Date.now);
   const running = state.since !== null;
+  const stateRef = useRef(state);
+  stateRef.current = state;
   useEffect(() => {
     if (!running) return;
-    const id = setInterval(() => setNow(Date.now()), 100);
+    let last = Date.now();
+    const id = setInterval(() => {
+      const t = Date.now();
+      // The device clock was set back: re-anchor so the count carries on from where it was.
+      if (t < last) update(stopwatchRebase(stateRef.current, last, t));
+      last = t;
+      setNow(t);
+    }, 100);
     return () => clearInterval(id);
   }, [running]);
   useEffect(() => {

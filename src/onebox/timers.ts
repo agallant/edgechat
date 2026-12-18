@@ -121,6 +121,15 @@ export function stopwatchElapsed(s: StopwatchState, now: number): number {
   return Math.max(run, s.laps[s.laps.length - 1] ?? 0);
 }
 
+/**
+ * The device clock went back from `before` to `now` while running: bank what had been counted
+ * and carry on from `now`, so the display never drops.
+ */
+export function stopwatchRebase(s: StopwatchState, before: number, now: number): StopwatchState {
+  if (s.since === null || now >= before) return s;
+  return { ...s, banked: stopwatchElapsed(s, before), since: now };
+}
+
 /** Pause a running stopwatch, or carry on with a paused one. */
 export function stopwatchToggle(s: StopwatchState, now: number): StopwatchState {
   return s.since === null ? { ...s, since: now } : { ...s, banked: stopwatchElapsed(s, now), since: null };

@@ -12,6 +12,7 @@ import {
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
+  stopwatchRebase,
   stopwatchReset,
   stopwatchStart,
   stopwatchToggle,
@@ -131,6 +132,16 @@ describe('stopwatch', () => {
     expect(stopwatchElapsed(s, 1200)).toBe(2000);
     s = stopwatchToggle(s, 1200); // pausing keeps the total too
     expect(s.banked).toBe(2000);
+  });
+
+  it('re-anchors when the clock goes back with no laps to hold it', () => {
+    let s = stopwatchStart(1000);
+    s = stopwatchRebase(s, 6000, 2000); // 5 s counted, then the clock moved back 4 s
+    expect(stopwatchElapsed(s, 2000)).toBe(5000);
+    expect(stopwatchElapsed(s, 3000)).toBe(6000);
+    expect(stopwatchRebase(s, 3000, 3100)).toBe(s); // forward time changes nothing
+    const paused = stopwatchToggle(s, 3000);
+    expect(stopwatchRebase(paused, 3000, 100)).toBe(paused);
   });
 
   it('formats tenths without running ahead', () => {
