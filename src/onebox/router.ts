@@ -14,7 +14,7 @@ import { answerCode, detectCode, type CodeIntent } from './codes';
 import { answerColor, detectColor, type ColorIntent } from './colors';
 import { answerDev, detectDev, type DevIntent } from './devtools';
 import { detectDefine, getDefinition } from './dictionary';
-import { findOverlap, type MeetingIntent } from './meetings';
+import { findOverlap, meetingRange, type MeetingIntent } from './meetings';
 import { answerElement, detectElement, type ElementIntent } from './elements';
 import { answerEquation, detectEquation, type EquationIntent } from './equations';
 import { answerMoney, detectMoney, type MoneyIntent } from './money';
@@ -353,12 +353,13 @@ async function meetingTimes(intent: MeetingIntent, now: Date, lookup: boolean): 
     intent.end,
     now,
   );
-  const hm = (zone: string, d: Date) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: zone }).format(d);
+  const range = (zone: string, slot: { from: Date; to: Date }) => meetingRange(zone, slot.from, slot.to);
+  const mine = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const hours = `${clockText(intent.start)}–${clockText(intent.end)}`;
   const names = places.map((p) => p.name).join(', ');
   const rowsFor = (slot: { from: Date; to: Date }) => [
-    ...places.map((p) => ({ label: p.name, value: `${hm(p.zone, slot.from)} – ${hm(p.zone, slot.to)}` })),
-    { label: 'Your time', value: `${hm(Intl.DateTimeFormat().resolvedOptions().timeZone, slot.from)} – ${hm(Intl.DateTimeFormat().resolvedOptions().timeZone, slot.to)}` },
+    ...places.map((p) => ({ label: p.name, value: range(p.zone, slot) })),
+    { label: 'Your time', value: range(mine, slot) },
   ];
   const longest = slots.reduce<{ from: Date; to: Date } | null>((a, b) => (!a || b.to.getTime() - b.from.getTime() > a.to.getTime() - a.from.getTime() ? b : a), null);
   if (!longest) {

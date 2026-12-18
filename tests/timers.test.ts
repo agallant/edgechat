@@ -8,12 +8,15 @@ import {
   durationWords,
   parseDuration,
   parseStopwatch,
+  primeTimerSound,
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
+  stopwatchRebase,
   stopwatchReset,
   stopwatchStart,
   stopwatchToggle,
+  timerSoundReady,
 } from '../src/onebox/timers';
 
 describe('timers', () => {
@@ -36,6 +39,24 @@ describe('timers', () => {
     expect(detectTimer('set a timer')).toBeNull();
     expect(detectTimer('timer for 25 hours')).toBeNull();
     expect(detectTimer('5 minutes in seconds')).toBeNull();
+  });
+
+  it('turns long input away before any regex work', () => {
+    const long = `timer 5 min${'.'.repeat(40_000)}x`;
+    const t0 = performance.now();
+    expect(detectTimer(long)).toBeNull();
+    primeTimerSound(long);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
+  it('still reads every timer the router accepts', () => {
+    expect(detectTimer(`timer 5 min${'.'.repeat(110)}`)).toEqual({ kind: 'timer', seconds: 300 });
+    expect(detectTimer(`timer 5 min${'!'.repeat(40_000)}`)).toEqual({ kind: 'timer', seconds: 300 });
+    expect(detectTimer(`please${' '.repeat(110)}timer 5 min`)).toEqual({ kind: 'timer', seconds: 300 });
+  });
+
+  it('reports no sound until a tap has opened audio', () => {
+    expect(timerSoundReady()).toBe(false);
   });
 
   it('formats', () => {
@@ -102,6 +123,25 @@ describe('stopwatch', () => {
     s = stopwatchLap(s, 11_500);
     expect(s.laps).toEqual([2500, 4500]);
     expect(stopwatchReset()).toEqual({ banked: 0, since: null, laps: [] });
+  });
+
+  it('never runs backwards when the device clock is set back', () => {
+    let s = stopwatchLap(stopwatchStart(1000), 3000);
+    s = stopwatchLap(s, 1500); // clock moved back 1.5 s
+    expect(s.laps).toEqual([2000, 2000]);
+    expect(stopwatchElapsed(s, 1200)).toBe(2000);
+    s = stopwatchToggle(s, 1200); // pausing keeps the total too
+    expect(s.banked).toBe(2000);
+  });
+
+  it('re-anchors when the clock goes back with no laps to hold it', () => {
+    let s = stopwatchStart(1000);
+    s = stopwatchRebase(s, 6000, 2000); // 5 s counted, then the clock moved back 4 s
+    expect(stopwatchElapsed(s, 2000)).toBe(5000);
+    expect(stopwatchElapsed(s, 3000)).toBe(6000);
+    expect(stopwatchRebase(s, 3000, 3100)).toBe(s); // forward time changes nothing
+    const paused = stopwatchToggle(s, 3000);
+    expect(stopwatchRebase(paused, 3000, 100)).toBe(paused);
   });
 
   it('formats tenths without running ahead', () => {
