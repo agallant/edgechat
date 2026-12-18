@@ -147,6 +147,9 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
       setNow(Date.now());
     };
     window.addEventListener('storage', onStorage);
+    // A save from another tab may have landed between the first render and now.
+    setState(loadStopwatch(startedAt));
+    setNow(Date.now());
     return () => window.removeEventListener('storage', onStorage);
   }, [startedAt]);
   const update = (next: StopwatchState) => {
