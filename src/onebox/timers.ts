@@ -130,6 +130,16 @@ export function stopwatchRebase(s: StopwatchState, before: number, now: number):
   return { ...s, banked: stopwatchElapsed(s, before), since: now };
 }
 
+/**
+ * The clock reading to compare against after adopting `next` saved by another tab. If that tab
+ * re-anchored the run (a resume, or a rebase after the clock went back), its anchor is the new
+ * baseline, so the time it banked isn't banked twice. Otherwise keep this tab's own reading, so a
+ * clock set back that only this tab has seen is still caught.
+ */
+export function stopwatchBaseline(prev: StopwatchState, next: StopwatchState, last: number): number {
+  return next.since !== null && next.since !== prev.since ? next.since : last;
+}
+
 /** Pause a running stopwatch, or carry on with a paused one. */
 export function stopwatchToggle(s: StopwatchState, now: number): StopwatchState {
   return s.since === null ? { ...s, since: now } : { ...s, banked: stopwatchElapsed(s, now), since: null };

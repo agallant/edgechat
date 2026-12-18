@@ -9,6 +9,7 @@ import {
   parseDuration,
   parseStopwatch,
   primeTimerSound,
+  stopwatchBaseline,
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
@@ -149,6 +150,20 @@ describe('stopwatch', () => {
     const s = stopwatchStart(1000);
     expect(stopwatchToggle(stopwatchRebase(s, 6000, 2000), 2000).banked).toBe(5000);
     expect(stopwatchLap(stopwatchRebase(s, 6000, 2000), 2000).laps).toEqual([5000]);
+  });
+
+  it('does not bank a clock rollback twice across two tabs', () => {
+    const shared = stopwatchStart(1000);
+    // Tab A saw the clock go from 6 s back to 2 s and saved its rebased state.
+    const fromA = stopwatchRebase(shared, 6000, 2000);
+    // Tab B, whose last reading was 6 s, adopts it and ticks at 2.1 s.
+    const last = stopwatchBaseline(shared, fromA, 6000);
+    const b = stopwatchRebase(fromA, last, 2100);
+    expect(stopwatchElapsed(b, 2100)).toBe(5100);
+    // A save from before the rollback keeps B's own reading, so B still banks the time itself.
+    const stale = { ...shared, laps: [500] };
+    const kept = stopwatchBaseline(shared, stale, 6000);
+    expect(stopwatchElapsed(stopwatchRebase(stale, kept, 2100), 2100)).toBe(5000);
   });
 
   it('formats tenths without running ahead', () => {

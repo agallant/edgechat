@@ -7,6 +7,7 @@ import {
   MAX_LAPS,
   parseStopwatch,
   ring,
+  stopwatchBaseline,
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
@@ -148,15 +149,19 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
   useEffect(() => {
     // The same chat open in another tab: follow its pauses, laps and resets instead of overwriting them.
     const key = stopwatchKey(startedAt);
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== key) return;
-      setState(loadStopwatch(startedAt));
+    const adopt = () => {
+      const next = loadStopwatch(startedAt);
+      lastRef.current = stopwatchBaseline(stateRef.current, next, lastRef.current);
+      stateRef.current = next;
+      setState(next);
       setNow(Date.now());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === key) adopt();
     };
     window.addEventListener('storage', onStorage);
     // A save from another tab may have landed between the first render and now.
-    setState(loadStopwatch(startedAt));
-    setNow(Date.now());
+    adopt();
     return () => window.removeEventListener('storage', onStorage);
   }, [startedAt]);
   const update = (next: StopwatchState) => {
