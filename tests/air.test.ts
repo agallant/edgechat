@@ -36,6 +36,8 @@ describe('air quality', () => {
     ['air quality in 3000', '3000'],
     ['air quality for Running Springs', 'running springs'],
     ['is the air ok for running today', null],
+    ['is the air good for a run this morning', null],
+    ['air quality in The Hague', 'the hague'],
     ['show me air quality', null],
     ['air quality where i am', null],
     ['air quality at my location', null],

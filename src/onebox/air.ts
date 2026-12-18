@@ -21,7 +21,7 @@ const HERE = new RegExp(
     String.raw`|^is the air (?:good|bad|ok|okay|safe|clean|healthy|polluted)(?: (?:here|outside))?$`,
 );
 
-// Matched after "the" is removed from the place ("for the weekend" → "weekend").
+// Matched with a leading "the" removed ("for the weekend" → "weekend"); the place itself keeps it ("The Hague").
 const TIME =
   /^(?:winter|summer|spring|autumn|fall|(?:winter|summer)time|tomorrow|tonight|morning|evening|afternoon|future|weekend|(?:this|next) (?:week|weekend|month|year)|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|january|february|march|april|may|june|july|august|september|october|november|december)$/;
 
@@ -39,7 +39,7 @@ export function detectAir(message: string): AirIntent | null {
   const words = s
     // An activity is not a place ("is the air good for a run").
     // Only a whole phrase, at the end or before where/when, so "for Running Springs" keeps its place.
-    .replace(/\b(?:for (?:a )?(?:run|walk|jog|bike ride|running|walking|jogging|cycling)|to (?:run|walk|jog|go out(?:side)?))(?=$| (?:in|at|near|around|here|outside|today|now|right now)\b)/g, ' ')
+    .replace(/\b(?:for (?:a )?(?:run|walk|jog|bike ride|running|walking|jogging|cycling)|to (?:run|walk|jog|go out(?:side)?))(?=$| (?:in|at|near|around|here|outside|today|now|right now|currently|this (?:morning|afternoon|evening))\b)/g, ' ')
     .replace(/\b(today|right now|now|currently|this morning|this afternoon|this evening|outside)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -49,10 +49,10 @@ export function detectAir(message: string): AirIntent | null {
   const lead = /^(?:air quality|aqi|air pollution) ([\p{L}\p{N}][\p{L}\p{M}\p{N} .,'-]{1,40})$/u.exec(words);
   // A reading here, even if a place pattern would also match ("show me air quality", "aqi at my location").
   if (HERE.test(words)) return { kind: 'air', place: null };
-  let place = (after?.[1] ?? before?.[1] ?? lead?.[1] ?? '').replace(/\b(?:the|like|today)\b/g, '').replace(/\s+/g, ' ').replace(/[ ,.]+$/, '').trim();
+  let place = (after?.[1] ?? before?.[1] ?? lead?.[1] ?? '').replace(/\b(?:like|today)\b/g, '').replace(/\s+/g, ' ').replace(/[ ,.]+$/, '').trim();
   if (/^(?:here|my area|my location|me|outside|current|local|our|my)$/.test(place)) place = '';
   // A time, not a place: a forecast or a general question ("worse in winter", "for tomorrow"), for the model.
-  if (TIME.test(place)) return null;
+  if (TIME.test(place.replace(/^the /, ''))) return null;
   // No place, and not a plain request for a reading here: a question that merely mentions the air.
   return place ? { kind: 'air', place } : null;
 }
