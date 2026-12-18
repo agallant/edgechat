@@ -199,6 +199,11 @@ export function pickedAlone(text: string): string {
   return (cmd && bare(cmd)) || text;
 }
 
+/** Whether the text is a shortcut's template as picked, still waiting for its subject: " in morse code". */
+export function isUnfilled(text: string): boolean {
+  return COMMANDS.some((x) => x.insert.includes('{}') && x.insert.replace('{}', '') === text);
+}
+
 /**
  * The box after picking a shortcut: its text, and what to select (start = end puts the cursor
  * there). A shortcut with nothing to lead in with ("/calc") fills in its first example, selected,

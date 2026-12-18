@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { expandSlash, pickedAlone, pickedText, slashMatches, type HelpCommand } from '../onebox/help';
+import { expandSlash, isUnfilled, pickedAlone, pickedText, slashMatches, type HelpCommand } from '../onebox/help';
 import { primeTimerSound } from '../onebox/timers';
 import { SendIcon, StopIcon } from './icons';
 import { enterSends, isPhone } from './keys';
@@ -70,6 +70,11 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
 
   const submit = () => {
     if (disabled || busy || !text.trim()) return;
+    // A picked template with nothing typed into it yet (" in morse code"): wait for the subject.
+    if (picked.current === text && isUnfilled(text)) {
+      ref.current?.focus();
+      return;
+    }
     // Still inside the tap or key press, the only time a browser lets a page start its audio.
     const out = picked.current === text ? pickedAlone(text) : text;
     picked.current = null;

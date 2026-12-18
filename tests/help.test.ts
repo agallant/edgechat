@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMMANDS, expandSlash, HELP, isHelpCommand, isOff, pickedAlone, pickedText, slashMatches } from '../src/onebox/help';
+import { COMMANDS, expandSlash, HELP, isHelpCommand, isOff, isUnfilled, pickedAlone, pickedText, slashMatches } from '../src/onebox/help';
 import { DEFAULT_TOOLS, route, type ToolSettings } from '../src/onebox/router';
 
 describe('help', () => {
@@ -35,6 +35,12 @@ describe('help', () => {
     expect(route(pickedAlone(weather), DEFAULT_TOOLS)?.tool).toBe('weather');
     // Anything but a lead-in exactly as picked stays as it is.
     for (const t of ['weather in Lisbon', 'Weather in ', 'STOPWATCH', 'stopwatch', 'in', '']) expect(pickedAlone(t), t).toBe(t);
+  });
+
+  it('knows a picked template still waiting for its subject', () => {
+    const morse = pickedText(COMMANDS.find((x) => x.command === 'morse')!).text;
+    expect(isUnfilled(morse)).toBe(true);
+    for (const t of ['SOS in morse code', 'weather in ', 'in morse code', '']) expect(isUnfilled(t), t).toBe(false);
   });
 
   it('has one entry per shortcut', () => {
