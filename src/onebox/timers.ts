@@ -104,6 +104,8 @@ export interface StopwatchState {
   banked: number;
   since: number | null;
   laps: number[];
+  /** How many times the run was re-anchored after the device clock went back; lets tabs tell. */
+  epoch?: number;
 }
 
 export const MAX_LAPS = 99;
@@ -127,7 +129,31 @@ export function stopwatchElapsed(s: StopwatchState, now: number): number {
  */
 export function stopwatchRebase(s: StopwatchState, before: number, now: number): StopwatchState {
   if (s.since === null || now >= before) return s;
-  return { ...s, banked: stopwatchElapsed(s, before), since: now };
+  return { ...s, banked: stopwatchElapsed(s, before), since: now, epoch: (s.epoch ?? 0) + 1 };
+}
+
+/**
+ * Takes on `next`, saved by another tab, given this tab's state `prev` and its last clock reading
+ * `last`. Returns the state to show and the reading to compare the next one against.
+ *
+ * - The other tab re-anchored the run (a resume, or a re-anchor after the clock went back, which
+ *   bumps `epoch`): its anchor is the baseline, so time it already banked isn't banked again.
+ *
+ * Either way the state returned may be re-anchored here, and is then new: the caller saves it.
+ * - Otherwise (a lap, or a save from before the clock went back): re-anchor against this tab's own
+ *   reading, so a clock set back that only this tab has seen is still banked.
+ */
+export function stopwatchAdopt(
+  prev: StopwatchState,
+  next: StopwatchState,
+  last: number,
+  now: number,
+): { state: StopwatchState; last: number } {
+  if (next.since === null) return { state: next, last: now };
+  // Re-anchored by the other tab: its anchor is the baseline. Rebasing against it at once banks a
+  // clock that is already behind it, and from then on this tab's own readings carry on.
+  const reanchored = next.since !== prev.since || (next.epoch ?? 0) !== (prev.epoch ?? 0);
+  return { state: stopwatchRebase(next, reanchored ? next.since : last, now), last: now };
 }
 
 /** Pause a running stopwatch, or carry on with a paused one. */
@@ -151,7 +177,9 @@ export function parseStopwatch(raw: string | null): StopwatchState | null {
     const v = JSON.parse(raw) as Partial<StopwatchState>;
     const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
     if (!ok(v.banked) || !(v.since === null || ok(v.since)) || !Array.isArray(v.laps) || !v.laps.every(ok)) return null;
-    return { banked: v.banked, since: v.since, laps: v.laps.slice(0, MAX_LAPS) };
+    const state: StopwatchState = { banked: v.banked, since: v.since, laps: v.laps.slice(0, MAX_LAPS) };
+    if (ok(v.epoch) && v.epoch > 0) state.epoch = Math.floor(v.epoch);
+    return state;
   } catch {
     return null;
   }

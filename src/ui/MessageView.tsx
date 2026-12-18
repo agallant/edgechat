@@ -7,6 +7,7 @@ import {
   MAX_LAPS,
   parseStopwatch,
   ring,
+  stopwatchAdopt,
   stopwatchElapsed,
   stopwatchFormat,
   stopwatchLap,
@@ -126,14 +127,22 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
   const running = state.since !== null;
   const stateRef = useRef(state);
   stateRef.current = state;
+  // The latest clock reading, so a clock set back is caught by a tick or by a tap, whichever comes first.
+  const lastRef = useRef(Date.now());
+  /** Reads the clock, re-anchoring first if the device clock has gone back since the last reading. */
+  const read = (): [StopwatchState, number] => {
+    const t = Date.now();
+    const s = stopwatchRebase(stateRef.current, lastRef.current, t);
+    lastRef.current = t;
+    return [s, t];
+  };
   useEffect(() => {
+    // No baseline reset here: a local Start sets it in read(), and a resume adopted from another tab
+    // sets it in adopt().
     if (!running) return;
-    let last = Date.now();
     const id = setInterval(() => {
-      const t = Date.now();
-      // The device clock was set back: re-anchor so the count carries on from where it was.
-      if (t < last) update(stopwatchRebase(stateRef.current, last, t));
-      last = t;
+      const [s, t] = read();
+      if (s !== stateRef.current) update(s);
       setNow(t);
     }, 100);
     return () => clearInterval(id);
@@ -141,15 +150,24 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
   useEffect(() => {
     // The same chat open in another tab: follow its pauses, laps and resets instead of overwriting them.
     const key = stopwatchKey(startedAt);
+    const adopt = () => {
+      const t = Date.now();
+      const saved = loadStopwatch(startedAt);
+      const { state: next, last } = stopwatchAdopt(stateRef.current, saved, lastRef.current, t);
+      lastRef.current = last;
+      stateRef.current = next;
+      // Re-anchored here after the clock went back: save it, so a reload keeps the time. An unchanged
+      // save from the other tab isn't written back, which would only echo it.
+      if (next !== saved) update(next);
+      else setState(next);
+      setNow(t);
+    };
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== key) return;
-      setState(loadStopwatch(startedAt));
-      setNow(Date.now());
+      if (e.key === key) adopt();
     };
     window.addEventListener('storage', onStorage);
     // A save from another tab may have landed between the first render and now.
-    setState(loadStopwatch(startedAt));
-    setNow(Date.now());
+    adopt();
     return () => window.removeEventListener('storage', onStorage);
   }, [startedAt]);
   const update = (next: StopwatchState) => {
@@ -169,14 +187,14 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
         {stopwatchFormat(elapsed)}
       </div>
       <div class="stopwatch-actions">
-        <button type="button" class="btn small primary" onClick={() => update(stopwatchToggle(state, Date.now()))}>
+        <button type="button" class="btn small primary" onClick={() => update(stopwatchToggle(...read()))}>
           {running ? 'Pause' : elapsed > 0 ? 'Resume' : 'Start'}
         </button>
         <button
           type="button"
           class="btn small"
           disabled={!running || full}
-          onClick={() => update(stopwatchLap(state, Date.now()))}
+          onClick={() => update(stopwatchLap(...read()))}
         >
           Lap
         </button>
