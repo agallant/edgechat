@@ -138,6 +138,8 @@ export function stopwatchRebase(s: StopwatchState, before: number, now: number):
  *
  * - The other tab re-anchored the run (a resume, or a re-anchor after the clock went back, which
  *   bumps `epoch`): its anchor is the baseline, so time it already banked isn't banked again.
+ *
+ * Either way the state returned may be re-anchored here, and is then new: the caller saves it.
  * - Otherwise (a lap, or a save from before the clock went back): re-anchor against this tab's own
  *   reading, so a clock set back that only this tab has seen is still banked.
  */
@@ -148,8 +150,10 @@ export function stopwatchAdopt(
   now: number,
 ): { state: StopwatchState; last: number } {
   if (next.since === null) return { state: next, last: now };
-  if (next.since !== prev.since || (next.epoch ?? 0) !== (prev.epoch ?? 0)) return { state: next, last: next.since };
-  return { state: stopwatchRebase(next, last, now), last: now };
+  // Re-anchored by the other tab: its anchor is the baseline. Rebasing against it at once banks a
+  // clock that is already behind it, and from then on this tab's own readings carry on.
+  const reanchored = next.since !== prev.since || (next.epoch ?? 0) !== (prev.epoch ?? 0);
+  return { state: stopwatchRebase(next, reanchored ? next.since : last, now), last: now };
 }
 
 /** Pause a running stopwatch, or carry on with a paused one. */

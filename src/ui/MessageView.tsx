@@ -152,10 +152,14 @@ function Stopwatch({ startedAt }: { startedAt: number }) {
     const key = stopwatchKey(startedAt);
     const adopt = () => {
       const t = Date.now();
-      const { state: next, last } = stopwatchAdopt(stateRef.current, loadStopwatch(startedAt), lastRef.current, t);
+      const saved = loadStopwatch(startedAt);
+      const { state: next, last } = stopwatchAdopt(stateRef.current, saved, lastRef.current, t);
       lastRef.current = last;
       stateRef.current = next;
-      setState(next);
+      // Re-anchored here after the clock went back: save it, so a reload keeps the time. An unchanged
+      // save from the other tab isn't written back, which would only echo it.
+      if (next !== saved) update(next);
+      else setState(next);
       setNow(t);
     };
     const onStorage = (e: StorageEvent) => {

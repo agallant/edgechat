@@ -186,6 +186,19 @@ describe('stopwatch', () => {
     expect(reset).toEqual({ state: stopwatchReset(), last: 9600 });
   });
 
+  it('banks a rollback already past the adopted anchor', () => {
+    const resumed = stopwatchToggle(stopwatchToggle(stopwatchStart(1000), 4000), 9000); // 3 s banked, running from 9 s
+    const b = stopwatchAdopt(stopwatchToggle(stopwatchStart(1000), 4000), resumed, 8000, 10_000);
+    expect(b.state).toBe(resumed); // nothing to re-anchor: kept as saved, so it isn't written back
+    expect(stopwatchElapsed(b.state, 10_000)).toBe(4000);
+    // The clock falls to 9.5 s before the next reading: the time shown doesn't drop.
+    expect(stopwatchElapsed(stopwatchRebase(b.state, b.last, 9500), 9500)).toBe(4000);
+    // And if it was already behind the anchor when adopted, that is banked at once.
+    const behind = stopwatchAdopt(stopwatchToggle(stopwatchStart(1000), 4000), resumed, 8000, 8500);
+    expect(behind.state).not.toBe(resumed);
+    expect(stopwatchElapsed(behind.state, 8500)).toBe(3000);
+  });
+
   it('keeps the rebase epoch when a state is saved and restored', () => {
     const s = stopwatchRebase(stopwatchStart(1000), 6000, 1000);
     expect(parseStopwatch(JSON.stringify(s))).toEqual(s);
