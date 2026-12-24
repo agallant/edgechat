@@ -167,7 +167,8 @@ Steps, each one or more PRs:
 5. **Notebook help**: suggest the next cell or explain an error, with a small coder model. A
    suggestion must parse, define no name another cell defines, and use only names that exist;
    it runs only when the person presses Run.
-6. **Import**: marimo `.py` (read with Python's own `ast`), `.ipynb`, Markdown and Marp files.
+6. **Import**: ~~marimo `.py` (read with Python's own `ast`) and `.ipynb`~~ (done: Open a file
+   on the Artifacts screen), Markdown and Marp files.
 7. **Spreadsheets**, starting without the model. ~~A grid with formulas, `.xlsx` and `.csv`~~
    (done): the grid and the formula engine (Excel's precedence and errors, SUM to VLOOKUP) are
    EdgeChat's own, as is `.xlsx` reading and writing: SheetJS's npm release is years old with

@@ -71,14 +71,15 @@ on it runs on your own device, even offline. Your chats never leave it.
   standalone web page, or PDF through the print dialog.
 - **Sheets**: a spreadsheet grid with formulas worked out as you type (`=SUM(B2:B9)`,
   `=IF(C2>100,"high","ok")`, COUNTIF, SUMIF, VLOOKUP, IFERROR and more, written as in Excel).
-  Tap a cell, then tap it again or start typing to edit it in the bar above. **Open CSV or
-  Excel** on the Artifacts screen imports a file as a new sheet; Export saves Excel (`.xlsx`,
+  Tap a cell, then tap it again or start typing to edit it in the bar above. **Open a file**
+  on the Artifacts screen imports a CSV or Excel file as a new sheet; Export saves Excel (`.xlsx`,
   formulas kept), CSV of the values, a web page or PDF.
 - **Notebooks**: Python cells that run on the device ([Pyodide](https://pyodide.org), Python
   3.14 and its standard library, about 13 MB the first time). They follow
   [marimo](https://marimo.io)'s rules: each name is defined in one cell, and running a cell runs
   the cells that use its names too, in order. Shift+Enter runs a cell; Stop restarts Python.
-  Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF.
+  Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF;
+  **Open a file** imports a marimo `.py` or a Jupyter `.ipynb` as a new notebook.
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
   continues your text from the cursor or drafts an outline from the title. With 1B or more, it
   also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in

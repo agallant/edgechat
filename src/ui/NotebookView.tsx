@@ -1,9 +1,20 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
-import { emptyNotebook, newCellId, parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
+import { emptyNotebook, fromIpynb, newCellId, parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
 import { affected, buildGraph } from '../notebook/graph';
 import type { CellResult } from '../notebook/protocol';
-import { analyzeCells, forgetNames, python, PYTHON_MB, PythonStopped, runCell, startPython, stopPython, type Analysis } from '../notebook/python';
+import {
+  analyzeCells,
+  forgetNames,
+  parseMarimo,
+  python,
+  PYTHON_MB,
+  PythonStopped,
+  runCell,
+  startPython,
+  stopPython,
+  type Analysis,
+} from '../notebook/python';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon, PlusIcon, TrashIcon } from './icons';
@@ -66,14 +77,7 @@ export function NotebookView({ id }: { id: string }) {
 
   const ensurePython = async (): Promise<boolean> => {
     if (python.value.kind === 'ready') return true;
-    if (localStorage.getItem(OK_KEY) !== '1') {
-      if (!confirm(`Notebooks run Python on this device (Pyodide, about ${PYTHON_MB} MB, downloaded once and then kept for offline use). Start Python?`)) return false;
-      try {
-        localStorage.setItem(OK_KEY, '1');
-      } catch {
-        // Asked again next time.
-      }
-    }
+    if (!confirmPython()) return false;
     try {
       await startPython();
       return true;
@@ -297,4 +301,28 @@ function notebookHtml(title: string, nb: Notebook): string {
     })
     .join('\n<hr>\n');
   return `<h1>${escapeHtml(title)}</h1>\n${cells}`;
+}
+
+/**
+ * A new notebook's contents from a marimo `.py` (read with Python's own parser, so Python starts)
+ * or a Jupyter `.ipynb` file.
+ */
+export async function notebookFromFile(file: File): Promise<string> {
+  const text = await file.text();
+  if (/\.ipynb$/i.test(file.name)) return serializeNotebook(fromIpynb(text));
+  if (!confirmPython()) throw new Error('Reading a marimo file needs Python, which wasn’t started.');
+  const cells = await parseMarimo(text);
+  return serializeNotebook({ cells: cells.map((code) => ({ id: newCellId(), code })) });
+}
+
+/** Ask once before the first Python download. */
+function confirmPython(): boolean {
+  if (localStorage.getItem(OK_KEY) === '1') return true;
+  if (!confirm(`Notebooks run Python on this device (Pyodide, about ${PYTHON_MB} MB, downloaded once and then kept for offline use). Start Python?`)) return false;
+  try {
+    localStorage.setItem(OK_KEY, '1');
+  } catch {
+    // Asked again next time.
+  }
+  return true;
 }
