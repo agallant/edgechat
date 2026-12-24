@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
+import { acceptFunction, fillDown, suggestFunctions } from '../sheets/fill';
 import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
 import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, parseCsv, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
 import { fromXlsx, toXlsx, valuesGrid } from '../sheets/xlsx';
@@ -114,6 +115,24 @@ export function SheetView({ id }: { id: string }) {
     ending.current = false;
   };
 
+  /** Fill the empty cells below the picked one: formulas moved, number series continued. */
+  const fill = () => {
+    const { grid: next, count } = fillDown(grid, at.c, at.r);
+    if (count) update(next);
+    else setMessage(raw.trim() ? 'Nothing to fill: the cell below isn’t empty.' : 'Pick a cell with something in it to fill down from.');
+  };
+  const functions = draft === null ? [] : suggestFunctions(draft);
+  const pickFunction = (name: string) => {
+    if (draft === null) return;
+    const text = acceptFunction(draft, name);
+    setDraft(text);
+    const input = bar.current;
+    if (input) {
+      input.value = text;
+      input.setSelectionRange(text.length, text.length);
+    }
+  };
+
   const exportAs = (kind: 'xlsx' | 'csv' | 'html' | 'pdf') => {
     const a = latest.current ?? doc;
     if (kind === 'xlsx') {
@@ -216,10 +235,45 @@ export function SheetView({ id }: { id: string }) {
             }
           }}
         />
+        <button
+          type="button"
+          class="sheet-fill"
+          aria-label={`Fill down from ${refName(at.c, at.r)}`}
+          title="Fill down"
+          // Keep the edit bar's focus decision to the bar: an edit is saved as it blurs.
+          onClick={fill}
+        >
+          Fill ↓
+        </button>
       </div>
-      <p class="sheet-value hint" aria-live="polite">
-        {raw.startsWith('=') && draft === null ? `= ${display(v)}` : ' '}
-      </p>
+      {functions.length ? (
+        <div class="sheet-functions" role="group" aria-label="Functions">
+          {functions.map((f) => (
+            <button
+              type="button"
+              key={f}
+              // Down, not click: the bar keeps the focus (and the edit) while a function is picked.
+              onPointerDown={(e) => {
+                e.preventDefault();
+                pickFunction(f);
+              }}
+              onClick={(e) => {
+                // Keyboard activation (no pointer down first).
+                if (e.detail === 0) {
+                  pickFunction(f);
+                  bar.current?.focus();
+                }
+              }}
+            >
+              {f}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p class="sheet-value hint" aria-live="polite">
+          {raw.startsWith('=') && draft === null ? `= ${display(v)}` : ' '}
+        </p>
+      )}
       <div class="page-body sheet-body">
         <div class="sheet-scroll">
           <table

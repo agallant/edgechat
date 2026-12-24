@@ -676,6 +676,11 @@ function vlookup(args: Arg[]): Value {
 }
 
 /** Cells a formula reads, as names ("A1", "B2:B9"), for showing what a cell depends on. */
+/** The functions formulas can use, in alphabetical order. */
+export function functionNames(): string[] {
+  return Object.keys(FUNCTIONS).sort();
+}
+
 export function references(src: string): string[] {
   try {
     const out: string[] = [];

@@ -2442,6 +2442,36 @@ a {
   overflow: hidden;
 }
 
+.sheet-fill {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.sheet-functions {
+  display: flex;
+  gap: 6px;
+  margin: 4px 12px 0;
+  overflow-x: auto;
+}
+
+.sheet-functions button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-soft);
+  color: inherit;
+  font: 0.85rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 .sheet-value {
   margin: 4px 12px 0;
   min-height: 1.2em;
