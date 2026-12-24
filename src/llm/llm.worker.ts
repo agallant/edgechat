@@ -6,6 +6,10 @@
  */
 import {
   AutoModelForCausalLM,
+  AutoModelForVision2Seq,
+  AutoProcessor,
+  RawImage,
+  type Processor,
   AutoTokenizer,
   InterruptableStoppingCriteria,
   TextStreamer,
@@ -337,6 +341,64 @@ async function transcribe(req: Extract<WorkerRequest, { type: 'transcribe' }>): 
   }
 }
 
+let vision: { model: string; run: Promise<{ processor: Processor; model: PreTrainedModel }> } | null = null;
+
+/**
+ * Answer a question about a photo with a small vision model (SmolVLM), on the CPU, in a worker
+ * instance of its own. Its files (about 180 MB) download once. The page stops an answer by
+ * ending the worker.
+ */
+async function look(req: Extract<WorkerRequest, { type: 'look' }>): Promise<void> {
+  try {
+    if (!vision || vision.model !== req.model) {
+      useLocalRuntime(req.ortBase, req.plainWasm);
+      const files = new Map<string, { loaded: number; total: number }>();
+      const progress_callback = (info: { status: string; file?: string; loaded?: number; total?: number }) => {
+        if (info.status !== 'progress' || !info.file) return;
+        files.set(info.file, { loaded: info.loaded ?? 0, total: info.total ?? 0 });
+        let loaded = 0;
+        let total = 0;
+        for (const f of files.values()) {
+          loaded += f.loaded;
+          total += f.total;
+        }
+        post({ type: 'look-progress', id: req.id, loaded, total });
+      };
+      const run = Promise.all([
+        AutoProcessor.from_pretrained(req.model, { progress_callback }),
+        AutoModelForVision2Seq.from_pretrained(req.model, {
+          dtype: { embed_tokens: 'q8', vision_encoder: 'q4', decoder_model_merged: 'q4' },
+          device: 'wasm',
+          progress_callback,
+        }),
+      ]).then(([processor, model]) => ({ processor, model }));
+      vision = { model: req.model, run };
+      run.catch(() => {
+        if (vision?.run === run) vision = null;
+      });
+    }
+    const { processor, model: vlm } = await vision.run;
+    const image = await RawImage.fromBlob(req.image);
+    const messages = [{ role: 'user', content: [{ type: 'image' }, { type: 'text', text: req.question }] }];
+    const prompt = processor.apply_chat_template(messages as never, { add_generation_prompt: true }) as string;
+    const inputs = await processor(prompt, [image], { do_image_splitting: false });
+    const started = performance.now();
+    let tokens = 0;
+    const streamer = new TextStreamer(processor.tokenizer!, {
+      skip_prompt: true,
+      skip_special_tokens: true,
+      callback_function: (text: string) => {
+        tokens++;
+        if (text) post({ type: 'look-token', id: req.id, text });
+      },
+    });
+    await vlm.generate({ ...inputs, max_new_tokens: req.maxTokens, do_sample: false, repetition_penalty: 1.1, streamer });
+    post({ type: 'looked', id: req.id, tokens, seconds: (performance.now() - started) / 1000 });
+  } catch (err) {
+    post({ type: 'look-error', id: req.id, message: errorMessage(err) });
+  }
+}
+
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   return typeof err === 'string' ? err : 'Unknown error';
@@ -359,6 +421,7 @@ self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
       else if (req.type === 'unload') await dispose();
       else if (req.type === 'embed') await embed(req);
       else if (req.type === 'transcribe') await transcribe(req);
+      else if (req.type === 'look') await look(req);
     })
     // One failed request must not stop the ones after it.
     .catch((err: unknown) => {
@@ -366,6 +429,7 @@ self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
       else if (req.type === 'generate') post({ type: 'generate-error', id: req.id, message: errorMessage(err) });
       else if (req.type === 'embed') post({ type: 'embed-error', id: req.id, message: errorMessage(err) });
       else if (req.type === 'transcribe') post({ type: 'transcribe-error', id: req.id, message: errorMessage(err) });
+      else if (req.type === 'look') post({ type: 'look-error', id: req.id, message: errorMessage(err) });
     });
 });
 

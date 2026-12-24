@@ -257,12 +257,12 @@ export function ChatView() {
           disabled={false}
           busy={generating.value || !!live}
           placeholder={placeholder}
-          onSend={(t) => {
-            if (isHelpCommand(t)) return go('help');
+          onSend={(t, image) => {
+            if (!image && isHelpCommand(t)) return go('help');
             stick.current = true;
             const fresh = !convo;
             // "/weather Lisbon" is sent, and shown, as the question it stands for.
-            void send(expandSlash(t));
+            void send(image ? t : expandSlash(t), image);
             // send() names a new chat at once; the voice input already going belongs to it.
             if (fresh) born.current = activeId.value;
           }}
