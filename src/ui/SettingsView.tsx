@@ -25,6 +25,7 @@ const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
   },
   { key: 'currency', name: 'Exchange rates', detail: 'Sends the two currency codes to Frankfurter (ECB rates).' },
   { key: 'dictionary', name: 'Definitions', detail: 'Sends the word to the Free Dictionary API.' },
+  { key: 'holidays', name: 'Public holidays', detail: 'Sends the country code and year to Nager.Date.' },
   {
     key: 'wikipedia',
     name: 'Wikipedia for factual questions',

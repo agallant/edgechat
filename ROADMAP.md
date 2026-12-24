@@ -93,7 +93,8 @@ Settings.
 
 **Online, keyless**
 
-- Public holidays by country and year (Nager.Date).
+- Public holidays by country and year (done: "public holidays in Japan 2027", "next bank holiday",
+  "is tomorrow a holiday in France", from Nager.Date).
 - Country facts: capital, population, currency, languages (REST Countries).
 - Structured facts from Wikidata ("population of France", "height of Everest"), which the model
   can't misread.
@@ -190,6 +191,24 @@ and to be accurate or say plainly when it may not be.
 - **A task per artifact** as each lands: slides (a slide's bullets and notes), notebooks (code
   for the cells that exist) and spreadsheets (formulas over real cells) each get their own
   `{task}` sentence.
-- **The offline library** in `{resources}` once ZIM files can be added (milestone 2).
+- ~~The offline library in `{resources}`~~ (done): offline collections on the device are named
+  first among the sources.
 - **Check it per model on real devices**, and tweak the wording for one model only where it
   misreads the shared prompt (repeating it, or answering it instead of the user).
+
+## 7. Beyond typing, and finding things again
+
+Ideas that came after the first plan, in the order they're expected to land.
+
+1. **Search across chats**: find an old answer by a word in it, from the chat list, on the
+   device.
+2. **Pinned chats and folders**, so a long list stays usable: pin a chat to the top, and file
+   chats in folders that are kept in the backup file.
+3. **Voice input**: talk instead of typing, with a small speech-to-text model (Whisper, about
+   40–75 MB) downloaded like the chat models and run in a worker, so it works offline and
+   nothing leaves the device. Recording needs a tap (and the microphone permission); the
+   transcript lands in the message box to check before sending. The browser's own speech
+   recognition sends audio to a server on most browsers, so it isn't used.
+4. **Ask about a photo**: a small vision-language model for "what's in this picture?" or "read
+   this receipt", offered only on devices with the memory for it, with the photo kept on the
+   device.

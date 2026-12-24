@@ -136,12 +136,13 @@ export const HELP: HelpSection[] = [
   },
   {
     title: 'Online lookups',
-    note: 'Only the place, word or search phrase is sent, never your chat. Each can be turned off in Settings → Smart answers.',
+    note: 'Only the place, country, word or search phrase is sent, never your chat. Each can be turned off in Settings → Smart answers.',
     commands: [
       c('weather', 'Weather', 'weather in ', 'weather', 'weather', 'weather in Lisbon', 'will it rain tomorrow'),
       c('air', 'Air quality', 'air quality in ', 'weather', 'weather', 'air quality in Delhi'),
       c('sun', 'Sunrise and sunset', 'sunrise in ', 'sky', ['offline', 'weather'], 'sunrise in Paris', 'sunset in Tokyo'),
       c('rate', 'Exchange rates', 'convert ', 'currency', 'currency', '100 USD to EUR'),
+      c('holidays', 'Public holidays', 'public holidays in ', 'holidays', 'holidays', 'public holidays in Japan', 'next bank holiday in the UK'),
       c('define', 'Definitions', 'define ', 'dictionary', 'dictionary', 'define serendipity'),
       c('wiki', 'Facts from Wikipedia', 'who was ', 'wikipedia', 'wikipedia', 'who was Ada Lovelace', 'what is photosynthesis'),
     ],

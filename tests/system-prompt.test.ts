@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { buildRequest, WRITING_RULES, type WriteContext } from '../src/artifacts/suggest';
 import { systemPromptFor, systemRoom } from '../src/chat/active-prompt';
 import { DEFAULT_SYSTEM_PROMPT, PREVIOUS_DEFAULTS, renderSystemPrompt, type PromptEnv } from '../src/chat/system-prompt';
-import { DEFAULT_TOOLS } from '../src/onebox/router';
+import { DEFAULT_TOOLS, type ToolSettings } from '../src/onebox/router';
 import { DEFAULTS, parseSettings, settings } from '../src/settings';
 import { collections } from '../src/zim/collections';
 
 const date = new Date(2026, 11, 10);
 const env = (over: Partial<PromptEnv> = {}): PromptEnv => ({ task: 'chat', tools: { ...DEFAULT_TOOLS }, date, ...over });
-const allOff = { offline: false, weather: false, currency: false, dictionary: false, wikipedia: false, notes: false };
+const allOff = Object.fromEntries(Object.keys(DEFAULT_TOOLS).map((k) => [k, false])) as unknown as ToolSettings;
 
 describe('renderSystemPrompt', () => {
   it('fills in the date, the task and what the app provides', () => {
@@ -18,7 +18,7 @@ describe('renderSystemPrompt', () => {
     expect(p).toContain('Help with questions');
     expect(p).toContain('passages from Wikipedia and the user’s notes');
     expect(p).toContain('cite them like [1]');
-    expect(p).toContain('The app answers maths, unit conversions and dates, weather, exchange rates and word definitions by itself.');
+    expect(p).toContain('The app answers maths, unit conversions and dates, weather, exchange rates, word definitions and public holidays by itself.');
     expect(p).toContain('can’t browse the web');
     expect(p).toMatch(/say so plainly/);
     expect(p).not.toMatch(/\n{3,}/);
