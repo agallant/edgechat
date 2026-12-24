@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { artifacts, artifactsError, createDoc, getArtifact, loadArtifacts } from '../artifacts/artifacts';
 import { newSlidesContent, splitFrontMatter, stripComments } from '../artifacts/slides';
 import { excerpt, type Artifact, type ArtifactKind } from '../artifacts/store';
 import { DocView } from './DocView';
-import { DocIcon, PlusIcon, SlidesIcon } from './icons';
+import { DocIcon, PlusIcon, SheetIcon, SlidesIcon, UploadIcon } from './icons';
+import { SheetView, sheetFromFile } from './SheetView';
 import { SlidesView } from './SlidesView';
 import { openArtifact, openArtifactId, stillHere } from './nav';
 import { Page } from './Page';
@@ -40,26 +41,51 @@ function OpenArtifact({ id }: { id: string }) {
   const k = listed ?? kind;
   if (k === undefined) return <div class="page" />;
   // A missing artifact shows the document editor's "not found" page.
-  return k === 'slides' ? <SlidesView id={id} /> : <DocView id={id} />;
+  return k === 'slides' ? <SlidesView id={id} /> : k === 'sheet' ? <SheetView id={id} /> : <DocView id={id} />;
 }
 
 /** A line of the artifact for the list: the first text, without Markdown or Marp directives. */
 function preview(a: Artifact): string {
+  if (a.kind === 'sheet') return excerpt(a.content.split('\n', 3).join(' · ').replace(/,+/g, ', '));
   if (a.kind !== 'slides') return excerpt(a.content);
   return excerpt(stripComments(splitFrontMatter(a.content).body));
 }
 
 function ArtifactList() {
   const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const picker = useRef<HTMLInputElement>(null);
   useEffect(() => {
     void loadArtifacts();
   }, []);
+
+  const importSheet = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (picker.current) picker.current.value = '';
+    if (!file) return;
+    setError('');
+    setNote('');
+    const here = stillHere();
+    try {
+      const { title, content, cut } = await sheetFromFile(file);
+      const a = await createDoc(title, content, 'sheet');
+      if (cut) setNote('The file was larger than a sheet here holds, so only its first part was imported.');
+      if (here() && !cut) openArtifact(a.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That file couldn’t be read.');
+    }
+  };
 
   const create = async (kind: ArtifactKind) => {
     setError('');
     const here = stillHere();
     try {
-      const a = kind === 'slides' ? await createDoc('Untitled slides', newSlidesContent('Title'), 'slides') : await createDoc();
+      const a =
+        kind === 'slides'
+          ? await createDoc('Untitled slides', newSlidesContent('Title'), 'slides')
+          : kind === 'sheet'
+            ? await createDoc('Untitled sheet', '', 'sheet')
+            : await createDoc();
       if (here()) openArtifact(a.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create it.');
@@ -70,8 +96,8 @@ function ArtifactList() {
   return (
     <Page title="Artifacts">
       <p class="hint">
-        Documents and slides you make here are saved on this device as you type, work offline, and export to Markdown,
-        HTML or PDF. They’re in the backup file from Settings too.
+        Documents, slides and sheets you make here are saved on this device as you type, work offline, and export
+        (Markdown, Excel, CSV, HTML or PDF). They’re in the backup file from Settings too.
       </p>
       <div class="row-actions">
         <button type="button" class="btn primary" onClick={() => void create('doc')}>
@@ -80,7 +106,25 @@ function ArtifactList() {
         <button type="button" class="btn" onClick={() => void create('slides')}>
           <PlusIcon size={18} /> New slides
         </button>
+        <button type="button" class="btn" onClick={() => void create('sheet')}>
+          <PlusIcon size={18} /> New sheet
+        </button>
+        <button type="button" class="btn" onClick={() => picker.current?.click()}>
+          <UploadIcon size={18} /> Open CSV or Excel
+        </button>
+        <input
+          ref={picker}
+          type="file"
+          accept=".csv,.tsv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          hidden
+          onChange={(e) => void importSheet(e.currentTarget.files)}
+        />
       </div>
+      {note && (
+        <p class="hint" role="status">
+          {note}
+        </p>
+      )}
       {(error || artifactsError.value) && (
         <p class="msg-error" role="alert">
           {error || artifactsError.value}
@@ -91,15 +135,15 @@ function ArtifactList() {
           Your artifacts <span class="count">{list.length || ''}</span>
         </h2>
         {list.length === 0 ? (
-          <p class="hint">Nothing yet. Start a document or slides above.</p>
+          <p class="hint">Nothing yet. Start a document, slides or a sheet above.</p>
         ) : (
           <ul class="artifact-list">
             {list.map((a) => (
               <li key={a.id}>
                 <button type="button" class="artifact-link" onClick={() => openArtifact(a.id)}>
                   <span class="note-title">
-                    {a.kind === 'slides' ? <SlidesIcon size={16} /> : <DocIcon size={16} />}
-                    <span class="sr-only">{a.kind === 'slides' ? 'Slides: ' : 'Document: '}</span>
+                    {a.kind === 'slides' ? <SlidesIcon size={16} /> : a.kind === 'sheet' ? <SheetIcon size={16} /> : <DocIcon size={16} />}
+                    <span class="sr-only">{a.kind === 'slides' ? 'Slides: ' : a.kind === 'sheet' ? 'Sheet: ' : 'Document: '}</span>
                     {a.title}
                   </span>
                   <span class="note-meta">

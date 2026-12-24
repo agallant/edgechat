@@ -171,11 +171,13 @@ Steps, each one or more PRs:
    suggestion must parse, define no name another cell defines, and use only names that exist;
    it runs only when the person presses Run.
 6. **Import**: marimo `.py` (read with Python's own `ast`), `.ipynb`, Markdown and Marp files.
-7. **Spreadsheets**, starting without the model: a grid (Fortune-sheet or jspreadsheet CE),
-   formulas, fill by example, function-name autocomplete. Export and import `.xlsx` and `.csv`
-   (SheetJS). Univer is impressive, but its `.xlsx` exchange needs its server, and HyperFormula
-   is GPL or paid: check both before choosing. Model help comes last and is narrow: "explain
-   this formula", and "write a formula from a description" shown with its result on sample rows.
+7. **Spreadsheets**, starting without the model. ~~A grid with formulas, `.xlsx` and `.csv`~~
+   (done): the grid and the formula engine (Excel's precedence and errors, SUM to VLOOKUP) are
+   EdgeChat's own, as is `.xlsx` reading and writing: SheetJS's npm release is years old with
+   open advisories, Univer's `.xlsx` exchange needs its server, and HyperFormula is GPL or paid.
+   Still to do: fill by example, function-name autocomplete, several sheets in a file, number
+   formats. Model help comes last and is narrow: "explain this formula", and "write a formula
+   from a description" shown with its result on sample rows.
 
 Collaboration here means the person working with the model. Several people editing together
 would need at least a signalling server, which this app doesn't have; sharing works by exporting
