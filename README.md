@@ -80,6 +80,10 @@ on it runs on your own device, even offline. Your chats never leave it.
   the cells that use its names too, in order. Shift+Enter runs a cell; Stop restarts Python.
   Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF;
   **Open a file** imports a marimo `.py` or a Jupyter `.ipynb` as a new notebook.
+  With a model of 1B parameters or more loaded, **Write** on a cell turns a comment such as
+  `# squares of 1..n` into code. It's a preview you accept, checked with Python's own parser
+  when Python is running, and it never redefines a name another cell owns. Nothing runs until
+  you run the cell.
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
   continues your text from the cursor or drafts an outline from the title. With 1B or more, it
   also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in

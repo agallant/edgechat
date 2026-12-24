@@ -164,9 +164,9 @@ Steps, each one or more PRs:
    outputs, HTML and PDF. Still to do: packages (numpy, pandas: Pyodide's CDN, with a PEP 723
    header in the export), rich outputs (tables, charts), and measuring memory on an iPhone with
    a model loaded.
-5. **Notebook help**: suggest the next cell or explain an error, with a small coder model. A
-   suggestion must parse, define no name another cell defines, and use only names that exist;
-   it runs only when the person presses Run.
+5. **Notebook help**: ~~write a cell's code from its comment~~ (done: **Write**, with the loaded
+   model; a suggestion must parse and define no name another cell defines, and runs only when
+   the person presses Run). Next: explain an error, and check that it uses only names that exist.
 6. **Import**: ~~marimo `.py` (read with Python's own `ast`) and `.ipynb`~~ (done: Open a file
    on the Artifacts screen), Markdown and Marp files.
 7. **Spreadsheets**, starting without the model. ~~A grid with formulas, `.xlsx` and `.csv`~~

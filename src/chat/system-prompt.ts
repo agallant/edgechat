@@ -13,7 +13,7 @@
  */
 import type { ToolSettings } from '../onebox/router';
 
-export type PromptTask = 'chat' | 'writing';
+export type PromptTask = 'chat' | 'writing' | 'notebook';
 
 export interface PromptEnv {
   task: PromptTask;
@@ -45,11 +45,14 @@ const TASK: Record<PromptTask, string> = {
   // adding what the person didn't give.
   writing:
     'Right now you are helping the user write a document in Markdown. Keep to what they’ve written: don’t invent facts, names or numbers.',
+  notebook:
+    'Right now you are helping the user write Python in a notebook, where each name is defined in one cell only. Write plain, correct code that does what the cell asks.',
 };
 
 const TASK_TINY: Record<PromptTask, string> = {
   chat: 'Answer clearly and briefly.',
   writing: 'Right now you are helping the user write a document.',
+  notebook: 'Right now you are helping the user write Python.',
 };
 
 /** Fill in the placeholders of `template` for `env`. Unknown `{words}` are left as they are. */
@@ -89,7 +92,7 @@ function trimLineEnds(text: string): string {
 function resources(env: PromptEnv): string {
   const offline = 'You can’t browse the web or see live information, so don’t guess at it.';
   // Writing help gives the model only the document: sources and tools don't apply there.
-  if (env.task === 'writing') return env.tiny ? '' : offline;
+  if (env.task !== 'chat') return env.tiny ? '' : offline;
   const t = env.tools;
   const sources = [
     env.knowledge && 'offline collections on this device',

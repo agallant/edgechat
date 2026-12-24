@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { canSuggest, checkCode, cleanCode, codeRequest, mergeWithCell, roughDefs } from '../src/notebook/assist';
+import { renderSystemPrompt, DEFAULT_SYSTEM_PROMPT } from '../src/chat/system-prompt';
+
+describe('notebook help', () => {
+  it('asks for the cell with the names other cells define, newest cells first when cut', () => {
+    const req = codeRequest({ cell: '# squares of 1..10', defined: ['n', 'data'], others: ['n = 10', 'data = [1, 2]'] }, 4000);
+    expect(req.turns[0]!.content).toMatch(/Python code only/);
+    const ask = req.turns[1]!.content;
+    expect(ask).toMatch(/don't assign, import or define any of them again: n, data/);
+    expect(ask).toMatch(/n = 10\n\ndata = \[1, 2\]/);
+    expect(ask).toMatch(/# squares of 1\.\.10/);
+    const tight = codeRequest({ cell: '# x', defined: [], others: ['a = 1'.repeat(200), 'b = 2'] }, 300);
+    expect(tight.turns[1]!.content).toMatch(/b = 2/);
+    expect(tight.turns[1]!.content).not.toMatch(/a = 1a = 1/);
+    expect(canSuggest('  ')).toBe(false);
+  });
+
+  it('takes the code out of a chatty reply', () => {
+    expect(cleanCode('Sure! Here is the code:\n```python\nx = [i * i for i in range(1, 11)]\nx\n```\nThis makes a list.')).toBe(
+      'x = [i * i for i in range(1, 11)]\nx',
+    );
+    expect(cleanCode('<think>hmm</think>\nHere is the code:\ntotal = sum(data)\ntotal')).toBe('total = sum(data)\ntotal');
+  });
+
+  it('checks the code: something to run, valid, and no name taken by another cell', () => {
+    expect(checkCode('# only a comment', [])).toEqual({ ok: false, reason: 'no code' });
+    expect(checkCode('x = 1', ['x'], { defs: ['x'] })).toEqual({ ok: false, reason: 'redefines x' });
+    expect(checkCode('x = (', [], { defs: [], error: 'SyntaxError: x' })).toEqual({ ok: false, reason: 'SyntaxError: x' });
+    expect(checkCode('y = n * 2\ny', ['n'], { defs: ['y'] })).toEqual({ ok: true, code: 'y = n * 2\ny' });
+    expect(checkCode('<|im_start|>assistant\nx = 1', []).ok).toBe(false);
+  });
+
+  it('keeps the person’s comments when the model drops them', () => {
+    expect(mergeWithCell('# squares\n', 'sq = [1, 4]')).toBe('# squares\nsq = [1, 4]');
+    expect(mergeWithCell('# squares', '# squares\nsq = [1, 4]')).toBe('# squares\nsq = [1, 4]');
+    expect(mergeWithCell('x = ', 'x = 1')).toBe('x = 1');
+  });
+
+  it('reads the names a cell defines without Python', () => {
+    expect(
+      roughDefs('import math, numpy as np\nfrom os import path, sep as s\nx, y = 1, 2\ntotal += 1\ndef f():\n    inner = 1\nclass C: pass\nfor i, j in z:\n    pass\n_private = 1\nif x == 1: pass'),
+    ).toEqual(['math', 'np', 'path', 's', 'x', 'y', 'total', 'f', 'C', 'i', 'j']);
+  });
+
+  it('tells the model it is writing notebook Python', () => {
+    const env = { task: 'notebook' as const, tools: {} as never, date: new Date(2026, 0, 1) };
+    expect(renderSystemPrompt('{task}', env)).toMatch(/Python in a notebook/);
+    expect(renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env)).not.toMatch(/Wikipedia/);
+  });
+});

@@ -15,10 +15,23 @@ import {
   stopPython,
   type Analysis,
 } from '../notebook/python';
+import { canSuggest, roughDefs } from '../notebook/assist';
+import { cancelCodeSuggestion, suggestCode } from '../notebook/code-help';
+import { paramsB } from '../llm/catalog';
+import { engine, generating, loadedModel } from '../llm/engine';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
-import { BackIcon, PlusIcon, TrashIcon } from './icons';
+import { BackIcon, PlusIcon, SparkIcon, TrashIcon } from './icons';
+import { Markdown } from './Markdown';
 import { closeArtifact } from './nav';
+
+/** Code from the model needs a model that can write it: about a billion parameters. */
+const CODE_MIN_PARAMS = 1;
+
+type CodeHelp =
+  | { id: string; kind: 'working' }
+  | { id: string; kind: 'preview'; code: string; from: string }
+  | { id: string; kind: 'note'; text: string };
 
 const OK_KEY = 'edgechat:python-ok';
 
@@ -40,6 +53,11 @@ export function NotebookView({ id }: { id: string }) {
   const busy = useRef(false);
   /** The latest notebook, so results arriving one by one don't overwrite each other. */
   const current = useRef<Notebook>({ cells: [] });
+  const [help, setHelp] = useState<CodeHelp | null>(null);
+  const params = paramsB(loadedModel.value?.params);
+  const canHelp = engine.value.kind === 'ready' && params >= CODE_MIN_PARAMS;
+  // Leaving the notebook stops code being written for it.
+  useEffect(() => () => cancelCodeSuggestion(), []);
   if (nb) current.current = nb;
 
   useEffect(() => {
@@ -140,6 +158,34 @@ export function NotebookView({ id }: { id: string }) {
     }
   };
 
+  /** Notebook help for one cell: the model writes its code, shown as a preview to accept. */
+  const askCode = async (id: string) => {
+    const cells = current.current?.cells ?? [];
+    const cell = cells.find((c) => c.id === id);
+    if (!cell) return;
+    const others = cells.filter((c) => c.id !== id);
+    setHelp({ id, kind: 'working' });
+    try {
+      const r = await suggestCode({ cell: cell.code, defined: others.flatMap((c) => roughDefs(c.code)), others: others.map((c) => c.code) });
+      setHelp((h) => {
+        if (h?.id !== id || h.kind !== 'working') return h;
+        if (r.kind === 'cancelled') return null;
+        if (r.kind === 'busy') return { id, kind: 'note', text: 'The model is answering in the chat. Try again when it’s done.' };
+        if (r.kind === 'none') return { id, kind: 'note', text: `No good suggestion this time${r.reason ? ` (${r.reason})` : ''}. Try again, or say more in a comment.` };
+        const now = current.current?.cells.find((c) => c.id === id)?.code;
+        return now === cell.code ? { id, kind: 'preview', code: r.code, from: cell.code } : { id, kind: 'note', text: 'The cell changed while the code was being written. Ask again.' };
+      });
+    } catch (err) {
+      setHelp({ id, kind: 'note', text: err instanceof Error ? err.message : 'The model stopped unexpectedly.' });
+    }
+  };
+  const acceptCode = (h: { id: string; code: string; from: string }) => {
+    const now = current.current?.cells.find((c) => c.id === h.id)?.code;
+    if (now !== h.from) return setHelp({ id: h.id, kind: 'note', text: 'The cell changed, so the suggestion was dropped. Ask again.' });
+    patchCell(h.id, { code: h.code });
+    setHelp(null);
+  };
+
   const addCell = (after: number) => {
     const cells = [...current.current.cells];
     const cell = { id: newCellId(), code: '' };
@@ -236,6 +282,18 @@ export function NotebookView({ id }: { id: string }) {
                 <button type="button" class="btn small" disabled={!!running} onClick={() => void run([c.id])} aria-label={`Run cell ${i + 1}`}>
                   ▶ Run
                 </button>
+                {canHelp && (
+                  <button
+                    type="button"
+                    class="btn small"
+                    disabled={!canSuggest(c.code) || help?.kind === 'working' || generating.value}
+                    title={canSuggest(c.code) ? undefined : 'Write a comment saying what the cell should do first'}
+                    onClick={() => void askCode(c.id)}
+                    aria-label={`Write the code for cell ${i + 1}`}
+                  >
+                    <SparkIcon /> Write
+                  </button>
+                )}
                 <button type="button" class="icon-btn small" disabled={!!running} onClick={() => deleteCell(c.id)} aria-label={`Delete cell ${i + 1}`}>
                   <TrashIcon size={16} />
                 </button>
@@ -267,6 +325,42 @@ export function NotebookView({ id }: { id: string }) {
                   }
                 }}
               />
+              {help?.id === c.id && (
+                <div
+                  class={`write-help-panel cell-help${help.kind === 'preview' ? ' preview' : ''}`}
+                  role={help.kind === 'preview' ? 'region' : 'status'}
+                  aria-label={help.kind === 'preview' ? 'Suggested code' : undefined}
+                >
+                  {help.kind === 'working' && (
+                    <>
+                      <span>Writing code…</span>
+                      <button type="button" class="btn small" onClick={() => (cancelCodeSuggestion(), setHelp(null))}>
+                        Stop
+                      </button>
+                    </>
+                  )}
+                  {help.kind === 'note' && <span class="hint">{help.text}</span>}
+                  {help.kind === 'preview' && (
+                    <>
+                      <p class="write-help-label">Suggested code: check it, then run the cell</p>
+                      <div class="write-help-text md">
+                        <Markdown text={'```python\n' + help.code + '\n```'} />
+                      </div>
+                      <div class="row">
+                        <button type="button" class="btn small primary" onClick={() => acceptCode(help)}>
+                          Accept
+                        </button>
+                        <button type="button" class="btn small" onClick={() => void askCode(c.id)}>
+                          Try again
+                        </button>
+                        <button type="button" class="btn small" onClick={() => setHelp(null)}>
+                          Dismiss
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
               <CellOutput result={c.result} blocked={blocked[c.id]} />
               <button type="button" class="link-btn add-cell" onClick={() => addCell(i)}>
                 <PlusIcon size={14} /> Cell
