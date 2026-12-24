@@ -104,8 +104,10 @@ Settings.
 - Air quality (done: "air quality in Delhi", part of Weather, from Open-Meteo's CAMS data) and
   marine forecasts (done: "waves in Biarritz", "sea temperature in Nice", part of Weather).
 - Recent earthquakes (done: "recent earthquakes", "earthquakes near Tokyo", from the USGS).
-- Books by title or author (Open Library); paper metadata by DOI (Crossref).
-- Cryptocurrency prices (CoinGecko's free tier, if its limits allow).
+- Books by title or author (done: "books by Ursula K. Le Guin", "book Dune", "look up ISBN …",
+  from Open Library); paper metadata by DOI with a citation (done: "doi 10.1038/nature14539",
+  from Crossref).
+- Cryptocurrency prices (done: "bitcoin price", "0.5 eth in eur", from CoinGecko's free tier).
 
 Each candidate is checked before it's built: browser access (CORS), rate limits, terms of use,
 and whether it's reliable enough to show as a fact.

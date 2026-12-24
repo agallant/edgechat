@@ -30,6 +30,8 @@ import { detectConversion, type Conversion } from './units';
 import { detectAir, getAir, type AirIntent } from './air';
 import { detectMarine, getMarine, type MarineIntent } from './marine';
 import { detectQuakes, getQuakes, type QuakeIntent } from './quakes';
+import { detectBook, getBook, type BookIntent } from './books';
+import { detectCrypto, getCrypto, type CryptoIntent } from './crypto';
 import { detectFact, getFact, type FactIntent } from './facts';
 import { detectHolidays, getHolidays, type HolidayIntent } from './holidays';
 import { detectWeather, geocode, getWeather, type WeatherIntent } from './weather';
@@ -46,6 +48,10 @@ export interface ToolSettings {
   holidays: boolean;
   /** Recent earthquakes, from the USGS. */
   earthquakes: boolean;
+  /** Books from Open Library, and papers by DOI from Crossref. */
+  books: boolean;
+  /** Cryptocurrency prices, from CoinGecko. */
+  crypto: boolean;
   /** Facts such as populations, capitals and heights, from Wikidata. */
   wikidata: boolean;
   wikipedia: boolean;
@@ -60,6 +66,8 @@ export const DEFAULT_TOOLS: ToolSettings = {
   dictionary: true,
   holidays: true,
   earthquakes: true,
+  books: true,
+  crypto: true,
   wikidata: true,
   wikipedia: true,
   notes: true,
@@ -86,6 +94,8 @@ export type Route =
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
   | { tool: 'holidays'; intent: HolidayIntent }
+  | { tool: 'books'; intent: BookIntent }
+  | { tool: 'crypto'; intent: CryptoIntent }
   /** Places are found on Open-Meteo, so only with Weather on. */
   | { tool: 'quakes'; intent: QuakeIntent; lookup: boolean }
   /** With the lookup to make instead when Wikidata has no value. */
@@ -134,6 +144,10 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     const conversion = detectConversion(text);
     if (conversion) return { tool: 'units', conversion };
   }
+  if (tools.crypto) {
+    const crypto = detectCrypto(text);
+    if (crypto) return { tool: 'crypto', intent: crypto };
+  }
   if (tools.currency) {
     const currency = detectCurrency(text);
     if (currency) return { tool: 'currency', intent: currency };
@@ -154,6 +168,10 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     const quakes = detectQuakes(text);
     if (quakes) return { tool: 'quakes', intent: quakes, lookup: tools.weather };
   }
+  if (tools.books) {
+    const book = detectBook(text);
+    if (book) return { tool: 'books', intent: book };
+  }
   if (tools.holidays) {
     const holidays = detectHolidays(text, now);
     if (holidays) return { tool: 'holidays', intent: holidays };
@@ -171,6 +189,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
   // A request for a tool that is switched off goes to the model, not to a Wikipedia search.
   if (!tools.weather && (detectWeather(text) || detectAir(text) || detectMarine(text))) return null;
   if (!tools.earthquakes && detectQuakes(text)) return null;
+  if (!tools.crypto && detectCrypto(text)) return null;
+  if (!tools.books && detectBook(text)?.kind === 'doi') return null;
   if (!tools.currency && detectCurrency(text)) return null;
   if (!tools.dictionary && detectDefine(text)) return null;
   if (!tools.holidays && detectHolidays(text, now)) return null;
@@ -203,6 +223,8 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   dictionary: 'Dictionary',
   holidays: 'Public holidays',
   quakes: 'Earthquakes',
+  books: 'Books & papers',
+  crypto: 'Crypto prices',
   facts: 'Wikidata',
   wikipedia: 'Wikipedia',
   knowledge: 'Offline knowledge',
@@ -257,6 +279,10 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return getFact(r.intent, now);
     case 'quakes':
       return getQuakes(r.intent, r.lookup, now);
+    case 'books':
+      return getBook(r.intent);
+    case 'crypto':
+      return getCrypto(r.intent);
   }
 }
 

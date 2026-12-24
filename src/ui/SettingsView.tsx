@@ -31,6 +31,8 @@ const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
     name: 'Earthquakes',
     detail: 'Asks the USGS for recent earthquakes worldwide, or near a place (found on Open-Meteo while Weather is on; only its coordinates go to the USGS).',
   },
+  { key: 'books', name: 'Books and papers', detail: 'Sends the title, author or ISBN to Open Library, or a DOI to Crossref.' },
+  { key: 'crypto', name: 'Crypto prices', detail: 'Sends the coin and currency (like “bitcoin” and “usd”) to CoinGecko.' },
   {
     key: 'wikidata',
     name: 'Facts from Wikidata',

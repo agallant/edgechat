@@ -103,6 +103,8 @@ function resources(env: PromptEnv): string {
     t.dictionary && 'word definitions',
     t.holidays && 'public holidays',
     t.earthquakes && 'recent earthquakes',
+    t.books && 'books and papers by DOI',
+    t.crypto && 'crypto prices',
     t.wikidata && 'facts such as populations and capitals',
   ].filter(Boolean) as string[];
   if (env.tiny) return sources.length ? 'When sources are given with a question, answer from them and cite them like [1].' : '';

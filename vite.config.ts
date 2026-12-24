@@ -68,6 +68,9 @@ const CONNECT_SRC = [
   'https://date.nager.at',
   'https://www.wikidata.org',
   'https://earthquake.usgs.gov',
+  'https://openlibrary.org',
+  'https://api.crossref.org',
+  'https://api.coingecko.com',
   'https://en.wikipedia.org',
   // Offline knowledge (src/zim/): Kiwix's catalog, only while the Knowledge screen is open. Downloads
   // run in a worker (src/zim/files.worker.ts) and only from Kiwix's own server; listed for completeness.
