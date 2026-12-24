@@ -32,7 +32,7 @@ on it runs on your own device, even offline. Your chats never leave it.
   payments, compound interest, splitting a bill with a tip) and colors (hex, RGB and HSL, and
   the WCAG contrast ratio between two), and reference answers (the periodic table and molar
   masses, NATO spelling, Morse code, HTTP status codes, ISO country and currency codes, IPv4 subnets, cron
-  expressions in words) run on the device; weather and air quality (Open-Meteo), exchange rates (Frankfurter,
+  expressions in words) run on the device; weather, air quality and sea conditions (Open-Meteo), recent earthquakes (USGS), exchange rates (Frankfurter,
   ECB data), definitions (Free Dictionary), public holidays (Nager.Date) and facts such as populations,
   capitals, heights and birthdays (Wikidata; when it has no value, the question is looked up on
   Wikipedia or your offline collections if either is on, and otherwise goes to the model) need a connection. The time in a town the browser

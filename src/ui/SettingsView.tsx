@@ -21,11 +21,16 @@ const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
     key: 'weather',
     name: 'Weather',
     detail:
-      'Sends the place name (or, if you allow it, your approximate location) to Open-Meteo, for the forecast and air quality. Also looks up time zones for towns this device doesn’t know.',
+      'Sends the place name (or, if you allow it, your approximate location) to Open-Meteo, for the forecast, air quality and sea conditions. Also looks up time zones for towns this device doesn’t know.',
   },
   { key: 'currency', name: 'Exchange rates', detail: 'Sends the two currency codes to Frankfurter (ECB rates).' },
   { key: 'dictionary', name: 'Definitions', detail: 'Sends the word to the Free Dictionary API.' },
   { key: 'holidays', name: 'Public holidays', detail: 'Sends the country code and year to Nager.Date.' },
+  {
+    key: 'earthquakes',
+    name: 'Earthquakes',
+    detail: 'Asks the USGS for recent earthquakes worldwide, or near a place (found on Open-Meteo while Weather is on; only its coordinates go to the USGS).',
+  },
   {
     key: 'wikidata',
     name: 'Facts from Wikidata',

@@ -424,7 +424,7 @@ function listOr(items: string[]): string {
   return items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items.at(-1)}` : (items[0] ?? '');
 }
 
-function usesFahrenheit(): boolean {
+export function usesFahrenheit(): boolean {
   const lang = typeof navigator !== 'undefined' ? navigator.language : 'en-US';
   return /-(US|LR|MM|BS|BZ|KY|PW)$/i.test(lang);
 }

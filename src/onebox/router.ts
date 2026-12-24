@@ -28,6 +28,8 @@ import { answerText, codeBlock, detectText, type TextIntent } from './texttools'
 import type { ToolAnswer, ToolId } from './types';
 import { detectConversion, type Conversion } from './units';
 import { detectAir, getAir, type AirIntent } from './air';
+import { detectMarine, getMarine, type MarineIntent } from './marine';
+import { detectQuakes, getQuakes, type QuakeIntent } from './quakes';
 import { detectFact, getFact, type FactIntent } from './facts';
 import { detectHolidays, getHolidays, type HolidayIntent } from './holidays';
 import { detectWeather, geocode, getWeather, type WeatherIntent } from './weather';
@@ -42,6 +44,8 @@ export interface ToolSettings {
   dictionary: boolean;
   /** Public holidays by country and year, from Nager.Date. */
   holidays: boolean;
+  /** Recent earthquakes, from the USGS. */
+  earthquakes: boolean;
   /** Facts such as populations, capitals and heights, from Wikidata. */
   wikidata: boolean;
   wikipedia: boolean;
@@ -55,6 +59,7 @@ export const DEFAULT_TOOLS: ToolSettings = {
   currency: true,
   dictionary: true,
   holidays: true,
+  earthquakes: true,
   wikidata: true,
   wikipedia: true,
   notes: true,
@@ -77,10 +82,12 @@ export type Route =
   | { tool: 'sky'; intent: SkyIntent; lookup: boolean }
   | { tool: 'codes'; intent: CodeIntent }
   | { tool: 'timer'; intent: TimerIntent }
-  | { tool: 'weather'; intent: WeatherIntent | AirIntent }
+  | { tool: 'weather'; intent: WeatherIntent | AirIntent | MarineIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
   | { tool: 'holidays'; intent: HolidayIntent }
+  /** Places are found on Open-Meteo, so only with Weather on. */
+  | { tool: 'quakes'; intent: QuakeIntent; lookup: boolean }
   /** With the lookup to make instead when Wikidata has no value. */
   | { tool: 'facts'; intent: FactIntent; fallback: string | null }
   | { tool: 'wikipedia'; query: string };
@@ -138,8 +145,14 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
   if (tools.weather) {
     const air = detectAir(text);
     if (air) return { tool: 'weather', intent: air };
+    const marine = detectMarine(text);
+    if (marine) return { tool: 'weather', intent: marine };
     const weather = detectWeather(text);
     if (weather) return { tool: 'weather', intent: weather };
+  }
+  if (tools.earthquakes) {
+    const quakes = detectQuakes(text);
+    if (quakes) return { tool: 'quakes', intent: quakes, lookup: tools.weather };
   }
   if (tools.holidays) {
     const holidays = detectHolidays(text, now);
@@ -156,7 +169,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     if (word) return { tool: 'dictionary', word };
   }
   // A request for a tool that is switched off goes to the model, not to a Wikipedia search.
-  if (!tools.weather && (detectWeather(text) || detectAir(text))) return null;
+  if (!tools.weather && (detectWeather(text) || detectAir(text) || detectMarine(text))) return null;
+  if (!tools.earthquakes && detectQuakes(text)) return null;
   if (!tools.currency && detectCurrency(text)) return null;
   if (!tools.dictionary && detectDefine(text)) return null;
   if (!tools.holidays && detectHolidays(text, now)) return null;
@@ -188,6 +202,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   currency: 'Currency',
   dictionary: 'Dictionary',
   holidays: 'Public holidays',
+  quakes: 'Earthquakes',
   facts: 'Wikidata',
   wikipedia: 'Wikipedia',
   knowledge: 'Offline knowledge',
@@ -230,7 +245,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
     case 'timer':
       return answerTimer(r.intent, now);
     case 'weather':
-      return 'kind' in r.intent ? getAir(r.intent) : getWeather(r.intent);
+      if (!('kind' in r.intent)) return getWeather(r.intent);
+      return r.intent.kind === 'air' ? getAir(r.intent) : getMarine(r.intent);
     case 'currency':
       return getExchange(r.intent);
     case 'dictionary':
@@ -239,6 +255,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return getHolidays(r.intent, now);
     case 'facts':
       return getFact(r.intent, now);
+    case 'quakes':
+      return getQuakes(r.intent, r.lookup, now);
   }
 }
 
