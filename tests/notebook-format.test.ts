@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook } from '../src/notebook/format';
+
+const nb: Notebook = {
+  cells: [
+    { id: 'a', code: 'import math\ntotal = price * math.pi\ntotal', result: { stdout: 'hi\n', output: { text: '7.85' }, error: null } },
+    { id: 'b', code: 'price = 2.5\n_tmp = 1' },
+    { id: 'c', code: '' },
+    { id: 'd', code: '1/0', result: { stdout: '', output: null, error: 'Traceback (most recent call last):\n  File "<cell>", line 1\nZeroDivisionError: division by zero\n' } },
+  ],
+};
+
+describe('notebook format', () => {
+  it('round-trips, and turns damaged or empty content into a fresh notebook', () => {
+    expect(parseNotebook(serializeNotebook(nb))).toEqual(nb);
+    expect(parseNotebook('').cells).toHaveLength(1);
+    expect(parseNotebook('{"cells": 5}').cells).toHaveLength(1);
+    const odd = parseNotebook(JSON.stringify({ cells: [{ id: 'x', code: 'a' }, { id: 'x', code: 'dup' }, { code: 'no id' }, { id: 'y', code: 'b', result: { stdout: 5, output: { text: 'ok' } } }] }));
+    expect(odd.cells.map((c) => c.id)).toEqual(['x', 'y']);
+    expect(odd.cells[1]!.result).toEqual({ stdout: '', output: { text: 'ok' }, error: null });
+  });
+
+  it('exports a marimo app: names read as arguments, names defined returned, private ones neither', () => {
+    const names = new Map([
+      ['a', { defs: ['math', 'total'], refs: ['price'] }],
+      ['b', { defs: ['_tmp', 'price'], refs: [] }],
+      ['c', { defs: [], refs: [] }],
+      ['d', { defs: [], refs: [] }],
+    ]);
+    const py = toMarimo(nb, names);
+    expect(py).toContain('@app.cell\ndef _(price):\n    import math\n    total = price * math.pi\n    total\n    return (math, total)\n');
+    expect(py).toContain('def _():\n    price = 2.5\n    _tmp = 1\n    return (price,)\n');
+    expect(py).toContain('def _():\n    pass\n    return\n');
+    expect(py.startsWith('import marimo\n')).toBe(true);
+    expect(py.trimEnd().endsWith('app.run()')).toBe(true);
+  });
+
+  it('exports Jupyter cells with their outputs', () => {
+    const j = JSON.parse(toIpynb(nb, '3.14.2'));
+    expect(j.nbformat).toBe(4);
+    expect(j.metadata.language_info.version).toBe('3.14.2');
+    expect(j.cells[0].source).toEqual(['import math\n', 'total = price * math.pi\n', 'total']);
+    expect(j.cells[0].outputs.map((o: { output_type: string }) => o.output_type)).toEqual(['stream', 'execute_result']);
+    expect(j.cells[1].execution_count).toBeNull();
+    expect(j.cells[3].outputs[0]).toMatchObject({ output_type: 'error', ename: 'ZeroDivisionError', evalue: 'division by zero' });
+  });
+});
