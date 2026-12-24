@@ -11,6 +11,10 @@ on it runs on your own device, even offline. Your chats never leave it.
 - **Chat like you're used to**: streaming replies, Markdown and code blocks with copy buttons,
   stop and regenerate, and a chat history saved on the device. A reply that's cut off because
   EdgeChat closed or crashed comes back on the next start, with what was written so far.
+- **Speak instead of typing**: the microphone button records up to two minutes, and
+  [Whisper](https://huggingface.co/onnx-community/whisper-tiny) (tiny, multilingual, about 41 MB,
+  downloaded the first time) turns it into text on the device, in the message box for you to
+  check before sending. The audio never leaves the device and isn't kept.
 - **Sized for the device**: how much of the chat and of the sources a model reads at once is
   capped lower on phones, tablets and the CPU, where a browser tab can be closed for using too
   much memory. A reply cut off by a crash makes EdgeChat give that model less from then on

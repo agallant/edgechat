@@ -1,0 +1,150 @@
+import { signal } from '@preact/signals';
+import { IdleStop } from '../llm/idle';
+import type { WorkerEvent, WorkerRequest } from '../llm/protocol';
+
+/** Whisper tiny, multilingual: about 41 MB quantized, quick enough on a phone's CPU. */
+export const SPEECH_MODEL = 'onnx-community/whisper-tiny';
+export const SPEECH_MODEL_MB = 41;
+/** Recordings stop by themselves after this long. */
+export const MAX_SECONDS = 120;
+const RATE = 16_000;
+
+/** Whether this browser can record from the microphone. */
+export function canRecord(): boolean {
+  return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined' && typeof Worker !== 'undefined';
+}
+
+const OK_KEY = 'edgechat:voice-ok';
+/** Whether the person has agreed to the one-time model download. */
+export const voiceAccepted = signal(typeof localStorage !== 'undefined' && localStorage.getItem(OK_KEY) === '1');
+export function acceptVoice(): void {
+  voiceAccepted.value = true;
+  try {
+    localStorage.setItem(OK_KEY, '1');
+  } catch {
+    // Asked again next time.
+  }
+}
+
+export interface Recording {
+  /** Stop and hand back the audio, mono at 16 kHz. */
+  stop(): Promise<Float32Array>;
+  /** Stop and throw the audio away. */
+  cancel(): void;
+}
+
+/** Start recording from the microphone. Rejects if the person says no or there's none. */
+export async function record(onAutoStop: () => void): Promise<Recording> {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  const recorder = new MediaRecorder(stream);
+  const chunks: Blob[] = [];
+  recorder.addEventListener('dataavailable', (e) => e.data.size && chunks.push(e.data));
+  const ended = new Promise<void>((resolve) => recorder.addEventListener('stop', () => resolve(), { once: true }));
+  recorder.start();
+  const release = () => stream.getTracks().forEach((t) => t.stop());
+  const limit = setTimeout(onAutoStop, MAX_SECONDS * 1000);
+  const finish = async () => {
+    clearTimeout(limit);
+    if (recorder.state !== 'inactive') recorder.stop();
+    await ended;
+    release();
+  };
+  return {
+    async stop() {
+      await finish();
+      return toMono16k(new Blob(chunks, { type: recorder.mimeType }));
+    },
+    cancel() {
+      void finish();
+    },
+  };
+}
+
+/** Decode recorded audio and resample it to what Whisper reads: one channel, 16 kHz. */
+async function toMono16k(blob: Blob): Promise<Float32Array> {
+  const bytes = await blob.arrayBuffer();
+  const ctx = new AudioContext();
+  try {
+    const decoded = await ctx.decodeAudioData(bytes);
+    const length = Math.max(1, Math.ceil(decoded.duration * RATE));
+    const offline = new OfflineAudioContext(1, length, RATE);
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offline.destination);
+    source.start();
+    return (await offline.startRendering()).getChannelData(0);
+  } finally {
+    void ctx.close();
+  }
+}
+
+/** The model download, while the first transcription waits on it. */
+export const speechProgress = signal<{ loaded: number; total: number } | null>(null);
+
+let worker: Worker | null = null;
+const waiting = new Map<string, { resolve: (t: string) => void; reject: (e: Error) => void }>();
+/** The worker and its model leave memory a minute after the last transcription. */
+const idle = new IdleStop(60_000, () => {
+  worker?.terminate();
+  worker = null;
+});
+
+function getWorker(): Worker {
+  if (worker) return worker;
+  // The model worker's script, in an instance of its own: one bundle to download and cache.
+  const w = new Worker(new URL('../llm/llm.worker.ts', import.meta.url), { type: 'module', name: 'edgechat-speech' });
+  w.addEventListener('message', (e: MessageEvent<WorkerEvent>) => {
+    const ev = e.data;
+    if (ev.type === 'transcribe-progress') {
+      speechProgress.value = { loaded: ev.loaded, total: ev.total };
+      return;
+    }
+    if (ev.type !== 'transcribed' && ev.type !== 'transcribe-error') return;
+    const p = waiting.get(ev.id);
+    waiting.delete(ev.id);
+    speechProgress.value = null;
+    if (ev.type === 'transcribed') p?.resolve(ev.text);
+    else if (ev.type === 'transcribe-error') p?.reject(new Error(ev.message));
+  });
+  w.addEventListener('error', (e) => {
+    const message = e.message || 'Speech recognition stopped. The device may be out of memory.';
+    for (const p of waiting.values()) p.reject(new Error(message));
+    waiting.clear();
+    speechProgress.value = null;
+    w.terminate();
+    if (worker === w) {
+      worker = null;
+      idle.reset();
+    }
+  });
+  worker = w;
+  return w;
+}
+
+/** Whisper's text for the audio, or "" for silence. */
+export function transcribe(audio: Float32Array, plainWasm: boolean): Promise<string> {
+  const id = crypto.randomUUID();
+  idle.start();
+  return new Promise<string>((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    getWorker().postMessage(
+      {
+        type: 'transcribe',
+        id,
+        model: SPEECH_MODEL,
+        audio,
+        ortBase: new URL(`${import.meta.env.BASE_URL}ort/`, location.href).href,
+        plainWasm,
+      } satisfies WorkerRequest,
+      [audio.buffer],
+    );
+  }).finally(() => idle.finish());
+}
+
+/** Whisper's markers for no speech ("[BLANK_AUDIO]", "(music)") aren't words to send. */
+export function cleanTranscript(text: string): string {
+  return text
+    .replace(/\[[^\]]*\]|\((?:music|applause|silence|laughs?|inaudible|blank_audio)\)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
