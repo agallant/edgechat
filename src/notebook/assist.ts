@@ -1,0 +1,124 @@
+/**
+ * Notebook help: the loaded model writes Python for a cell from what the cell says it should do
+ * (a comment, perhaps with some code). As with writing help, the result is a preview the person
+ * accepts; nothing runs until they run the cell. The request follows marimo's rules, so a
+ * suggestion doesn't define a name another cell already defines.
+ */
+import type { ChatTurn } from '../llm/protocol';
+
+export interface CodeRequest {
+  turns: ChatTurn[];
+  maxNewTokens: number;
+  temperature: number;
+}
+
+/** What the other cells offer: names defined there, with the cell that defines them. */
+export interface NotebookContext {
+  /** The cell's text: a comment saying what it should do, and any code so far. */
+  cell: string;
+  /** Names the other cells define. */
+  defined: string[];
+  /** The other cells' code, in order, for context (cut to fit). */
+  others: string[];
+}
+
+export const CODE_RULES =
+  'Reply with Python code only, no explanations and no Markdown fences. Use only the standard library. ' +
+  'Keep it short. End the cell with an expression to show its result when there is one.';
+
+/** A cell asking for help: one with something written in it. */
+export function canSuggest(cell: string): boolean {
+  return cell.trim().length >= 4;
+}
+
+export function codeRequest(ctx: NotebookContext, promptChars: number, system = '', narrow = false): CodeRequest {
+  const head = system.trim() ? `${system.trim()}\n\n${CODE_RULES}` : CODE_RULES;
+  const room = Math.max(200, promptChars - head.length - 600);
+  const names = ctx.defined.length ? ctx.defined.slice(0, 40).join(', ') : '';
+  // The cells right before matter most: keep the latest that fit.
+  let others = '';
+  for (let i = ctx.others.length - 1; i >= 0; i--) {
+    const block = `${ctx.others[i]!.trim()}\n\n`;
+    if (!block.trim() || others.length + block.length > room / 2) continue;
+    others = block + others;
+  }
+  const cell = ctx.cell.trim().slice(0, Math.max(100, room - others.length));
+  const ask =
+    (others ? `Other cells of the notebook:\n<<<\n${others.trim()}\n>>>\n\n` : '') +
+    (names
+      ? `These names are already defined by other cells. Use them as they are, and don't assign, import or define any of them again: ${names}.\n\n`
+      : '') +
+    `Write the code for this cell. It says what it should do:\n<<<\n${cell}\n>>>\n\n` +
+    `Reply with the whole cell${narrow ? ', in at most 10 lines' : ''}: keep its comments, then the code.`;
+  return {
+    turns: [
+      { role: 'system', content: head },
+      { role: 'user', content: ask },
+    ],
+    maxNewTokens: narrow ? 200 : 400,
+    temperature: 0.2,
+  };
+}
+
+const LEAK = /<\|[a-z_]+\|>|<\/?s>|\[\/?INST\]|^(?:assistant|user|system)\s*:/im;
+
+/** Reasoning, a preamble, Markdown fences or a sign-off taken off a reply, leaving the code. */
+export function cleanCode(raw: string): string {
+  let t = raw.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').replace(/\r\n?/g, '\n');
+  // The first fenced block, when there is one: models often explain around it.
+  const fence = /(`{3,}|~{3,})[ \t]*(?:python|py|python3)?[ \t]*\n([\s\S]*?)(?:\n\1|$)/i.exec(t);
+  if (fence?.[2] !== undefined) t = fence[2];
+  else t = t.trim().replace(/^(?:sure|certainly|of course|here(?:'s| is)|below is)[^\n]*:\s*\n+/i, '');
+  return t.replace(/^\s*\n/, '').trimEnd();
+}
+
+export type CodeCheck = { ok: true; code: string } | { ok: false; reason: string };
+
+/**
+ * Whether a cleaned reply can be offered: some code, not too long, no chat-template text, valid
+ * Python (`analysis`, from Python's own parser, when Python is running), and no name another
+ * cell defines.
+ */
+export function checkCode(code: string, defined: string[], analysis?: { defs: string[]; error?: string }): CodeCheck {
+  const fail = (reason: string): CodeCheck => ({ ok: false, reason });
+  if (!code.trim() || !/^\s*[^#\s]/m.test(code)) return fail('no code');
+  if (code.length > 4000 || code.split('\n').length > 80) return fail('too long');
+  if (LEAK.test(code)) return fail('prompt text in reply');
+  if (analysis?.error) return fail(analysis.error);
+  const clash = analysis?.defs.filter((d) => defined.includes(d)) ?? [];
+  if (clash.length) return fail(`redefines ${clash.join(', ')}`);
+  return { ok: true, code };
+}
+
+/** The reply as the cell's new text: the person's own comments kept on top when the model dropped them. */
+export function mergeWithCell(cell: string, code: string): string {
+  const comments = cell
+    .split('\n')
+    .filter((l) => /^\s*#/.test(l))
+    .map((l) => l.trim());
+  const missing = comments.filter((c) => !code.includes(c));
+  return missing.length === comments.length && comments.length ? `${comments.join('\n')}\n${code}` : code;
+}
+
+/**
+ * The names a cell defines at its top level, read without Python (which may not be running):
+ * assignments, def, class, import and for targets. Python's analysis is exact; this only steers
+ * the model away from names that are taken.
+ */
+export function roughDefs(code: string): string[] {
+  const out = new Set<string>();
+  for (const line of code.split('\n')) {
+    if (/^\s/.test(line) || line.startsWith('#')) continue;
+    let m = /^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/.exec(line);
+    if (m) out.add(m[1]!);
+    m = /^import\s+(.+)$/.exec(line);
+    if (m) for (const part of m[1]!.split(',')) out.add((/\bas\s+(\w+)/.exec(part)?.[1] ?? part.trim().split('.')[0]!).trim());
+    m = /^from\s+\S+\s+import\s+\(?([^)#]+)/.exec(line);
+    if (m) for (const part of m[1]!.split(',')) out.add((/\bas\s+(\w+)/.exec(part)?.[1] ?? part.trim()).trim());
+    m = /^for\s+(.+?)\s+in\s/.exec(line);
+    if (m) for (const n of m[1]!.split(/[\s,()]+/)) if (n) out.add(n);
+    m = /^((?:[A-Za-z_]\w*\s*,\s*)*[A-Za-z_]\w*)\s*(?:[-+*/%&|^@]|\/\/|\*\*|>>|<<)?=(?!=)/.exec(line);
+    if (m) for (const n of m[1]!.split(',')) out.add(n.trim());
+  }
+  return [...out].filter((n) => /^[A-Za-z_]\w*$/.test(n) && !n.startsWith('_'));
+}
