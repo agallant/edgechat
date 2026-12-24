@@ -90,7 +90,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   also make one from a document: **Export → Make slides** builds a slide per heading, with
   bullets from its lists and first sentences. **Present** shows it full screen: tap or swipe, use
   the arrow keys, and turn on Notes. Export as Marp Markdown (opens in Marp's own tools), a
-  standalone web page, or PDF through the print dialog.
+  standalone web page, PDF through the print dialog, or PowerPoint (`.pptx`: each slide's title,
+  bullets and speaker notes as editable text, in PowerPoint's plain layout).
 - **Sheets**: a spreadsheet grid with formulas worked out as you type (`=SUM(B2:B9)`,
   `=IF(C2>100,"high","ok")`, COUNTIF, SUMIF, VLOOKUP, IFERROR and more, written as in Excel).
   Tap a cell, then tap it again or start typing to edit it in the bar above; a leading `'`
