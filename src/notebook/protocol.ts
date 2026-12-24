@@ -1,0 +1,20 @@
+/** Messages between a notebook and its Python worker. */
+
+export interface CellResult {
+  stdout: string;
+  output: { text: string } | null;
+  error: string | null;
+}
+
+export type PyRequest =
+  | { type: 'init'; indexURL: string }
+  | { type: 'analyze'; id: string; cells: { id: string; code: string }[] }
+  | { type: 'run'; id: string; code: string; refs: string[]; defs: string[] }
+  | { type: 'forget'; defs: string[] };
+
+export type PyEvent =
+  | { type: 'ready'; version: string }
+  | { type: 'init-error'; message: string }
+  | { type: 'analyzed'; id: string; cells: { id: string; defs: string[]; refs: string[]; error?: string }[] }
+  | { type: 'ran'; id: string; result: CellResult }
+  | { type: 'failed'; id: string; message: string };

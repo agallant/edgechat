@@ -74,6 +74,11 @@ on it runs on your own device, even offline. Your chats never leave it.
   Tap a cell, then tap it again or start typing to edit it in the bar above. **Open CSV or
   Excel** on the Artifacts screen imports a file as a new sheet; Export saves Excel (`.xlsx`,
   formulas kept), CSV of the values, a web page or PDF.
+- **Notebooks**: Python cells that run on the device ([Pyodide](https://pyodide.org), Python
+  3.14 and its standard library, about 13 MB the first time). They follow
+  [marimo](https://marimo.io)'s rules: each name is defined in one cell, and running a cell runs
+  the cells that use its names too, in order. Shift+Enter runs a cell; Stop restarts Python.
+  Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF.
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
   continues your text from the cursor or drafts an outline from the title. With 1B or more, it
   also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in
@@ -174,7 +179,9 @@ and open http://localhost:4173/edgechat/.
   constructed stylesheets, since the page's policy allows no inline styles. Sheets are stored
   as CSV of what was typed (formulas too), worked out by EdgeChat's own formula engine
   (`src/sheets/formula.ts`); `.xlsx` files are read and written by `src/sheets/xlsx.ts`, with no
-  library. The plan for notebooks is in [`docs/artifacts.md`](docs/artifacts.md).
+  library. Notebooks keep their cells as JSON; Pyodide's core is copied from the `pyodide` npm
+  package into `pyodide/` at build time, and `src/notebook/runtime.py` applies marimo's rules.
+  The plan is in [`docs/artifacts.md`](docs/artifacts.md).
 - The system prompt is a template (`src/chat/system-prompt.ts`) filled in per request. It stays
   under about 200 tokens because it's read with every message; instructions about a source go
   in the user turn with that source, where small models follow them best. It may use at most a

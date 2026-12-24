@@ -1,0 +1,94 @@
+import { signal } from '@preact/signals';
+import type { CellResult, PyEvent, PyRequest } from './protocol';
+
+/** About how much Python downloads the first time a notebook runs. */
+export const PYTHON_MB = 13;
+
+export type PythonState = { kind: 'off' } | { kind: 'loading' } | { kind: 'ready'; version: string } | { kind: 'error'; message: string };
+export const python = signal<PythonState>({ kind: 'off' });
+
+export class PythonStopped extends Error {}
+
+let worker: Worker | null = null;
+let ready: Promise<void> | null = null;
+const waiting = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+
+/** Start Python, if it isn't running: loads Pyodide from the app's own files (cached after the first time). */
+export function startPython(): Promise<void> {
+  if (ready) return ready;
+  python.value = { kind: 'loading' };
+  const w = new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module', name: 'edgechat-python' });
+  worker = w;
+  ready = new Promise<void>((resolve, reject) => {
+    w.addEventListener('message', (e: MessageEvent<PyEvent>) => {
+      const ev = e.data;
+      if (ev.type === 'ready') {
+        python.value = { kind: 'ready', version: ev.version };
+        resolve();
+      } else if (ev.type === 'init-error') {
+        python.value = { kind: 'error', message: ev.message };
+        reject(new Error(ev.message));
+        stopPython();
+      } else {
+        const p = waiting.get(ev.id);
+        waiting.delete(ev.id);
+        if (ev.type === 'failed') p?.reject(new Error(ev.message));
+        else p?.resolve(ev.type === 'analyzed' ? ev.cells : ev.result);
+      }
+    });
+    w.addEventListener('error', (e) => {
+      const message = e.message || 'Python stopped. The device may be out of memory.';
+      python.value = { kind: 'error', message };
+      reject(new Error(message));
+      stopPython(message);
+    });
+  });
+  ready.catch(() => undefined);
+  w.postMessage({ type: 'init', indexURL: new URL(`${import.meta.env.BASE_URL}pyodide/`, location.href).href } satisfies PyRequest);
+  return ready;
+}
+
+/** End Python: what's running stops, and every name it held is gone. */
+export function stopPython(message?: string): void {
+  worker?.terminate();
+  worker = null;
+  ready = null;
+  for (const p of waiting.values()) p.reject(message ? new Error(message) : new PythonStopped('Stopped'));
+  waiting.clear();
+  if (!message && python.value.kind !== 'error') python.value = { kind: 'off' };
+}
+
+/** A request without its id, for each kind of request (Omit alone would merge the union). */
+type Unsent<R> = R extends { id: string } ? Omit<R, 'id'> : never;
+
+function ask<T>(req: Unsent<PyRequest>): Promise<T> {
+  return startPython().then(
+    () =>
+      new Promise<T>((resolve, reject) => {
+        const id = crypto.randomUUID();
+        waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
+        worker!.postMessage({ ...req, id } as PyRequest);
+      }),
+  );
+}
+
+export interface Analysis {
+  id: string;
+  defs: string[];
+  refs: string[];
+  /** A syntax error, which keeps the cell from running. */
+  error?: string;
+}
+
+export function analyzeCells(cells: { id: string; code: string }[]): Promise<Analysis[]> {
+  return ask<Analysis[]>({ type: 'analyze', cells });
+}
+
+export function runCell(code: string, refs: string[], defs: string[]): Promise<CellResult> {
+  return ask<CellResult>({ type: 'run', code, refs, defs });
+}
+
+/** Drop names a deleted cell defined. */
+export function forgetNames(defs: string[]): void {
+  if (worker && defs.length) worker.postMessage({ type: 'forget', defs } satisfies PyRequest);
+}

@@ -24,6 +24,31 @@ const ORT_FILES = [
   'ort-wasm-simd-threaded.wasm',
 ];
 
+// Pyodide's core (Python 3 compiled to WebAssembly, and its standard library), also shipped with
+// the app, for notebooks. Fetched only when a notebook first runs Python (~13 MB) and kept by
+// the service worker in a cache of its own for offline use.
+const PYODIDE_FILES = ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json'];
+
+function pyodideRuntimeFiles(): Plugin {
+  const require = createRequire(import.meta.url);
+  const dir = dirname(require.resolve('pyodide/pyodide.mjs'));
+  const types: Record<string, string> = { mjs: 'text/javascript', wasm: 'application/wasm', zip: 'application/zip', json: 'application/json' };
+  return {
+    name: 'edgechat-pyodide-runtime',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const name = req.url?.split('?')[0]?.split('/pyodide/')[1];
+        if (!name || !PYODIDE_FILES.includes(name)) return next();
+        res.setHeader('Content-Type', types[name.split('.').pop() ?? ''] ?? 'application/octet-stream');
+        res.end(readFileSync(join(dir, name)));
+      });
+    },
+    generateBundle() {
+      for (const name of PYODIDE_FILES) this.emitFile({ type: 'asset', fileName: `pyodide/${name}`, source: readFileSync(join(dir, name)) });
+    },
+  };
+}
+
 function ortRuntimeFiles(): Plugin {
   const require = createRequire(import.meta.url);
   // Resolve the copy of onnxruntime-web that transformers.js itself imports, so versions match.
@@ -109,6 +134,7 @@ export default defineConfig({
   plugins: [
     preact(),
     ortRuntimeFiles(),
+    pyodideRuntimeFiles(),
     contentSecurityPolicy(),
     VitePWA({
       registerType: 'prompt',
@@ -135,7 +161,16 @@ export default defineConfig({
         // The app shell, including the inference worker, is precached; ONNX Runtime's .wasm and
         // the models are cached by transformers.js itself when first used.
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
-        globIgnores: ['ort/**'],
+        globIgnores: ['ort/**', 'pyodide/**'],
+        // Python for notebooks: kept once fetched, so notebooks run offline.
+        runtimeCaching: [
+          {
+            // A RegExp, not a function: the pattern is written into the service worker as text.
+            urlPattern: new RegExp(`${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}pyodide/`),
+            handler: 'CacheFirst',
+            options: { cacheName: 'edgechat-pyodide', expiration: { maxEntries: 20 } },
+          },
+        ],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
         // The live site's worker controls /edgechat/pr-preview/… too; let previews load their own app.

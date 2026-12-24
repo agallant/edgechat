@@ -155,13 +155,15 @@ Steps, each one or more PRs:
 3. **Slides** from Markdown with Marp: write slides, or make them from a document's headings.
    Export: HTML, PDF, Marp Markdown, and later PowerPoint (pptxgenjs). The model suggests a
    slide's bullets and speaker notes.
-4. **Notebooks** on Pyodide, an optional download like the models, run in a worker. They follow
-   **marimo's rules from the start**: each global name is defined in one cell, cells re-run when
-   what they use changes, names starting with `_` stay in their cell, no cycles. Stop ends the
-   Python worker and restarts it (GitHub Pages can't enable the cross-origin isolation that
-   interrupting needs). Export: marimo `.py` (with packages as a PEP 723 header, data files in a
-   `.zip`, and a warning for browser-only code), `.ipynb` with outputs, and HTML. Measure memory
-   on an iPhone with a model loaded before shipping.
+4. ~~**Notebooks** on Pyodide~~ (done, standard library): Python 3.14 shipped with the app
+   (about 13 MB, fetched on first run and cached for offline use), in a worker. They follow
+   **marimo's rules**: each global name is defined in one cell (found with Python's own
+   `symtable`), cells re-run when what they use changes, names starting with `_` stay in their
+   cell, no cycles. Stop ends the Python worker (GitHub Pages can't enable the cross-origin
+   isolation that interrupting needs) and Run all rebuilds. Export: marimo `.py`, `.ipynb` with
+   outputs, HTML and PDF. Still to do: packages (numpy, pandas: Pyodide's CDN, with a PEP 723
+   header in the export), rich outputs (tables, charts), and measuring memory on an iPhone with
+   a model loaded.
 5. **Notebook help**: suggest the next cell or explain an error, with a small coder model. A
    suggestion must parse, define no name another cell defines, and use only names that exist;
    it runs only when the person presses Run.
