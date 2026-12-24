@@ -68,7 +68,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   also make one from a document: **Export → Make slides** builds a slide per heading, with
   bullets from its lists and first sentences. **Present** shows it full screen: tap or swipe, use
   the arrow keys, and turn on Notes. Export as Marp Markdown (opens in Marp's own tools), a
-  standalone web page, or PDF through the print dialog.
+  standalone web page, PDF through the print dialog, or PowerPoint (`.pptx`: each slide's title,
+  bullets and speaker notes as editable text, in PowerPoint's plain layout).
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
   continues your text from the cursor or drafts an outline from the title. With 1B or more, it
   also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in

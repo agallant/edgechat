@@ -153,7 +153,7 @@ Steps, each one or more PRs:
    its first uses: continue writing, rewrite or shorten a selection, draft a section from your
    notes or a source, outline from a title.
 3. **Slides** from Markdown with Marp: write slides, or make them from a document's headings.
-   Export: HTML, PDF, Marp Markdown, and later PowerPoint (pptxgenjs). The model suggests a
+   Export: HTML, PDF, Marp Markdown, and ~~PowerPoint~~ (done: pptxgenjs, editable text and notes). The model suggests a
    slide's bullets and speaker notes.
 4. **Notebooks** on Pyodide, an optional download like the models, run in a worker. They follow
    **marimo's rules from the start**: each global name is defined in one cell, cells re-run when

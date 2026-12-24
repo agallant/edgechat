@@ -24,16 +24,23 @@ export function splitFrontMatter(md: string): { front: string; body: string } {
  * count once it has loaded.
  */
 export function countSlides(deck: string): number {
+  return splitSlides(deck).length;
+}
+
+/** Each slide's Markdown, split where `countSlides` counts a break. */
+export function splitSlides(deck: string): string[] {
   const { body } = splitFrontMatter(deck);
-  let n = 1;
+  const slides: string[][] = [[]];
   let fence = '';
   let comment = false;
   /** The line before was paragraph text that a `---` would underline. */
   let prevText = false;
   for (const line of body.split(/\r?\n/)) {
+    const keep = () => slides.at(-1)!.push(line);
     if (comment) {
       if (line.includes('-->')) comment = false;
       prevText = false;
+      keep();
       continue;
     }
     const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
@@ -41,28 +48,32 @@ export function countSlides(deck: string): number {
       const mark = f?.[1];
       if (f && mark && mark[0] === fence[0] && mark.length >= fence.length && !/\S/.test(line.slice(f[0].length))) fence = '';
       prevText = false;
+      keep();
       continue;
     }
     if (f?.[1]) {
       fence = f[1];
       prevText = false;
+      keep();
       continue;
     }
     const open = line.lastIndexOf('<!--');
     if (open >= 0 && !line.includes('-->', open + 4)) {
       comment = true;
       prevText = false;
+      keep();
       continue;
     }
     const rule = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line);
-    if (rule && !(prevText && /^\s{0,3}-+\s*$/.test(line))) n++;
+    if (rule && !(prevText && /^\s{0,3}-+\s*$/.test(line))) slides.push([]);
+    else keep();
     prevText =
       !rule &&
       /\S/.test(line) &&
       !/^\s{0,3}(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d{1,9}[.)]\s|<!--)/.test(line) &&
       !/^\s{4}/.test(line);
   }
-  return n;
+  return slides.map((l) => l.join('\n'));
 }
 
 export function oneLine(s: string): string {
