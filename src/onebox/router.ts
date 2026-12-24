@@ -28,6 +28,7 @@ import { answerText, codeBlock, detectText, type TextIntent } from './texttools'
 import type { ToolAnswer, ToolId } from './types';
 import { detectConversion, type Conversion } from './units';
 import { detectAir, getAir, type AirIntent } from './air';
+import { detectHolidays, getHolidays, type HolidayIntent } from './holidays';
 import { detectWeather, geocode, getWeather, type WeatherIntent } from './weather';
 import { detectLookup } from './wikipedia';
 
@@ -37,6 +38,8 @@ export interface ToolSettings {
   weather: boolean;
   currency: boolean;
   dictionary: boolean;
+  /** Public holidays by country and year, from Nager.Date. */
+  holidays: boolean;
   wikipedia: boolean;
   /** Answer from the notes you've added, when a question matches them. On-device. */
   notes: boolean;
@@ -47,6 +50,7 @@ export const DEFAULT_TOOLS: ToolSettings = {
   weather: true,
   currency: true,
   dictionary: true,
+  holidays: true,
   wikipedia: true,
   notes: true,
 };
@@ -71,6 +75,7 @@ export type Route =
   | { tool: 'weather'; intent: WeatherIntent | AirIntent }
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
+  | { tool: 'holidays'; intent: HolidayIntent }
   | { tool: 'wikipedia'; query: string };
 
 /** Which tool, if any, should handle this message. */
@@ -129,6 +134,10 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     const weather = detectWeather(text);
     if (weather) return { tool: 'weather', intent: weather };
   }
+  if (tools.holidays) {
+    const holidays = detectHolidays(text, now);
+    if (holidays) return { tool: 'holidays', intent: holidays };
+  }
   if (tools.dictionary) {
     const word = detectDefine(text);
     if (word) return { tool: 'dictionary', word };
@@ -137,6 +146,7 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
   if (!tools.weather && (detectWeather(text) || detectAir(text))) return null;
   if (!tools.currency && detectCurrency(text)) return null;
   if (!tools.dictionary && detectDefine(text)) return null;
+  if (!tools.holidays && detectHolidays(text, now)) return null;
   if (tools.wikipedia) {
     const query = detectLookup(text);
     if (query) return { tool: 'wikipedia', query };
@@ -164,6 +174,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   weather: 'Weather',
   currency: 'Currency',
   dictionary: 'Dictionary',
+  holidays: 'Public holidays',
   wikipedia: 'Wikipedia',
   knowledge: 'Offline knowledge',
   notes: 'Your notes',
@@ -210,6 +221,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return getExchange(r.intent);
     case 'dictionary':
       return getDefinition(r.word);
+    case 'holidays':
+      return getHolidays(r.intent, now);
   }
 }
 

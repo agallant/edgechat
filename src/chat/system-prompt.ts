@@ -101,6 +101,7 @@ function resources(env: PromptEnv): string {
     t.weather && 'weather',
     t.currency && 'exchange rates',
     t.dictionary && 'word definitions',
+    t.holidays && 'public holidays',
   ].filter(Boolean) as string[];
   if (env.tiny) return sources.length ? 'When sources are given with a question, answer from them and cite them like [1].' : '';
   const out: string[] = [];

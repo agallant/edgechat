@@ -18,6 +18,7 @@ export type ToolId =
   | 'weather'
   | 'currency'
   | 'dictionary'
+  | 'holidays'
   | 'wikipedia'
   /** An offline collection (Kiwix) on the device. */
   | 'knowledge'
