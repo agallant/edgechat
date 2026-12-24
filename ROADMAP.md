@@ -120,7 +120,8 @@ changes to the latest stored copy in one step rather than overwriting it.
 Done for chats: a save merges with the stored copy in one step, Regenerate remembers which
 messages it took out so a merge can't bring them back, and tabs tell each other about new or
 changed chats, deletes and imports. Notes are saved one note at a time, so tabs can't
-overwrite each other's; a note added in another tab shows up after a reload.
+overwrite each other's, and ~~a note added, deleted or cleared in one tab shows up in the others
+at once~~ (done), search index included.
 
 ## 5. Artifacts: documents, slides, notebooks and spreadsheets
 

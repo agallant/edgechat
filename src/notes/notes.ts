@@ -8,7 +8,7 @@ import { signal } from '@preact/signals';
 import { embed } from '../llm/engine';
 import { chunkText } from './chunk';
 import { EXPLICIT_THRESHOLDS, searchPassages, type Hit, type Passage } from './search';
-import { clearNotes, deleteNote, listNotes, saveNote, toExport, type Note, type NoteExport } from './store';
+import { clearNotes, deleteNote, getNote, listNotes, saveNote, toExport, type Note, type NoteExport } from './store';
 
 export const EMBED_MODEL = 'Xenova/all-MiniLM-L6-v2';
 export const MAX_NOTE_CHARS = 200_000;
@@ -33,6 +33,51 @@ let removedWhileLoading = new Set<string>();
 let clearedWhileLoading = false;
 /** Notes whose latest save failed: shown, but not stored, so an import may still replace them. */
 const unsaved = new Set<string>();
+
+// ---- Other tabs ----
+
+/** What a tab tells the others after it changed the stored notes. */
+type NotesMessage = { type: 'changed'; id: string } | { type: 'removed'; id: string } | { type: 'cleared' };
+
+const channel: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('edgechat-notes') : null;
+channel?.addEventListener('message', (e: MessageEvent<NotesMessage>) => void receive(e.data));
+
+function announce(m: NotesMessage): void {
+  try {
+    channel?.postMessage(m);
+  } catch {
+    // Other tabs catch up when they next load.
+  }
+}
+
+const byNewest = (a: Note, b: Note) => b.updatedAt - a.updatedAt;
+
+/**
+ * Another tab saved, deleted or cleared notes: show the stored state here too. A note edited here
+ * more recently, or one this tab has already indexed at the same revision, is kept.
+ */
+async function receive(m: NotesMessage): Promise<void> {
+  try {
+    if (m.type === 'removed') {
+      if (loading) removedWhileLoading.add(m.id);
+      notes.value = notes.value.filter((n) => n.id !== m.id);
+    } else if (m.type === 'cleared') {
+      if (loading) clearedWhileLoading = true;
+      const stored = await listNotes();
+      // Notes that failed to save here stay shown, as they would have before.
+      notes.value = [...stored, ...notes.value.filter((n) => unsaved.has(n.id) && !stored.some((s) => s.id === n.id))].sort(byNewest);
+    } else {
+      const stored = await getNote(m.id);
+      if (!stored) return;
+      const here = notes.value.find((n) => n.id === m.id);
+      if (here && (here.updatedAt > stored.updatedAt || (here.updatedAt === stored.updatedAt && indexed(here) && !indexed(stored)))) return;
+      unsaved.delete(m.id);
+      notes.value = [stored, ...notes.value.filter((n) => n.id !== m.id)].sort(byNewest);
+    }
+  } catch {
+    // The stored notes can't be read right now; this tab's list stays as it was.
+  }
+}
 
 /**
  * Read the stored notes once. Rejects when the browser refuses, so callers never take an
@@ -83,6 +128,7 @@ async function put(note: Note): Promise<void> {
     await saveNote(note);
     unsaved.delete(note.id);
     notesError.value = null;
+    announce({ type: 'changed', id: note.id });
   } catch (err) {
     unsaved.add(note.id);
     notesError.value = "Couldn't save your notes on this device. Export them from Settings to keep them.";
@@ -121,6 +167,7 @@ export async function removeNote(id: string): Promise<void> {
   try {
     await deleteNote(id);
     notesError.value = null;
+    announce({ type: 'removed', id });
   } catch {
     // Still stored: put it back rather than have it reappear after a reload.
     const kept = before.find((n) => n.id === id);
@@ -137,6 +184,7 @@ export async function removeAllNotes(): Promise<void> {
   try {
     await clearNotes();
     notesError.value = null;
+    announce({ type: 'cleared' });
   } catch {
     // Still stored: bring them back, next to any note added while the clear ran.
     const added = new Set(notes.value.map((n) => n.id));
