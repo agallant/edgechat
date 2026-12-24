@@ -54,6 +54,17 @@ export type WorkerRequest =
       audio: Float32Array;
       ortBase: string;
       plainWasm: boolean;
+    }
+  | {
+      /** A question about a photo, for a small vision model in a worker instance of its own (see `src/vision/vision.ts`). */
+      type: 'look';
+      id: string;
+      model: string;
+      image: Blob;
+      question: string;
+      maxTokens: number;
+      ortBase: string;
+      plainWasm: boolean;
     };
 
 export type WorkerEvent =
@@ -69,4 +80,8 @@ export type WorkerEvent =
   | { type: 'embed-error'; id: string; message: string }
   | { type: 'transcribe-progress'; id: string; loaded: number; total: number }
   | { type: 'transcribed'; id: string; text: string }
-  | { type: 'transcribe-error'; id: string; message: string };
+  | { type: 'transcribe-error'; id: string; message: string }
+  | { type: 'look-progress'; id: string; loaded: number; total: number }
+  | { type: 'look-token'; id: string; text: string }
+  | { type: 'looked'; id: string; tokens: number; seconds: number }
+  | { type: 'look-error'; id: string; message: string };

@@ -15,6 +15,10 @@ on it runs on your own device, even offline. Your chats never leave it.
   [Whisper](https://huggingface.co/onnx-community/whisper-tiny) (tiny, multilingual, about 41 MB,
   downloaded the first time) turns it into text on the device, in the message box for you to
   check before sending. The audio never leaves the device and isn't kept.
+- **Ask about a photo**: the picture button attaches a photo or screenshot (on a phone, the
+  camera too) and [SmolVLM](https://huggingface.co/HuggingFaceTB/SmolVLM-256M-Instruct) (256M,
+  about 180 MB, downloaded the first time) answers about it on the device, with or without a chat
+  model. The photo is shrunk to 1024 pixels and kept with the chat, in backups too.
 - **Sized for the device**: how much of the chat and of the sources a model reads at once is
   capped lower on phones, tablets and the CPU, where a browser tab can be closed for using too
   much memory. A reply cut off by a crash makes EdgeChat give that model less from then on

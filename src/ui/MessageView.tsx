@@ -225,6 +225,7 @@ export function MessageView({ message, streaming, onRegenerate }: Props) {
   if (message.role === 'user') {
     return (
       <div class="msg user">
+        {message.image && <img class="msg-photo" src={message.image} alt="The picture this message asks about" />}
         <div class="bubble">{message.content}</div>
       </div>
     );

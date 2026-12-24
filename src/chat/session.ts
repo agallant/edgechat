@@ -1,3 +1,4 @@
+import { askAboutPhoto, DEFAULT_QUESTION, LookStopped, VISION_MODEL_LABEL } from '../vision/vision';
 import { computed, signal } from '@preact/signals';
 import { allowances, budgetScale, contextCap, lowerBudget, sourceChars } from '../llm/budget';
 import { caps, engine, generate, interrupt, loadedModel } from '../llm/engine';
@@ -422,8 +423,8 @@ function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-export async function send(text: string): Promise<void> {
-  const content = text.trim();
+export async function send(text: string, image?: string): Promise<void> {
+  const content = text.trim() || (image ? DEFAULT_QUESTION : '');
   if (!content || streaming.value) return;
 
   const now = Date.now();
@@ -433,6 +434,7 @@ export async function send(text: string): Promise<void> {
     activeId.value = convo.id;
   }
   const user = message('user', content);
+  if (image) user.image = image;
   convo = { ...convo, updatedAt: now, messages: [...convo.messages, user] };
   upsert(convo);
   const id = convo.id;
@@ -447,10 +449,11 @@ export async function send(text: string): Promise<void> {
     return Promise.resolve();
   };
   const s = settings.value;
-  const routed = route(content, lookupTools(s.tools));
+  // A photo is answered by the vision model, whatever the question.
+  const routed = image ? null : route(content, lookupTools(s.tools));
   const tool = routed && routed.tool !== 'wikipedia' ? routed : null;
   // Searched whenever notes are on: the search waits for saved notes that are still loading.
-  let askNotes = !tool && s.tools.notes;
+  let askNotes = !image && !tool && s.tools.notes;
   const status = tool
     ? `${TOOL_LABELS[tool.tool]}…`
     : askNotes && notes.value.length
@@ -460,7 +463,14 @@ export async function send(text: string): Promise<void> {
           ? 'Searching your offline collections…'
           : 'Wikipedia…'
         : undefined;
-  show({ ...reply, meta: status ? { tool: tool?.tool ?? (askNotes && notes.value.length ? 'notes' : routed?.tool), status } : {} });
+  show({
+    ...reply,
+    meta: image
+      ? { model: VISION_MODEL_LABEL, status: 'Looking at the picture…' }
+      : status
+        ? { tool: tool?.tool ?? (askNotes && notes.value.length ? 'notes' : routed?.tool), status }
+        : {},
+  });
   const control = new AbortController();
   replyControl = control;
 
@@ -468,6 +478,10 @@ export async function send(text: string): Promise<void> {
   /** Why Wikidata couldn't answer, when it couldn't be reached and a lookup stands in. */
   const failed: { message?: string } = {};
   try {
+    if (image) {
+      await answerAboutPhoto(reply, image, content, show, control.signal);
+      return finish();
+    }
     if (tool) {
       // A tool answers by itself, with or without a model.
       if (await answerWithTool(reply, tool, control.signal, failed)) return finish();
@@ -544,6 +558,32 @@ export async function send(text: string): Promise<void> {
     save({ ...latest, updatedAt: Date.now(), messages: [...latest.messages, reply] })
       .then(() => clearDraft(reply.id), () => undefined)
       .finally(lock.release);
+  }
+}
+
+/** The vision model's answer about a photo, streamed into the reply. */
+async function answerAboutPhoto(
+  reply: ChatMessage,
+  image: string,
+  question: string,
+  show: (m: ChatMessage) => Promise<void>,
+  signal: AbortSignal,
+): Promise<void> {
+  reply.meta = { model: VISION_MODEL_LABEL };
+  try {
+    await askAboutPhoto(image, question, {
+      plainWasm: !!caps.value?.oldSafari,
+      signal,
+      onToken: (t) => {
+        reply.content += t;
+        void show({ ...reply, content: reply.content.trimStart() });
+      },
+    });
+    // No speed shown: the time includes reading the picture, which a token rate would misstate.
+    reply.content = reply.content.trim();
+  } catch (err) {
+    if (err instanceof LookStopped) throw new Stopped();
+    throw err;
   }
 }
 
@@ -760,5 +800,5 @@ export async function regenerate(): Promise<void> {
   // Remembered, so merging with a copy that still has them (stored, or another tab's) doesn't bring them back.
   const removed = [...(convo.removed ?? []), ...dropped].slice(-MAX_REMOVED);
   upsert({ ...convo, messages: msgs, removed });
-  await send(lastUser.content);
+  await send(lastUser.content, lastUser.image);
 }

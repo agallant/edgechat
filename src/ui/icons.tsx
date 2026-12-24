@@ -27,6 +27,14 @@ function icon(paths: JSX.Element) {
 export const MenuIcon = icon(<path d="M4 6h16M4 12h16M4 18h16" />);
 export const PlusIcon = icon(<path d="M12 5v14M5 12h14" />);
 export const SendIcon = icon(<path d="M12 19V5M5 12l7-7 7 7" />);
+export const PhotoIcon = icon(
+  <>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <circle cx="9" cy="10" r="1.6" />
+    <path d="m21 16-5-5-8 8" />
+  </>,
+);
+
 export const MicIcon = icon(
   <>
     <rect x="9" y="3" width="6" height="11" rx="3" />

@@ -3,14 +3,17 @@ import { expandSlash, isUnfilled, pickedAlone, pickedText, slashMatches, type He
 import { primeTimerSound } from '../onebox/timers';
 import { caps } from '../llm/engine';
 import { acceptVoice, canRecord, cleanTranscript, MAX_SECONDS, record, speechProgress, SPEECH_MODEL_MB, transcribe, voiceAccepted, type Recording } from '../voice/speech';
-import { CloseIcon, MicIcon, SendIcon, StopIcon } from './icons';
+import { shrinkPhoto } from '../vision/photo';
+import { acceptVision, VISION_MODEL_LABEL, VISION_MODEL_MB, visionAccepted, visionProgress } from '../vision/vision';
+import { CloseIcon, MicIcon, PhotoIcon, SendIcon, StopIcon } from './icons';
 import { enterSends, isPhone } from './keys';
 
 interface Props {
   disabled: boolean;
   busy: boolean;
   placeholder: string;
-  onSend: (text: string) => void;
+  /** The message, and a photo it asks about (a small JPEG data URL), if one was attached. */
+  onSend: (text: string, image?: string) => void;
   onStop: () => void;
   /** Text to put in the box, e.g. from a suggestion chip, and what of it to select. */
   prefill?: { text: string; n: number; start?: number; end?: number };
@@ -40,6 +43,35 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   const current = open ? (matches[Math.min(active, matches.length - 1)] ?? null) : null;
 
   useEffect(() => setActive(0), [matches.length, matches[0]?.command]);
+
+  // ---- A photo to ask about, answered by the vision model ----
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState('');
+  const photoInput = useRef<HTMLInputElement>(null);
+  const pickPhoto = () => {
+    setPhotoError('');
+    if (!visionAccepted.value) {
+      if (
+        !confirm(
+          `Questions about a picture are answered on this device by ${VISION_MODEL_LABEL}, a small vision model of about ${VISION_MODEL_MB} MB, downloaded the first time. Go ahead?`,
+        )
+      )
+        return;
+      acceptVision();
+    }
+    photoInput.current?.click();
+  };
+  const attach = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (photoInput.current) photoInput.current.value = '';
+    if (!file) return;
+    try {
+      setPhoto(await shrinkPhoto(file));
+      ref.current?.focus();
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'That picture couldn’t be read.');
+    }
+  };
 
   // ---- Voice input: record, then Whisper on the device turns it into text in the box ----
   const [listening, setListening] = useState<'off' | 'recording' | 'transcribing'>('off');
@@ -133,7 +165,13 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   }, [prefill]);
 
   const submit = () => {
-    if (disabled || busy || !text.trim()) return;
+    if (disabled || busy || (!text.trim() && !photo)) return;
+    if (photo) {
+      onSend(text, photo);
+      setPhoto(null);
+      setText('');
+      return;
+    }
     // A picked template with no subject typed into it, even after edits: wait for the subject.
     if (template.current && isUnfilled(text)) {
       ref.current?.focus();
@@ -233,6 +271,37 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
           }
         }}
       />
+      {photo && (
+        <div class="photo-chip">
+          <img src={photo} alt="Picture to ask about" />
+          <span>{text.trim() ? 'Asking about this picture' : 'Ask about this picture, or send to describe it'}</span>
+          <button type="button" class="icon-btn" onClick={() => setPhoto(null)} aria-label="Remove the picture">
+            <CloseIcon size={16} />
+          </button>
+        </div>
+      )}
+      {photoError && (
+        <p class="voice-status error" role="alert">
+          {photoError}{' '}
+          <button type="button" class="link-btn inline" onClick={() => setPhotoError('')}>
+            Dismiss
+          </button>
+        </p>
+      )}
+      {busy && visionProgress.value && visionProgress.value.loaded < visionProgress.value.total && (
+        <p class="voice-status" role="status">
+          Downloading {VISION_MODEL_LABEL}…{' '}
+          {visionProgress.value.total ? Math.floor((visionProgress.value.loaded / visionProgress.value.total) * 100) : 0}%
+        </p>
+      )}
+      {!busy && listening === 'off' && (
+        <>
+          <button type="button" class="icon-btn voice-btn" onClick={pickPhoto} aria-label="Ask about a picture">
+            <PhotoIcon size={20} />
+          </button>
+          <input ref={photoInput} type="file" accept="image/*" hidden onChange={(e) => void attach(e.currentTarget.files)} />
+        </>
+      )}
       {(listening !== 'off' || voiceError) && (
         <p class={`voice-status${voiceError ? ' error' : ''}`} role={voiceError ? 'alert' : 'status'}>
           {voiceError ||
@@ -270,7 +339,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
           <StopIcon />
         </button>
       ) : (
-        <button type="submit" class="send-btn" disabled={disabled || !text.trim()} aria-label="Send message">
+        <button type="submit" class="send-btn" disabled={disabled || (!text.trim() && !photo)} aria-label="Send message">
           <SendIcon />
         </button>
       )}

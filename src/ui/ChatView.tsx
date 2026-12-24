@@ -204,11 +204,11 @@ export function ChatView() {
           disabled={false}
           busy={generating.value || !!live}
           placeholder={placeholder}
-          onSend={(t) => {
-            if (isHelpCommand(t)) return go('help');
+          onSend={(t, image) => {
+            if (!image && isHelpCommand(t)) return go('help');
             stick.current = true;
             // "/weather Lisbon" is sent, and shown, as the question it stands for.
-            void send(expandSlash(t));
+            void send(image ? t : expandSlash(t), image);
           }}
           onStop={stop}
           prefill={composeRequest.value}

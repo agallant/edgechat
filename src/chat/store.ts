@@ -1,3 +1,4 @@
+import { isPhotoDataUrl } from '../vision/photo';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Card, Source, ToolId } from '../onebox/types';
 import { parseArticleHash } from '../zim/search';
@@ -23,6 +24,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   createdAt: number;
+  /** A photo the message asks about, as a small JPEG data URL (user messages only). */
+  image?: string;
   meta?: MessageMeta;
 }
 
@@ -262,6 +265,7 @@ export function parseExport(json: unknown): Conversation[] {
         const meta = cleanMeta(m.meta);
         const msg: ChatMessage = { id: m.id, role: m.role, content: m.content, createdAt: num(m.createdAt) ? m.createdAt : c.createdAt };
         if (meta) msg.meta = meta;
+        if (m.role === 'user' && isPhotoDataUrl(m.image)) msg.image = m.image;
         return msg;
       }),
     }));
