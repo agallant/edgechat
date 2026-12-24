@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { dayAnswer, detectHolidays, getHolidays, listAnswer, nextAnswer } from '../src/onebox/holidays';
+import { dayAnswer, detectHolidays, getHolidays, listAnswer, nextAnswer, prepare } from '../src/onebox/holidays';
 import { DEFAULT_TOOLS, route } from '../src/onebox/router';
 
 const NOW = new Date('2026-12-24T10:00:00');
@@ -101,13 +101,13 @@ describe('detectHolidays', () => {
   });
 });
 
-const h = (date: string, name: string, extra: Partial<{ localName: string; global: boolean }> = {}) => ({
+const h = (date: string, name: string, extra: Partial<{ localName: string; global: boolean; counties: string[]; types: string[] }> = {}) => ({
   date,
   name,
   localName: extra.localName ?? name,
   global: extra.global ?? true,
-  counties: null,
-  types: ['Public'],
+  counties: extra.counties ?? null,
+  types: extra.types ?? ['Public'],
 });
 
 describe('answers', () => {
@@ -148,10 +148,21 @@ describe('answers', () => {
     expect(a.card?.headline).toBe("Boxing Day (St. Stephen's Day)");
   });
 
-  it('mentions a sooner regional holiday', () => {
-    const a = nextAnswer('ES', [h('2026-12-26', 'St Stephen', { global: false }), h('2027-01-01', "New Year's Day")], NOW);
+  it('mentions every sooner regional holiday', () => {
+    const a = nextAnswer('ES', [h('2026-12-26', 'St Stephen', { global: false }), h('2026-12-28', 'Innocents', { global: false }), h('2027-01-01', "New Year's Day")], NOW);
     expect(a.card?.headline).toBe("New Year's Day");
-    expect(a.card?.note).toContain('St Stephen');
+    expect(a.card?.note).toMatch(/^St Stephen \(.+\), Innocents \(.+\) come first, in some regions only\.$/);
+  });
+
+  it('starts from a later year that was asked for', () => {
+    const a = nextAnswer('GB', [h('2026-12-25', 'Christmas Day'), h('2027-01-01', "New Year's Day")], NOW, new Date(2027, 0, 1, 12));
+    expect(a.card?.headline).toBe("New Year's Day");
+    expect(a.card?.sub).toContain('in 8 days');
+  });
+
+  it('keeps the national copy of a holiday listed twice', () => {
+    const list = [h('2026-10-12', 'Columbus Day', { global: false, counties: ['US-AL'] }), h('2026-10-12', 'Columbus Day')];
+    expect(dayAnswer('US', 'today', list, new Date('2026-10-12T10:00:00')).card?.headline).toBe('Yes: Columbus Day');
   });
 });
 
@@ -161,6 +172,28 @@ describe('dayAnswer', () => {
     expect(dayAnswer('DE', 'tomorrow', list, new Date('2026-12-25T10:00:00')).card?.headline).toBe('Yes: Christmas Day');
     expect(dayAnswer('DE', 'today', list, new Date('2026-12-26T10:00:00')).card?.headline).toBe('In some regions: St Stephen');
     expect(dayAnswer('DE', 'today', list, NOW).markdown).toContain("isn't a public holiday in Germany");
+  });
+});
+
+describe('prepare', () => {
+  it('keeps only days off', () => {
+    const list = prepare([h('2026-02-14', "Valentine's Day", { types: ['Observance'] }), h('2026-12-25', 'Christmas Day', { types: ['Public', 'Bank'] })]);
+    expect(list.map((x) => x.name)).toEqual(['Christmas Day']);
+  });
+
+  it('counts a holiday in every region as national', () => {
+    const uk = ['GB-ENG', 'GB-NIR', 'GB-SCT', 'GB-WLS'];
+    const list = prepare([
+      h('2027-01-01', "New Year's Day", { global: false, counties: uk }),
+      h('2027-01-04', '2 January', { global: false, counties: ['GB-SCT'] }),
+      h('2027-03-17', "St Patrick's Day", { global: false, counties: ['GB-NIR'] }),
+      h('2027-08-30', 'Summer Bank Holiday', { global: false, counties: ['GB-ENG', 'GB-NIR', 'GB-WLS'] }),
+    ]);
+    expect(list.map((x) => x.global)).toEqual([true, false, false, false]);
+  });
+
+  it('needs several regional sets to know what every region is', () => {
+    expect(prepare([h('2027-05-01', 'Local Day', { global: false, counties: ['XX-A', 'XX-B'] })])[0]?.global).toBe(false);
   });
 });
 
@@ -178,9 +211,20 @@ describe('getHolidays', () => {
     expect(a.card?.headline).toBe('1 national holiday');
   });
 
-  it('says so when a country has no data', async () => {
-    vi.stubGlobal('fetch', async () => new Response('', { status: 404 }));
+  it.each([404, 204])('says so when a country has no data (%i)', async (status) => {
+    vi.stubGlobal('fetch', async () => new Response(null, { status }));
     const a = await getHolidays({ kind: 'list', country: 'AQ', year: 2027 }, NOW);
     expect(a.markdown).toContain('no public holiday data for Antarctica');
+  });
+
+  it('reports a failed lookup of next year when it was needed', async () => {
+    const late = new Date('2026-12-31T10:00:00');
+    vi.stubGlobal('fetch', async (url: string) => (url.includes('/2027/') ? new Response('', { status: 503 }) : Response.json([h('2026-12-25', 'Christmas Day')])));
+    await expect(getHolidays({ kind: 'next', country: 'GB', year: 2026 }, late)).rejects.toThrow('busy');
+  });
+
+  it('gets by without next year when this year has one left', async () => {
+    vi.stubGlobal('fetch', async (url: string) => (url.includes('/2027/') ? new Response('', { status: 503 }) : Response.json([h('2026-12-25', 'Christmas Day')])));
+    expect((await getHolidays({ kind: 'next', country: 'GB', year: 2026 }, NOW)).card?.headline).toBe('Christmas Day');
   });
 });

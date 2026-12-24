@@ -86,7 +86,9 @@ export function detectHolidays(message: string, now = new Date(), home: string |
     // "next holiday" alone could mean a trip; only with a kind or a country is it a public one.
     if (!name && !kindWord) return null;
     const country = name ? countryByName(name) : home;
-    return country ? { kind: 'next', country, year: now.getFullYear() } : null;
+    // A year names where to start looking ("next bank holiday in 2027"); a past one makes no sense.
+    if (hasYear && year < now.getFullYear()) return null;
+    return country ? { kind: 'next', country, year: hasYear ? year : now.getFullYear() } : null;
   }
 
   // "public holidays in Japan", "holidays in Japan 2027", "uk bank holidays", "german public holidays".
@@ -185,12 +187,19 @@ export const countryName = (code: string) => regionNames?.of(code) ?? code;
 
 export async function getHolidays(intent: HolidayIntent, now = new Date()): Promise<ToolAnswer> {
   const name = countryName(intent.country);
-  const fetchYear = (year: number) => getJSON<Holiday[]>(`https://date.nager.at/api/v3/PublicHolidays/${year}/${intent.country}`, 'Nager.Date');
+  const fetchYear = (year: number) => getJSON<Holiday[]>(`https://date.nager.at/api/v3/PublicHolidays/${year}/${intent.country}`, 'Nager.Date').then(prepare);
   try {
     if (intent.kind === 'next') {
-      // The rest of this year, and next year's in case none are left.
-      const [a, b] = await Promise.all([fetchYear(intent.year), fetchYear(intent.year + 1).catch(() => [] as Holiday[])]);
-      return nextAnswer(intent.country, [...a, ...b], now);
+      // From today, or from the start of a later year that was asked for.
+      const from = intent.year > now.getFullYear() ? new Date(intent.year, 0, 1, 12) : now;
+      // That year's, and the next in case none are left.
+      const [a, b] = await Promise.allSettled([fetchYear(intent.year), fetchYear(intent.year + 1)]);
+      if (a.status === 'rejected') throw a.reason;
+      let later: Holiday[] = [];
+      if (b.status === 'fulfilled') later = b.value;
+      // The next year was needed and couldn't be read: say so, rather than that there are none.
+      else if (!(b.reason instanceof NotFoundError) && !a.value.some((h) => h.global && h.date >= today(from))) throw b.reason;
+      return nextAnswer(intent.country, [...a.value, ...later], now, from);
     }
     if (intent.kind === 'today' || intent.kind === 'tomorrow') {
       const when = new Date(now);
@@ -232,15 +241,29 @@ function title(h: Holiday, country = ''): string {
   return `${main}${second}${h.global ? '' : ' · some regions'}`;
 }
 
-/** Holidays on the same date (Nager lists regional variants separately) shown once. */
+/** Holidays on the same date (Nager lists regional variants separately) shown once, as national if any copy is. */
 function unique(list: Holiday[]): Holiday[] {
-  const seen = new Set<string>();
-  return list.filter((h) => {
+  const byKey = new Map<string, Holiday>();
+  for (const h of list) {
     const k = `${h.date}|${h.name}`;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
+    const prev = byKey.get(k);
+    if (!prev || (h.global && !prev.global)) byKey.set(k, h);
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * Only days off (Public and Bank, not observances or school holidays). A holiday Nager lists for
+ * every region rather than as global (the UK lists its four nations) is national: "every region"
+ * is all the regions the year's list names, when it names several different sets of them.
+ */
+export function prepare(list: Holiday[]): Holiday[] {
+  const off = list.filter((h) => h.types?.some((t) => t === 'Public' || t === 'Bank'));
+  const regional = off.filter((h) => !h.global && h.counties?.length);
+  const sets = new Set(regional.map((h) => [...(h.counties ?? [])].sort().join(',')));
+  const all = new Set(regional.flatMap((h) => h.counties ?? []));
+  const everywhere = (h: Holiday) => sets.size > 1 && all.size > 1 && [...all].every((c) => h.counties?.includes(c));
+  return off.map((h) => (!h.global && everywhere(h) ? { ...h, global: true } : h));
 }
 
 export function listAnswer(country: string, year: number, list: Holiday[], now = new Date()): ToolAnswer {
@@ -275,11 +298,13 @@ export function listAnswer(country: string, year: number, list: Holiday[], now =
   };
 }
 
-export function nextAnswer(country: string, list: Holiday[], now = new Date()): ToolAnswer {
+/** The next holiday on or after `from` (today unless a later year was asked for), counted in days from now. */
+export function nextAnswer(country: string, list: Holiday[], now = new Date(), from = now): ToolAnswer {
   const name = countryName(country);
   const t = today(now);
+  const start = today(from);
   const upcoming = unique(list)
-    .filter((h) => h.date >= t)
+    .filter((h) => h.date >= start)
     .sort((a, b) => a.date.localeCompare(b.date) || Number(b.global) - Number(a.global));
   // A national holiday first; a regional one only if it comes sooner, and then it says so.
   const nextNational = upcoming.find((h) => h.global);
@@ -292,7 +317,7 @@ export function nextAnswer(country: string, list: Holiday[], now = new Date()): 
     };
   const pick = nextNational ?? first;
   const days = Math.round((day(pick.date).getTime() - day(t).getTime()) / 86_400_000);
-  const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
+  const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days.toLocaleString('en')} days`;
   const longDate = day(pick.date).toLocaleDateString(undefined, {
     weekday: 'long',
     day: 'numeric',
@@ -304,7 +329,10 @@ export function nextAnswer(country: string, list: Holiday[], now = new Date()): 
     label: dateLabel(h.date),
     value: title(h, country),
   }));
-  const regionalFirst = first !== pick && !first.global ? `${short(first, country)} (${dateLabel(first.date)}) comes first, in some regions only.` : undefined;
+  const earlier = upcoming.filter((h) => !h.global && h.date < pick.date);
+  const regionalFirst = earlier.length
+    ? `${earlier.map((h) => `${short(h, country)} (${dateLabel(h.date)})`).join(', ')} ${earlier.length === 1 ? 'comes' : 'come'} first, in some regions only.`
+    : undefined;
   return {
     tool: 'holidays',
     markdown: [
