@@ -41,6 +41,10 @@ export async function listNotes(): Promise<Note[]> {
   return (await (await db()).getAllFromIndex('notes', 'updatedAt')).reverse();
 }
 
+export async function getNote(id: string): Promise<Note | undefined> {
+  return (await db()).get('notes', id);
+}
+
 export async function saveNote(note: Note): Promise<void> {
   await (await db()).put('notes', note);
 }
