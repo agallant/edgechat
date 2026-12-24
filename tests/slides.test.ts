@@ -166,3 +166,17 @@ echo one
     expect(countSlides(docToSlides('T', ''))).toBe(2);
   });
 });
+
+describe('where slides are', () => {
+  it('gives each slide’s range and the slide a cursor is on', async () => {
+    const { slideRanges, slideIndexAt, splitSlides } = await import('../src/artifacts/slides');
+    const deck = '---\nmarp: true\n---\n\n# One\n\n---\n\n## Two\n- a\n\n---\n## Three';
+    const ranges = slideRanges(deck);
+    expect(ranges.map(([a, b]) => deck.slice(a, b))).toEqual(['\n# One\n', '\n## Two\n- a\n', '## Three']);
+    expect(splitSlides(deck)).toHaveLength(3);
+    expect(slideIndexAt(deck, deck.indexOf('One'))).toBe(0);
+    expect(slideIndexAt(deck, deck.indexOf('- a'))).toBe(1);
+    expect(slideIndexAt(deck, deck.length)).toBe(2);
+    expect(slideRanges('no breaks')).toEqual([[0, 9]]);
+  });
+});

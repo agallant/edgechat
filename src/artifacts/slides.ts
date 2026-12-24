@@ -24,45 +24,79 @@ export function splitFrontMatter(md: string): { front: string; body: string } {
  * count once it has loaded.
  */
 export function countSlides(deck: string): number {
-  const { body } = splitFrontMatter(deck);
-  let n = 1;
+  return splitSlides(deck).length;
+}
+
+/** Each slide's Markdown, split where `countSlides` counts a break. */
+export function splitSlides(deck: string): string[] {
+  return slideRanges(deck).map(([from, to]) => deck.slice(from, to));
+}
+
+/**
+ * Where each slide's Markdown starts and ends in `deck` (the front matter and the break lines
+ * between slides belong to none).
+ */
+export function slideRanges(deck: string): [number, number][] {
+  const { front } = splitFrontMatter(deck);
+  const ranges: [number, number][] = [];
+  let start = front.length;
   let fence = '';
   let comment = false;
   /** The line before was paragraph text that a `---` would underline. */
   let prevText = false;
-  for (const line of body.split(/\r?\n/)) {
+  let at = front.length;
+  while (at <= deck.length) {
+    const nl = deck.indexOf('\n', at);
+    const end = nl < 0 ? deck.length : nl;
+    const line = deck.slice(at, end).replace(/\r$/, '');
+    const lineStart = at;
+    at = end + 1;
     if (comment) {
       if (line.includes('-->')) comment = false;
       prevText = false;
-      continue;
+    } else {
+      const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+      if (fence) {
+        const mark = f?.[1];
+        if (f && mark && mark[0] === fence[0] && mark.length >= fence.length && !/\S/.test(line.slice(f[0].length))) fence = '';
+        prevText = false;
+      } else if (f?.[1]) {
+        fence = f[1];
+        prevText = false;
+      } else {
+        const open = line.lastIndexOf('<!--');
+        if (open >= 0 && !line.includes('-->', open + 4)) {
+          comment = true;
+          prevText = false;
+        } else {
+          const rule = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line);
+          if (rule && !(prevText && /^\s{0,3}-+\s*$/.test(line))) {
+            // The slide ends before the break line and its line ending.
+            ranges.push([start, Math.max(start, lineStart - 1)]);
+            start = Math.min(deck.length, end + 1);
+          }
+          prevText =
+            !rule &&
+            /\S/.test(line) &&
+            !/^\s{0,3}(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d{1,9}[.)]\s|<!--)/.test(line) &&
+            !/^\s{4}/.test(line);
+        }
+      }
     }
-    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      const mark = f?.[1];
-      if (f && mark && mark[0] === fence[0] && mark.length >= fence.length && !/\S/.test(line.slice(f[0].length))) fence = '';
-      prevText = false;
-      continue;
-    }
-    if (f?.[1]) {
-      fence = f[1];
-      prevText = false;
-      continue;
-    }
-    const open = line.lastIndexOf('<!--');
-    if (open >= 0 && !line.includes('-->', open + 4)) {
-      comment = true;
-      prevText = false;
-      continue;
-    }
-    const rule = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line);
-    if (rule && !(prevText && /^\s{0,3}-+\s*$/.test(line))) n++;
-    prevText =
-      !rule &&
-      /\S/.test(line) &&
-      !/^\s{0,3}(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d{1,9}[.)]\s|<!--)/.test(line) &&
-      !/^\s{4}/.test(line);
+    if (nl < 0) break;
   }
-  return n;
+  ranges.push([start, deck.length]);
+  return ranges;
+}
+
+/** Which slide `offset` (a cursor position in `deck`) is on. */
+export function slideIndexAt(deck: string, offset: number): number {
+  // The last slide starting at or before it: a cursor on a break line is still on the slide above.
+  let i = 0;
+  slideRanges(deck).forEach(([from], n) => {
+    if (from <= offset) i = n;
+  });
+  return i;
 }
 
 export function oneLine(s: string): string {

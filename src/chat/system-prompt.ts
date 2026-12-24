@@ -7,13 +7,13 @@
  *
  * Placeholders, each replaced with a sentence or two (or nothing):
  * - `{date}`: today's date.
- * - `{task}`: what the model is helping with (chatting, or writing a document).
+ * - `{task}`: what the model is helping with (chatting, writing a document, or slides).
  * - `{resources}`: the sources and tools turned on in Settings (and offline collections, when
  *   there are any), and what the model can't do.
  */
 import type { ToolSettings } from '../onebox/router';
 
-export type PromptTask = 'chat' | 'writing' | 'notebook';
+export type PromptTask = 'chat' | 'writing' | 'slides' | 'notebook';
 
 export interface PromptEnv {
   task: PromptTask;
@@ -45,6 +45,8 @@ const TASK: Record<PromptTask, string> = {
   // adding what the person didn't give.
   writing:
     'Right now you are helping the user write a document in Markdown. Keep to what they’ve written: don’t invent facts, names or numbers.',
+  slides:
+    'Right now you are helping the user write a slide deck in Markdown: short slide titles and bullet points, one idea per slide. Keep to what they’ve written: don’t invent facts, names or numbers.',
   notebook:
     'Right now you are helping the user write Python in a notebook, where each name is defined in one cell only. Write plain, correct code that does what the cell asks.',
 };
@@ -52,6 +54,7 @@ const TASK: Record<PromptTask, string> = {
 const TASK_TINY: Record<PromptTask, string> = {
   chat: 'Answer clearly and briefly.',
   writing: 'Right now you are helping the user write a document.',
+  slides: 'Right now you are helping the user write slides.',
   notebook: 'Right now you are helping the user write Python.',
 };
 

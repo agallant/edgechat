@@ -36,6 +36,8 @@ export interface WriteContext {
   after: string;
   /** The selection lies inside one paragraph or heading (so the result must stay inline). */
   inline: boolean;
+  /** What is being written: a document (the default), or one slide of a deck. */
+  kind?: 'doc' | 'slides';
 }
 
 /** The actions that fit this context and model, in menu order. None without a model. */
@@ -45,7 +47,7 @@ export function availableActions(ctx: WriteContext, params: number): WriteAction
   if (ctx.selected.trim()) {
     if (ctx.selected.trim().length >= 20) ids.push('rewrite', 'shorten');
   } else {
-    if (!ctx.before.trim() && !ctx.after.trim() && cleanTitleWords(ctx.title)) ids.push('outline');
+    if (ctx.kind !== 'slides' && !ctx.before.trim() && !ctx.after.trim() && cleanTitleWords(ctx.title)) ids.push('outline');
     if (ctx.before.trim()) ids.push('continue');
   }
   return ids.filter((id) => params >= ACTIONS[id].minParams);
@@ -129,12 +131,22 @@ export function systemChars(system: string): number {
 export function buildRequest(action: WriteAction, ctx: WriteContext, promptChars: number, narrow = false, system = ''): Request {
   const head = system.trim() ? `${system.trim()}\n\n${WRITING_RULES}` : WRITING_RULES;
   const room = textRoom(promptChars - systemChars(system));
-  const title = ctx.title.trim() ? `Document title: ${ctx.title.trim()}\n\n` : '';
+  const slides = ctx.kind === 'slides';
+  const title = ctx.title.trim() ? `${slides ? 'Deck' : 'Document'} title: ${ctx.title.trim()}\n\n` : '';
   let ask: string;
   let maxNewTokens: number;
   let temperature = 0.3;
   switch (action) {
     case 'continue': {
+      if (slides) {
+        ask =
+          `${title}This slide so far, up to the person's cursor:\n<<<\n${tail(ctx.before, room)}\n>>>\n\n` +
+          `Write the next ${narrow ? 'one or two' : 'one to three'} bullet points for this slide, each on its own line starting with "- ". ` +
+          "Short phrases, not paragraphs. Same language. Don't repeat what's already there. Don't add a heading.";
+        maxNewTokens = narrow ? 60 : 120;
+        temperature = 0.6;
+        break;
+      }
       const unfinished = midSentence(ctx.before);
       ask =
         `${title}The document so far, up to the person's cursor:\n<<<\n${tail(ctx.before, room)}\n>>>\n\n` +
@@ -304,6 +316,13 @@ export function checkOutput(text: string, action: WriteAction, ctx: WriteContext
 
   switch (action) {
     case 'continue': {
+      if (ctx.kind === 'slides') {
+        const lines = text.split('\n').filter((l) => l.trim());
+        if (!lines.length || lines.length > 4) return fail('wrong number of bullets');
+        if (lines.some((l) => !/^\s{0,3}[-*+]\s+\S/.test(l))) return fail('not bullet points');
+        if (lines.some((l) => l.length > 160)) return fail('bullet too long');
+        return { ok: true, text: lines.map((l) => l.replace(/^\s{0,3}[*+]\s/, '- ')).join('\n') };
+      }
       if (text.length < 15) return fail('too short');
       if (text.length > 1500) return fail('too long');
       if (headings.length) return fail('adds a heading');
@@ -353,7 +372,7 @@ function normalize(s: string): string {
 
 /** How a suggestion goes into the document. */
 export function joinContinuation(text: string, ctx: WriteContext): { text: string; inline: boolean } {
-  if (midSentence(ctx.before)) {
+  if (ctx.kind !== 'slides' && midSentence(ctx.before)) {
     const space = /\s$/.test(ctx.before) || /^[,.;:!?)]/.test(text) ? '' : ' ';
     return { text: space + text, inline: true };
   }
