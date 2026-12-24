@@ -95,9 +95,11 @@ Settings.
 
 - Public holidays by country and year (done: "public holidays in Japan 2027", "next bank holiday",
   "is tomorrow a holiday in France", from Nager.Date).
-- Country facts: capital, population, currency, languages (REST Countries).
-- Structured facts from Wikidata ("population of France", "height of Everest"), which the model
-  can't misread.
+- Structured facts from Wikidata, which the model can't misread (done: "population of France",
+  "capital of Peru", "how tall is the Eiffel Tower", "how old is Dolly Parton", "who is the CEO of
+  Apple", and country facts such as currencies, official languages and calling codes; when
+  Wikidata has no value, the question is looked up as before). Country facts were planned on REST
+  Countries, which now redirects every request to a file of the whole dataset on another host.
 - Air quality (done: "air quality in Delhi", part of Weather, from Open-Meteo's CAMS data) and
   marine forecasts (Open-Meteo, like Weather).
 - Recent earthquakes (USGS feeds).

@@ -3,6 +3,7 @@ import { allowances, budgetScale, contextCap, lowerBudget, sourceChars } from '.
 import { caps, engine, generate, interrupt, loadedModel } from '../llm/engine';
 import type { ChatTurn } from '../llm/protocol';
 import { excerptAnswer, withContext } from '../onebox/prompt';
+import { NoFact } from '../onebox/facts';
 import { route, runTool, TOOL_LABELS, type Route, type ToolSettings } from '../onebox/router';
 import type { RetrievedContext } from '../onebox/types';
 import { searchWikipedia } from '../onebox/wikipedia';
@@ -467,8 +468,10 @@ export async function send(text: string): Promise<void> {
   try {
     if (tool) {
       // A tool answers by itself, with or without a model.
-      await answerWithTool(reply, tool, control.signal);
-      return finish();
+      if (await answerWithTool(reply, tool, control.signal)) return finish();
+      // Wikidata had no value: look the question up, or ask the model, as without it.
+      reply.meta = {};
+      if (tool.tool === 'facts' && tool.fallback) lookup = { tool: 'wikipedia', query: tool.fallback };
     }
     if (askNotes) {
       const explicit = detectNotesQuery(content);
@@ -534,7 +537,8 @@ export const MODEL_CHANGED = 'The model changed before this reply started. Send 
 
 const NO_NOTES_MATCH = 'Nothing in your notes matched this question.';
 
-async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wikipedia' }>, signal: AbortSignal): Promise<void> {
+/** False when the tool had no answer and the message should go on as if no tool matched. */
+async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wikipedia' }>, signal: AbortSignal): Promise<boolean> {
   reply.meta = { tool: r.tool };
   try {
     const answer = await unlessStopped(runTool(r), signal);
@@ -542,10 +546,13 @@ async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wik
     reply.meta = { tool: answer.tool, card: answer.card, sources: answer.sources };
   } catch (err) {
     if (err instanceof Stopped) throw err;
+    // Wikidata had no value, or couldn't be reached while a lookup can stand in: carry on without it.
+    if (r.tool === 'facts' && (err instanceof NoFact || r.fallback)) return false;
     // Offline or a service problem: say so plainly rather than let a model guess at live data.
     reply.content = err instanceof Error ? err.message : String(err);
     reply.meta = { tool: r.tool };
   }
+  return true;
 }
 
 async function answerWithLookup(
