@@ -69,6 +69,11 @@ on it runs on your own device, even offline. Your chats never leave it.
   bullets from its lists and first sentences. **Present** shows it full screen: tap or swipe, use
   the arrow keys, and turn on Notes. Export as Marp Markdown (opens in Marp's own tools), a
   standalone web page, or PDF through the print dialog.
+- **Sheets**: a spreadsheet grid with formulas worked out as you type (`=SUM(B2:B9)`,
+  `=IF(C2>100,"high","ok")`, COUNTIF, SUMIF, VLOOKUP, IFERROR and more, written as in Excel).
+  Tap a cell, then tap it again or start typing to edit it in the bar above. **Open CSV or
+  Excel** on the Artifacts screen imports a file as a new sheet; Export saves Excel (`.xlsx`,
+  formulas kept), CSV of the values, a web page or PDF.
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
   continues your text from the cursor or drafts an outline from the title. With 1B or more, it
   also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in
@@ -133,7 +138,7 @@ and open http://localhost:4173/edgechat/.
 | Downloaded-model management (Cache Storage) | `src/llm/cache.ts`, `src/llm/library.ts` |
 | Smart answers: intent detection, tools, Wikipedia retrieval | `src/onebox/` |
 | Notes: chunking, hybrid search, storage | `src/notes/` |
-| Artifacts (documents, slides): storage, exports, writing help; the lazy-loaded editor and slide renderer | `src/artifacts/`, `src/ui/artifacts/` |
+| Artifacts (documents, slides, sheets): storage, exports, writing help; the lazy-loaded editor and slide renderer; the formula engine and `.xlsx` | `src/artifacts/`, `src/ui/artifacts/`, `src/sheets/` |
 | Build, PWA manifest, service worker, CSP | `vite.config.ts` |
 
 - Models run in a Web Worker with [transformers.js](https://huggingface.co/docs/transformers.js)
@@ -166,8 +171,10 @@ and open http://localhost:4173/edgechat/.
   Content-Security-Policy that blocks scripts. Slides are rendered by
   [Marpit](https://marpit.marp.app) (Marp's framework, without its math and code-highlighting
   bundles: about 130 KB gzipped, loaded when a deck opens) into a shadow root, styled with
-  constructed stylesheets, since the page's policy allows no inline styles. The plan for
-  notebooks and spreadsheets is in [`docs/artifacts.md`](docs/artifacts.md).
+  constructed stylesheets, since the page's policy allows no inline styles. Sheets are stored
+  as CSV of what was typed (formulas too), worked out by EdgeChat's own formula engine
+  (`src/sheets/formula.ts`); `.xlsx` files are read and written by `src/sheets/xlsx.ts`, with no
+  library. The plan for notebooks is in [`docs/artifacts.md`](docs/artifacts.md).
 - The system prompt is a template (`src/chat/system-prompt.ts`) filled in per request. It stays
   under about 200 tokens because it's read with every message; instructions about a source go
   in the user turn with that source, where small models follow them best. It may use at most a

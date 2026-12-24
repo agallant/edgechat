@@ -1,0 +1,300 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
+import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
+import { colName, MAX_COLS, MAX_ROWS, padGrid, parseCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
+import { fromXlsx, toXlsx, valuesGrid } from '../sheets/xlsx';
+import { ArtifactBar } from './artifacts/ArtifactBar';
+import { useArtifact } from './artifacts/useArtifact';
+import { BackIcon } from './icons';
+import { closeArtifact } from './nav';
+
+/** Rows and columns kept free below and right of what's filled in, so there's always room to type. */
+const SPARE_ROWS = 10;
+const SPARE_COLS = 3;
+
+function sized(g: Grid): Grid {
+  const t = trimGrid(g);
+  return padGrid(g, Math.max(30, t.length + SPARE_ROWS), Math.max(8, (t[0]?.length ?? 0) + SPARE_COLS));
+}
+
+const kindOf = (v: Value) => (v instanceof CellError ? 'err' : typeof v === 'number' ? 'num' : typeof v === 'boolean' ? 'bool' : '');
+
+/**
+ * A spreadsheet: a grid of cells, each a number, text, or a formula worked out as you type. A cell
+ * is picked by tapping it or with the arrow keys, and edited in the bar above the grid (tap the
+ * picked cell again, press Enter, or just start typing).
+ */
+export function SheetView({ id }: { id: string }) {
+  const { doc, status, message, setMessage, latest, change, flush, deleteIt } = useArtifact(id);
+  const [grid, setGrid] = useState<Grid | null>(null);
+  const [at, setAt] = useState({ c: 0, r: 0 });
+  /** The text in the edit bar while editing, or null when not editing. */
+  const [draft, setDraft] = useState<string | null>(null);
+  const bar = useRef<HTMLInputElement>(null);
+  const table = useRef<HTMLTableElement>(null);
+
+  useEffect(() => {
+    if (doc && !grid) setGrid(sized(parseCsv(doc.content)));
+  }, [doc?.id]);
+
+  const values = useMemo(() => (grid ? evaluateGrid(grid) : []), [grid]);
+
+  // Keep the picked cell in view and focused, unless the edit bar has the focus.
+  useEffect(() => {
+    if (draft !== null) return;
+    const td = table.current?.querySelector<HTMLElement>(`[data-cell="${at.c},${at.r}"]`);
+    td?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (table.current?.contains(document.activeElement)) td?.focus({ preventScroll: true });
+  }, [at, draft === null]);
+
+  if (doc === undefined || (doc && !grid)) return <div class="page" />;
+  if (doc === null || !grid) {
+    return (
+      <div class="page">
+        <header class="topbar">
+          <button type="button" class="icon-btn" onClick={closeArtifact} aria-label="Back to artifacts">
+            <BackIcon />
+          </button>
+          <h1>Not found</h1>
+        </header>
+        <div class="page-body">
+          <p class="hint">This sheet isn’t on this device. It may have been deleted, or made on another device.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const rows = grid.length;
+  const cols = grid[0]!.length;
+  const raw = grid[at.r]?.[at.c] ?? '';
+
+  const update = (next: Grid) => {
+    const g = sized(next);
+    setGrid(g);
+    change({ content: toCsv(g) });
+  };
+  const setCell = (c: number, r: number, text: string) => {
+    if ((grid[r]?.[c] ?? '') === text) return;
+    update(grid.map((row, y) => (y === r ? row.map((v, x) => (x === c ? text : v)) : row)));
+  };
+  const move = (dc: number, dr: number) => setAt((p) => ({ c: Math.min(cols - 1, Math.max(0, p.c + dc)), r: Math.min(rows - 1, Math.max(0, p.r + dr)) }));
+  /** Edit the picked cell in the bar. Focused at once, in the tap or key press, so phones show the keyboard. */
+  const startEdit = (text = raw) => {
+    setDraft(text);
+    const input = bar.current;
+    if (!input) return;
+    input.value = text;
+    input.focus();
+    input.setSelectionRange(text.length, text.length);
+  };
+  const focusCell = (c: number, r: number) => table.current?.querySelector<HTMLElement>(`[data-cell="${c},${r}"]`)?.focus();
+  /** Set while Enter, Tab or Escape ends an edit, so the bar losing focus doesn't save it a second time. */
+  const ending = useRef(false);
+  const endEdit = (save: boolean, dc = 0, dr = 0) => {
+    const next = { c: Math.min(cols - 1, Math.max(0, at.c + dc)), r: Math.min(rows - 1, Math.max(0, at.r + dr)) };
+    ending.current = true;
+    if (save && draft !== null) setCell(at.c, at.r, draft);
+    setDraft(null);
+    setAt(next);
+    // At once, so keys typed straight after land on the next cell, not in the bar.
+    focusCell(next.c, next.r);
+    ending.current = false;
+  };
+
+  const exportAs = (kind: 'xlsx' | 'csv' | 'html' | 'pdf') => {
+    const a = latest.current ?? doc;
+    if (kind === 'xlsx') {
+      const bytes = toXlsx(grid, a.title);
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName(a.title, 'xlsx');
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return;
+    }
+    if (kind === 'csv') return downloadText(fileName(a.title, 'csv'), toCsv(valuesGrid(grid)), 'text/csv;charset=utf-8');
+    const body = tableHtml(a.title, grid);
+    if (kind === 'html') return downloadText(fileName(a.title, 'html'), htmlPage(a.title, body), 'text/html;charset=utf-8');
+    printHtml(a.title, body);
+  };
+
+  const v = values[at.r]?.[at.c] ?? null;
+  return (
+    <div class="page doc-page sheet-page">
+      <ArtifactBar
+        doc={doc}
+        status={status}
+        flush={flush}
+        onDelete={() => void deleteIt((latest.current ?? doc).title)}
+        onError={setMessage}
+        onTitle={(title) => change({ title })}
+      >
+        <button type="button" onClick={() => exportAs('xlsx')}>
+          Excel (.xlsx)
+        </button>
+        <button type="button" onClick={() => exportAs('csv')}>
+          CSV, values (.csv)
+        </button>
+        <button type="button" onClick={() => exportAs('html')}>
+          Web page (.html)
+        </button>
+        <button type="button" onClick={() => exportAs('pdf')}>
+          PDF (print)…
+        </button>
+      </ArtifactBar>
+      {message && (
+        <p class="doc-message" role="alert">
+          {message}{' '}
+          <button type="button" class="link-btn inline" onClick={() => setMessage(null)}>
+            Dismiss
+          </button>
+        </p>
+      )}
+      <div class="sheet-bar">
+        <span class="sheet-ref" aria-hidden="true">
+          {refName(at.c, at.r)}
+        </span>
+        <label class="sr-only" for="sheet-edit">
+          Cell {refName(at.c, at.r)}
+        </label>
+        <input
+          ref={bar}
+          id="sheet-edit"
+          class="sheet-input"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck={false}
+          enterkeyhint="done"
+          placeholder={draft === null && !raw ? 'A number, text, or =formula' : undefined}
+          value={draft ?? raw}
+          onFocus={() => setDraft((d) => d ?? raw)}
+          onInput={(e) => setDraft(e.currentTarget.value)}
+          onBlur={() => {
+            if (!ending.current && draft !== null) {
+              setCell(at.c, at.r, draft);
+              setDraft(null);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              endEdit(true, 0, e.shiftKey ? -1 : 1);
+            } else if (e.key === 'Tab') {
+              e.preventDefault();
+              endEdit(true, e.shiftKey ? -1 : 1, 0);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              endEdit(false);
+            }
+          }}
+        />
+      </div>
+      <p class="sheet-value hint" aria-live="polite">
+        {raw.startsWith('=') && draft === null ? `= ${display(v)}` : ' '}
+      </p>
+      <div class="page-body sheet-body">
+        <div class="sheet-scroll">
+          <table
+            ref={table}
+            class="sheet"
+            role="grid"
+            aria-label={`${doc.title}: ${rows} rows, ${cols} columns`}
+            aria-rowcount={rows + 1}
+            aria-colcount={cols + 1}
+            onKeyDown={(e) => {
+              if (e.target === bar.current) return;
+              const k = e.key;
+              if (k === 'ArrowDown') move(0, 1);
+              else if (k === 'ArrowUp') move(0, -1);
+              else if (k === 'ArrowRight') move(1, 0);
+              else if (k === 'ArrowLeft') move(-1, 0);
+              else if (k === 'Tab') move(e.shiftKey ? -1 : 1, 0);
+              else if (k === 'Home') setAt((p) => ({ c: 0, r: e.ctrlKey || e.metaKey ? 0 : p.r }));
+              else if (k === 'End') setAt((p) => ({ c: cols - 1, r: e.ctrlKey || e.metaKey ? rows - 1 : p.r }));
+              else if (k === 'Enter' || k === 'F2') startEdit();
+              else if (k === 'Delete' || k === 'Backspace') setCell(at.c, at.r, '');
+              else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) startEdit(k);
+              else return;
+              e.preventDefault();
+            }}
+          >
+            <thead>
+              <tr>
+                <th class="sheet-corner" aria-hidden="true" />
+                {grid[0]!.map((_, c) => (
+                  <th key={c} scope="col" class={c === at.c ? 'on' : ''}>
+                    {colName(c)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {grid.map((row, r) => (
+                <tr key={r}>
+                  <th scope="row" class={r === at.r ? 'on' : ''}>
+                    {r + 1}
+                  </th>
+                  {row.map((_, c) => {
+                    const val = values[r]?.[c] ?? null;
+                    const picked = r === at.r && c === at.c;
+                    return (
+                      <td
+                        key={c}
+                        data-cell={`${c},${r}`}
+                        role="gridcell"
+                        tabIndex={picked ? 0 : -1}
+                        aria-selected={picked}
+                        class={`${kindOf(val)}${picked ? ' picked' : ''}`}
+                        // An edit in progress is saved as the bar loses focus to the cell.
+                        onClick={() => (picked ? startEdit() : setAt({ c, r }))}
+                      >
+                        {display(val)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p class="hint sheet-help">
+          Formulas start with <code>=</code>: <code>=SUM(A1:A9)</code>, <code>=AVERAGE(B2:B5)</code>, <code>=IF(C2&gt;100,"high","ok")</code>,{' '}
+          <code>=A2&amp;" "&amp;B2</code>. Also MIN, MAX, COUNT, COUNTIF, SUMIF, ROUND, VLOOKUP, IFERROR and more. Up to {MAX_ROWS} rows and{' '}
+          {MAX_COLS} columns.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** The sheet's values as an HTML table, for the web page and print exports. */
+function tableHtml(title: string, grid: Grid): string {
+  const g = trimGrid(grid);
+  const values = evaluateGrid(g);
+  const rows = values
+    .map(
+      (row) =>
+        `<tr>${row.map((v) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(display(v))}</td>`).join('')}</tr>`,
+    )
+    .join('\n');
+  return `<h1>${escapeHtml(title)}</h1>\n<table>\n${rows}\n</table>`;
+}
+
+/** A new sheet's contents from a CSV or Excel file picked on the device. */
+export async function sheetFromFile(file: File): Promise<{ title: string; content: string; cut: boolean }> {
+  const base = file.name.replace(/\.[^.]+$/, '') || 'Imported sheet';
+  if (/\.xlsx$/i.test(file.name)) {
+    const { grid, cut } = await fromXlsx(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS });
+    return { title: base, content: toCsv(grid), cut };
+  }
+  if (/\.(?:csv|tsv|txt)$/i.test(file.name) || file.type.startsWith('text/')) {
+    const all = parseCsv(await file.text());
+    const cut = all.length > MAX_ROWS || all.some((r) => r.length > MAX_COLS);
+    return { title: base, content: toCsv(all.slice(0, MAX_ROWS).map((r) => r.slice(0, MAX_COLS))), cut };
+  }
+  throw new Error('Pick a CSV or Excel (.xlsx) file.');
+}
