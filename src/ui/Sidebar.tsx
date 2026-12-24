@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { searchChats } from '../chat/search';
 import { activeId, conversations, newChat, openConversation, removeConversation } from '../chat/session';
 import { BookIcon, ChipIcon, CloseIcon, DocIcon, HelpIcon, NotesIcon, PlusIcon, SettingsIcon, TrashIcon } from './icons';
-import { go, sidebarOpen } from './nav';
+import { focusMessage, go, sidebarOpen } from './nav';
 
 function dayLabel(ts: number): string {
   const d = new Date(ts);
@@ -55,8 +56,16 @@ function useDrawerFocus(open: boolean, first: { current: HTMLButtonElement | nul
 export function Sidebar() {
   const closeBtn = useRef<HTMLButtonElement>(null);
   useDrawerFocus(sidebarOpen.value, closeBtn);
+  const [query, setQuery] = useState('');
+  const all = conversations.value;
+  const hits = useMemo(() => (query.trim() ? searchChats(all, query) : null), [all, query]);
+  const open = (id: string, messageId?: string) => {
+    openConversation(id);
+    focusMessage.value = messageId ? { conversationId: id, messageId } : null;
+    go('chat');
+  };
   const groups: { label: string; items: typeof conversations.value }[] = [];
-  for (const c of conversations.value) {
+  for (const c of all) {
     const label = dayLabel(c.updatedAt);
     const g = groups.at(-1);
     if (g?.label === label) g.items.push(c);
@@ -96,40 +105,84 @@ export function Sidebar() {
         >
           <PlusIcon size={18} /> New chat
         </button>
+        {all.length > 0 && (
+          <div class="chat-search">
+            <input
+              type="search"
+              value={query}
+              onInput={(e) => setQuery(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && query) {
+                  // Clears the search first; a second Escape closes the drawer.
+                  e.stopPropagation();
+                  setQuery('');
+                }
+              }}
+              placeholder="Search chats"
+              aria-label="Search chats"
+              enterKeyHint="search"
+              autocomplete="off"
+              spellcheck={false}
+            />
+          </div>
+        )}
         <div class="chat-list">
-          {groups.length === 0 && <p class="empty-list">Your chats will appear here. They're saved only on this device.</p>}
-          {groups.map((g) => (
-            <section key={g.label} aria-label={g.label}>
-              <h2 class="group-label">{g.label}</h2>
+          {hits ? (
+            <section aria-label="Search results">
+              <h2 class="group-label" aria-live="polite">
+                {hits.length === 0 ? 'No chats match' : `${hits.length}${hits.length === 50 ? '+' : ''} chat${hits.length === 1 ? '' : 's'}`}
+              </h2>
               <ul>
-                {g.items.map((c) => (
-                  <li key={c.id} class={c.id === activeId.value ? 'current' : undefined}>
-                    <button
-                      type="button"
-                      class="chat-link"
-                      aria-current={c.id === activeId.value ? 'page' : undefined}
-                      onClick={() => {
-                        openConversation(c.id);
-                        go('chat');
-                      }}
-                    >
-                      {c.title}
-                    </button>
-                    <button
-                      type="button"
-                      class="icon-btn small"
-                      aria-label={`Delete chat “${c.title}”`}
-                      onClick={() => {
-                        if (confirm('Delete this chat?')) void removeConversation(c.id);
-                      }}
-                    >
-                      <TrashIcon size={16} />
+                {hits.map((h) => (
+                  <li key={h.conversationId} class={h.conversationId === activeId.value ? 'current' : undefined}>
+                    <button type="button" class="chat-link search-hit" onClick={() => open(h.conversationId, h.messageId)}>
+                      <span class="hit-title">{h.title}</span>
+                      {h.snippet && (
+                        <span class="hit-snippet">
+                          {h.snippet.before}
+                          <mark>{h.snippet.match}</mark>
+                          {h.snippet.after}
+                        </span>
+                      )}
                     </button>
                   </li>
                 ))}
               </ul>
             </section>
-          ))}
+          ) : (
+            <>
+              {groups.length === 0 && <p class="empty-list">Your chats will appear here. They're saved only on this device.</p>}
+              {groups.map((g) => (
+                <section key={g.label} aria-label={g.label}>
+                  <h2 class="group-label">{g.label}</h2>
+                  <ul>
+                    {g.items.map((c) => (
+                      <li key={c.id} class={c.id === activeId.value ? 'current' : undefined}>
+                        <button
+                          type="button"
+                          class="chat-link"
+                          aria-current={c.id === activeId.value ? 'page' : undefined}
+                          onClick={() => open(c.id)}
+                        >
+                          {c.title}
+                        </button>
+                        <button
+                          type="button"
+                          class="icon-btn small"
+                          aria-label={`Delete chat “${c.title}”`}
+                          onClick={() => {
+                            if (confirm('Delete this chat?')) void removeConversation(c.id);
+                          }}
+                        >
+                          <TrashIcon size={16} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </>
+          )}
         </div>
         <div class="sidebar-bottom">
           <button type="button" class="nav-btn" onClick={() => go('models')}>

@@ -10,7 +10,7 @@ import { Composer } from './Composer';
 import { ChevronIcon, HelpIcon, LockIcon, MenuIcon, PlusIcon } from './icons';
 import { MessageView } from './MessageView';
 import { ModelCard } from './ModelCard';
-import { compose, composeRequest, go, sidebarOpen } from './nav';
+import { compose, composeRequest, focusMessage, go, sidebarOpen } from './nav';
 import { expandSlash, isHelpCommand } from '../onebox/help';
 import { newChat } from '../chat/session';
 
@@ -138,6 +138,23 @@ export function ChatView() {
   useEffect(() => {
     stick.current = true;
   }, [convo?.id]);
+
+  // A search result opens its chat at the message that matched, highlighted for a moment.
+  const target = focusMessage.value;
+  useEffect(() => {
+    if (!target || target.conversationId !== convo?.id) return;
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-msg="${CSS.escape(target.messageId)}"]`);
+    focusMessage.value = null;
+    if (!el) return;
+    stick.current = false;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
+    const t = setTimeout(() => el.classList.remove('flash'), 2000);
+    return () => clearTimeout(t);
+  }, [target, convo?.id]);
 
   // Follow the reply as it streams, unless the reader has scrolled up.
   useEffect(() => {

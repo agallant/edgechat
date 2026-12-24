@@ -27,6 +27,8 @@ export const openArtifactId = signal<string | null>(artifactFromHash());
 /** The article being shown, when the view is `article`. */
 export const article = signal<ArticleRef | null>(parseArticleHash(location.hash));
 export const sidebarOpen = signal(false);
+/** A message to scroll to and highlight once its chat is showing, as when opening a search result. */
+export const focusMessage = signal<{ conversationId: string; messageId: string } | null>(null);
 
 /**
  * Asked before an open document is left, so its last edits are saved first: false keeps it open
