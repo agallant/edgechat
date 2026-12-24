@@ -132,6 +132,13 @@ describe('bestStatements', () => {
     expect(pick({ P580: at('+2025-00-00T00:00:00Z', 9), P582: at('+2027-00-00T00:00:00Z', 9) })).toBe(1);
     expect(pick({ P580: at('+2026-11-00T00:00:00Z', 10) })).toBe(1);
     expect(pick({ P582: at('+2026-11-00T00:00:00Z', 10) })).toBe(0);
+    expect(pick({ P582: at('+2026-12-00T00:00:00Z', 10) })).toBe(0);
+    // A preferred value that may hold today isn't replaced by a normal-rank one; a former one is.
+    const normal = st(item('Q2'));
+    const preferredFrom = (time: string) => st(item('Q1'), { rank: 'preferred', qualifiers: { P580: at(time, 9) } });
+    expect(bestStatements([preferredFrom('+2026-00-00T00:00:00Z'), normal] as never, false, now)).toEqual([]);
+    const ended = st(item('Q1'), { rank: 'preferred', qualifiers: { P582: at('+2020-00-00T00:00:00Z', 9) } });
+    expect(bestStatements([ended, normal] as never, false, now)).toEqual([normal]);
   });
 
   it('prefers preferred ones, and drops those that ended', () => {

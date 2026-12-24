@@ -210,15 +210,21 @@ const qualifierTime = (s: Statement, p: string): string | null => {
  */
 export function bestStatements(list: Statement[], many: boolean, now = new Date()): Statement[] {
   const today = wikidataTime(now);
+  /** Whether a preferred statement may hold today, but its start or end can't say. */
+  let unsurePreferred = false;
   const usable = list.filter((s) => {
     if (s.rank === 'deprecated' || s.mainsnak?.snaktype !== 'value' || !s.mainsnak.datavalue) return false;
     const start = sinceToday(s, 'P580', today);
     const end = sinceToday(s, 'P582', today);
     // A start or end known only to the year or month we're in (2026, asked in 2026) leaves it
     // unknown whether the statement holds today: dropped, so the question is looked up instead.
-    return (start === null || start === 'before') && (end === null || end === 'after');
+    const current = (start === null || start === 'before') && (end === null || end === 'after');
+    if (!current && s.rank === 'preferred' && start !== 'after' && end !== 'before') unsurePreferred = true;
+    return current;
   });
   const preferred = usable.filter((s) => s.rank === 'preferred');
+  // Nor is a normal-rank value shown in place of a preferred one that may be the current one.
+  if (!preferred.length && unsurePreferred) return [];
   const pool = preferred.length ? preferred : usable;
   if (many) return pool;
   // The latest "point in time" (P585) or "start time" (P580), when the statements carry one.
