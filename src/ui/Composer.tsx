@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { expandSlash, isUnfilled, pickedAlone, pickedText, slashMatches, type HelpCommand } from '../onebox/help';
 import { primeTimerSound } from '../onebox/timers';
-import { SendIcon, StopIcon } from './icons';
+import { caps } from '../llm/engine';
+import { acceptVoice, canRecord, cleanTranscript, MAX_SECONDS, record, speechProgress, SPEECH_MODEL_MB, transcribe, voiceAccepted, type Recording } from '../voice/speech';
+import { CloseIcon, MicIcon, SendIcon, StopIcon } from './icons';
 import { enterSends, isPhone } from './keys';
 
 interface Props {
@@ -17,6 +19,7 @@ interface Props {
 }
 
 const phone = isPhone();
+const voice = canRecord();
 
 export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill, onPrefilled }: Props) {
   const [text, setText] = useState('');
@@ -37,6 +40,64 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   const current = open ? (matches[Math.min(active, matches.length - 1)] ?? null) : null;
 
   useEffect(() => setActive(0), [matches.length, matches[0]?.command]);
+
+  // ---- Voice input: record, then Whisper on the device turns it into text in the box ----
+  const [listening, setListening] = useState<'off' | 'recording' | 'transcribing'>('off');
+  const [seconds, setSeconds] = useState(0);
+  const [voiceError, setVoiceError] = useState('');
+  const recording = useRef<Recording | null>(null);
+  useEffect(() => {
+    if (listening !== 'recording') return;
+    const started = Date.now();
+    setSeconds(0);
+    const t = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500);
+    return () => clearInterval(t);
+  }, [listening]);
+  // Leaving the chat stops the microphone.
+  useEffect(() => () => recording.current?.cancel(), []);
+
+  const startVoice = async () => {
+    setVoiceError('');
+    if (!voiceAccepted.value) {
+      if (!confirm(`Voice input turns speech into text on this device, with a ${SPEECH_MODEL_MB} MB speech model downloaded once. Download it and start?`)) return;
+      acceptVoice();
+    }
+    try {
+      recording.current = await record(() => void stopVoice());
+      setListening('recording');
+    } catch (err) {
+      setVoiceError(
+        err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'SecurityError')
+          ? 'EdgeChat isn’t allowed to use the microphone. Allow it in the browser’s site settings to speak a message.'
+          : 'The microphone couldn’t be started.',
+      );
+    }
+  };
+
+  const stopVoice = async () => {
+    const rec = recording.current;
+    recording.current = null;
+    if (!rec) return;
+    setListening('transcribing');
+    try {
+      const heard = cleanTranscript(await transcribe(await rec.stop(), !!caps.value?.oldSafari));
+      if (!heard) setVoiceError('Nothing was heard. Try again, a little closer to the microphone.');
+      else {
+        setText((t) => (t.trim() ? `${t.replace(/\s+$/, '')} ${heard}` : heard));
+        ref.current?.focus();
+      }
+    } catch (err) {
+      setVoiceError(err instanceof Error ? `Speech couldn’t be turned into text: ${err.message}` : 'Speech couldn’t be turned into text.');
+    } finally {
+      setListening('off');
+    }
+  };
+
+  const cancelVoice = () => {
+    recording.current?.cancel();
+    recording.current = null;
+    setListening('off');
+  };
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -172,6 +233,38 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
           }
         }}
       />
+      {(listening !== 'off' || voiceError) && (
+        <p class={`voice-status${voiceError ? ' error' : ''}`} role={voiceError ? 'alert' : 'status'}>
+          {voiceError ||
+            (listening === 'recording'
+              ? `Listening… ${seconds}s of ${MAX_SECONDS}s. Tap the square when you’re done.`
+              : speechProgress.value
+                ? `Downloading the speech model… ${speechProgress.value.total ? Math.floor((speechProgress.value.loaded / speechProgress.value.total) * 100) : 0}%`
+                : 'Turning speech into text…')}
+          {voiceError && (
+            <button type="button" class="link-btn inline" onClick={() => setVoiceError('')}>
+              Dismiss
+            </button>
+          )}
+        </p>
+      )}
+      {voice && !busy && listening === 'recording' && (
+        <button type="button" class="icon-btn voice-cancel" onClick={cancelVoice} aria-label="Cancel recording">
+          <CloseIcon size={18} />
+        </button>
+      )}
+      {voice && !busy && (
+        <button
+          type="button"
+          class={`icon-btn voice-btn${listening === 'recording' ? ' recording' : ''}`}
+          onClick={() => void (listening === 'recording' ? stopVoice() : startVoice())}
+          disabled={listening === 'transcribing'}
+          aria-label={listening === 'recording' ? 'Stop recording and turn it into text' : 'Speak a message'}
+          aria-pressed={listening === 'recording'}
+        >
+          {listening === 'recording' ? <StopIcon size={20} /> : <MicIcon size={20} />}
+        </button>
+      )}
       {busy ? (
         <button type="button" class="send-btn" onClick={onStop} aria-label="Stop generating">
           <StopIcon />
