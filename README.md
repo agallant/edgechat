@@ -34,7 +34,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   masses, NATO spelling, Morse code, HTTP status codes, ISO country and currency codes, IPv4 subnets, cron
   expressions in words) run on the device; weather and air quality (Open-Meteo), exchange rates (Frankfurter,
   ECB data), definitions (Free Dictionary), public holidays (Nager.Date) and facts such as populations,
-  capitals, heights and birthdays (Wikidata, falling back to a Wikipedia lookup) need a connection. The time in a town the browser
+  capitals, heights and birthdays (Wikidata; when it has no value, the question is looked up on
+  Wikipedia or your offline collections if either is on, and otherwise goes to the model) need a connection. The time in a town the browser
   doesn't know by name is looked up on Open-Meteo too, and only while Weather is turned on. Factual questions ("who was…",
   "what is…") fetch a few Wikipedia passages that the model answers from, with numbered
   sources. These work even before a model is downloaded. Each can be turned off in Settings.
@@ -52,7 +53,9 @@ on it runs on your own device, even offline. Your chats never leave it.
   300 MB, for phones) to all of Wikipedia (14 GB of introductions, 53 GB in full), with live
   sizes from Kiwix's catalog. Download one into EdgeChat with pause and resume, or add a ZIM file
   you already have. Questions EdgeChat recognizes as lookups ("who invented the telephone?",
-  "what is photosynthesis?") are then answered from it first, with no lookup leaving the device;
+  "what is photosynthesis?") are then answered from it first, with no lookup leaving the device
+  (a fact question goes to Wikidata first while Facts from Wikidata is on: turn it off in
+  Settings → Smart answers to keep those on the device too);
   other messages go to the model as usual. Sources open the article inside EdgeChat. Live
   Wikipedia is asked only when the Wikipedia tool is on and the collections have nothing, or
   can't be read (a damaged file); the reply says which collections, if any, couldn't be read.

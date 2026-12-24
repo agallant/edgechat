@@ -57,6 +57,9 @@ describe('detectFact', () => {
     });
     expect(route('population of France', { ...DEFAULT_TOOLS, wikipedia: false })).toMatchObject({ tool: 'facts', fallback: null });
     expect(route('what is the population of France', { ...DEFAULT_TOOLS, wikidata: false })?.tool).toBe('wikipedia');
+    // Asked of the user's own notes: not sent to Wikidata.
+    expect(route('who wrote The Hobbit according to my notes?', DEFAULT_TOOLS)?.tool).not.toBe('facts');
+    expect(route('notes: population of France', DEFAULT_TOOLS)?.tool).not.toBe('facts');
   });
 });
 
@@ -100,6 +103,22 @@ describe('bestStatements', () => {
     expect(bestStatements(list as never, false).map((s) => (s.mainsnak?.datavalue?.value as { amount: string }).amount)).toEqual(['+68000000']);
   });
 
+  it('keeps only statements current today: started and not yet ended', () => {
+    const now = new Date('2026-12-24T12:00:00Z');
+    const ceo = [
+      st(item('Q1'), { qualifiers: { P580: when('+2015-01-01T00:00:00Z'), P582: when('+2027-01-01T00:00:00Z') } }),
+      st(item('Q2'), { qualifiers: { P580: when('+2027-01-01T00:00:00Z') } }),
+    ];
+    const ids = (l: unknown[]) => (l as { mainsnak: { datavalue: { value: { id: string } } } }[]).map((s) => s.mainsnak.datavalue.value.id);
+    expect(ids(bestStatements(ceo as never, false, now))).toEqual(['Q1']);
+    expect(ids(bestStatements(ceo as never, false, new Date('2027-02-01T00:00:00Z')))).toEqual(['Q2']);
+    // Only a former value, preferred or not: nothing to show, so the question is looked up.
+    const former = [st(item('Q3'), { rank: 'preferred', qualifiers: { P582: when('+2020-01-01T00:00:00Z') } }), st(item('Q4'), { qualifiers: { P582: when('+2010-01-01T00:00:00Z') } })];
+    expect(bestStatements(former as never, false, now)).toEqual([]);
+    // A current normal statement is kept when the preferred one has ended.
+    expect(ids(bestStatements([former[0], st(item('Q5'))] as never, false, now))).toEqual(['Q5']);
+  });
+
   it('prefers preferred ones, and drops those that ended', () => {
     const list = [st(item('Q1')), st(item('Q2'), { rank: 'preferred' }), st(item('Q3'), { rank: 'preferred', qualifiers: { P582: when('+1999-01-01T00:00:00Z') } })];
     expect(bestStatements(list as never, true).map((s) => (s.mainsnak?.datavalue?.value as { id: string }).id)).toEqual(['Q2']);
@@ -134,6 +153,20 @@ describe('getFact', () => {
     expect(a.sources?.[0]?.url).toBe('https://www.wikidata.org/wiki/Q142');
     expect(calls[0]?.get('search')).toBe('france');
     expect(calls[1]?.get('property')).toBe('P1082');
+  });
+
+  it('names a value that is the subject itself (Singapore’s capital) by the subject’s label', async () => {
+    wikidata({ Q334: { P36: [st(item('Q334'))] } }, [{ id: 'Q334', label: 'Singapore' }] as never);
+    expect((await getFact({ fact: 'capital', subject: 'singapore' })).card?.headline).toBe('Singapore');
+  });
+
+  it('says since when only from a start time', async () => {
+    wikidata({ Q142: { P169: [st(item('Q7'), { qualifiers: { P585: when('+2024-01-01T00:00:00Z') } })] } });
+    const a = await getFact({ fact: 'ceo', subject: 'apple' });
+    expect(a.card?.headline).toBe('Label Q7');
+    expect(a.card?.sub).toBeUndefined();
+    wikidata({ Q142: { P169: [st(item('Q7'), { qualifiers: { P580: when('+2011-08-24T00:00:00Z') } })] } });
+    expect((await getFact({ fact: 'ceo', subject: 'apple' })).card?.sub).toMatch(/^Since /);
   });
 
   it('names items by their labels', async () => {

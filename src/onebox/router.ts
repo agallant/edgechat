@@ -32,6 +32,7 @@ import { detectFact, getFact, type FactIntent } from './facts';
 import { detectHolidays, getHolidays, type HolidayIntent } from './holidays';
 import { detectWeather, geocode, getWeather, type WeatherIntent } from './weather';
 import { detectLookup } from './wikipedia';
+import { detectNotesQuery } from '../notes/intent';
 
 export interface ToolSettings {
   /** Calculator, conversions, dates, number and text tools, and random: all on-device. */
@@ -144,7 +145,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     const holidays = detectHolidays(text, now);
     if (holidays) return { tool: 'holidays', intent: holidays };
   }
-  if (tools.wikidata) {
+  // A question asked of the user's own notes ("… according to my notes") isn't sent to Wikidata.
+  if (tools.wikidata && detectNotesQuery(text) === null) {
     const fact = detectFact(text);
     // "population of France" isn't phrased as a question, but is still worth looking up.
     if (fact) return { tool: 'facts', intent: fact, fallback: tools.wikipedia ? (detectLookup(text) ?? text.toLowerCase().replace(/[?!.]+$/, '')) : null };

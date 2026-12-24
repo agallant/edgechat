@@ -98,7 +98,8 @@ Settings.
 - Structured facts from Wikidata, which the model can't misread (done: "population of France",
   "capital of Peru", "how tall is the Eiffel Tower", "how old is Dolly Parton", "who is the CEO of
   Apple", and country facts such as currencies, official languages and calling codes; when
-  Wikidata has no value, the question is looked up as before). Country facts were planned on REST
+  Wikidata has no value, the question goes on as before: a Wikipedia or offline lookup when one
+  is on, otherwise the model). Country facts were planned on REST
   Countries, which now redirects every request to a file of the whole dataset on another host.
 - Air quality (done: "air quality in Delhi", part of Weather, from Open-Meteo's CAMS data) and
   marine forecasts (Open-Meteo, like Weather).

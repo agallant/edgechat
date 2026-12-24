@@ -203,20 +203,32 @@ const qualifierTime = (s: Statement, p: string): string | null => {
 };
 
 /**
- * The statements to show: never deprecated ones; preferred ones when there are any; and only
- * current ones (no end date). For a value that changes over time (population), the latest.
+ * The statements to show: never deprecated ones, only current ones (started, by its start time,
+ * and not ended, by its end time, at `now`), and of those the preferred ones when there are any.
+ * None when nothing is current, so the question is looked up instead of answered from the past.
+ * For a value that changes over time (population), the latest.
  */
-export function bestStatements(list: Statement[], many: boolean): Statement[] {
-  const usable = list.filter((s) => s.rank !== 'deprecated' && s.mainsnak?.snaktype === 'value' && s.mainsnak.datavalue);
+export function bestStatements(list: Statement[], many: boolean, now = new Date()): Statement[] {
+  const today = wikidataTime(now);
+  const usable = list.filter((s) => {
+    if (s.rank === 'deprecated' || s.mainsnak?.snaktype !== 'value' || !s.mainsnak.datavalue) return false;
+    const start = qualifierTime(s, 'P580');
+    const end = qualifierTime(s, 'P582');
+    return (!start || compareTime(start, today) <= 0) && (!end || compareTime(end, today) > 0);
+  });
   const preferred = usable.filter((s) => s.rank === 'preferred');
-  let pool = preferred.length ? preferred : usable;
-  const current = pool.filter((s) => !s.qualifiers?.P582);
-  if (current.length) pool = current;
+  const pool = preferred.length ? preferred : usable;
   if (many) return pool;
   // The latest "point in time" (P585) or "start time" (P580), when the statements carry one.
   const when = (s: Statement) => qualifierTime(s, 'P585') ?? qualifierTime(s, 'P580') ?? '';
   const sorted = [...pool].sort((a, b) => compareTime(when(b), when(a)));
   return sorted.slice(0, 1);
+}
+
+/** A date in Wikidata's form, "+2026-12-24T00:00:00Z", to compare with statement times. */
+function wikidataTime(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `+${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T00:00:00Z`;
 }
 
 /** Wikidata times are "+2024-01-01T00:00:00Z" or "-0500-…": compare by signed year, then the rest. */
@@ -315,9 +327,9 @@ export async function getFact(intent: FactIntent, now = new Date()): Promise<Too
   // The best-matching item that has the property: "Everest" finds Mount Everest, not a film.
   for (const hit of hits.slice(0, 3)) {
     for (const prop of spec.props) {
-      const found = bestStatements(await claims(hit.id, prop), !!spec.many);
+      const found = bestStatements(await claims(hit.id, prop), !!spec.many, now);
       if (!found.length) continue;
-      const extra = intent.fact === 'age' ? bestStatements(await claims(hit.id, 'P570'), false) : [];
+      const extra = intent.fact === 'age' ? bestStatements(await claims(hit.id, 'P570'), false, now) : [];
       return answer(intent, hit, prop, found, extra, now);
     }
   }
@@ -328,7 +340,9 @@ async function answer(intent: FactIntent, hit: SearchHit, prop: string, found: S
   const spec = SPECS[intent.fact];
   const values = found.map((s) => s.mainsnak?.datavalue).filter((v): v is { type: string; value: unknown } => !!v);
   const itemIds = values.filter((v) => v.type === 'wikibase-entityid').map((v) => (v.value as { id: string }).id);
-  const names = await labels([hit.id, ...itemIds].filter((id) => !hit.label || id !== hit.id));
+  // The subject's own label is known already, and a value can be the subject itself (Singapore's
+  // capital is Singapore).
+  const names = { ...(hit.label && { [hit.id]: hit.label }), ...(await labels([hit.id, ...itemIds].filter((id) => !hit.label || id !== hit.id))) };
   const subject = hit.label ?? names[hit.id] ?? intent.subject;
   const label = prop === 'P2044' && intent.fact === 'height' ? 'Elevation' : prop === 'P2048' && intent.fact === 'elevation' ? 'Height' : spec.label;
 
@@ -372,8 +386,10 @@ async function answer(intent: FactIntent, hit: SearchHit, prop: string, found: S
       headline = `${years} years old`;
       sub = `Born ${formatTime(born)}`;
     }
-  } else if ((intent.fact === 'head of state' || intent.fact === 'head of government' || intent.fact === 'ceo') && asOfYear) {
-    sub = `Since ${formatTime(found[0]?.qualifiers?.P580?.[0]?.datavalue?.value as Time)}`;
+  } else if (intent.fact === 'head of state' || intent.fact === 'head of government' || intent.fact === 'ceo') {
+    // Only a start time says since when; a point in time doesn't.
+    const since = found[0]?.qualifiers?.P580?.[0]?.datavalue?.value as Time | undefined;
+    if (since?.time) sub = `Since ${formatTime(since)}`;
   }
   if (!headline) throw new NoFact(intent);
   const src = { title: `${subject} — Wikidata`, url: `https://www.wikidata.org/wiki/${hit.id}` };

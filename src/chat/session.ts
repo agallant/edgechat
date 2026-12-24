@@ -450,7 +450,7 @@ export async function send(text: string): Promise<void> {
   const routed = route(content, lookupTools(s.tools));
   const tool = routed && routed.tool !== 'wikipedia' ? routed : null;
   // Searched whenever notes are on: the search waits for saved notes that are still loading.
-  const askNotes = !tool && s.tools.notes;
+  let askNotes = !tool && s.tools.notes;
   const status = tool
     ? `${TOOL_LABELS[tool.tool]}…`
     : askNotes && notes.value.length
@@ -469,9 +469,11 @@ export async function send(text: string): Promise<void> {
     if (tool) {
       // A tool answers by itself, with or without a model.
       if (await answerWithTool(reply, tool, control.signal)) return finish();
-      // Wikidata had no value: look the question up, or ask the model, as without it.
+      // Wikidata had no value: go on as without it, notes first, then a lookup or the model.
       reply.meta = {};
       if (tool.tool === 'facts' && tool.fallback) lookup = { tool: 'wikipedia', query: tool.fallback };
+      askNotes = s.tools.notes;
+      if (askNotes && notes.value.length) show({ ...reply, meta: { tool: 'notes', status: 'Searching your notes…' } });
     }
     if (askNotes) {
       const explicit = detectNotesQuery(content);
@@ -496,6 +498,15 @@ export async function send(text: string): Promise<void> {
         // instead, saying first that the notes had nothing.
         const asked = route(explicit, lookupTools(s.tools));
         if (asked?.tool === 'wikipedia') lookup = asked;
+        else if (asked?.tool === 'facts') {
+          // A fact Wikidata holds answers it; otherwise its lookup stands in, as above.
+          if (await answerWithTool(reply, asked, control.signal)) {
+            reply.meta = { ...reply.meta, note: NO_NOTES_MATCH };
+            return finish();
+          }
+          reply.meta = { tool: 'notes', note: NO_NOTES_MATCH };
+          if (asked.fallback) lookup = { tool: 'wikipedia', query: asked.fallback };
+        }
       }
     }
     if (lookup) {

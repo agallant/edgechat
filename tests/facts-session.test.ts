@@ -2,14 +2,20 @@ import 'fake-indexeddb/auto';
 import { signal } from '@preact/signals';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ fact: null as null | (() => Promise<unknown>), liveCalls: [] as string[] }));
+const mocks = vi.hoisted(() => ({ fact: null as null | (() => Promise<unknown>), liveCalls: [] as string[], notesCalls: [] as string[] }));
 
 vi.mock('../src/llm/engine', async () => {
   const { signal: sig } = await import('@preact/signals');
   const { vi: v } = await import('vitest');
   return { engine: sig({ kind: 'idle' }), loadedModel: sig(null), generate: v.fn(), interrupt: v.fn() };
 });
-vi.mock('../src/notes/notes', () => ({ notes: signal([]), searchNotes: () => Promise.resolve([]) }));
+vi.mock('../src/notes/notes', () => ({
+  notes: signal([]),
+  searchNotes: (q: string) => {
+    mocks.notesCalls.push(q);
+    return Promise.resolve([]);
+  },
+}));
 vi.mock('../src/onebox/facts', async (orig) => ({
   ...(await orig<typeof import('../src/onebox/facts')>()),
   getFact: () => mocks.fact!(),
@@ -28,7 +34,8 @@ const { updateSettings, settings } = await import('../src/settings');
 
 beforeEach(() => {
   mocks.liveCalls = [];
-  updateSettings({ tools: { ...settings.value.tools, wikipedia: true, wikidata: true }, offlineLookups: false });
+  mocks.notesCalls = [];
+  updateSettings({ tools: { ...settings.value.tools, wikipedia: true, wikidata: true, notes: false }, offlineLookups: false });
   session.newChat();
 });
 
@@ -56,5 +63,24 @@ describe('facts from Wikidata in the chat', () => {
     mocks.fact = () => Promise.reject(new Error('Wikidata is busy right now. Try again in a minute.'));
     await session.send('what is the population of France?');
     expect(session.active.value?.messages.at(-1)?.content).toContain('Wikidata is busy');
+  });
+
+  it('searches the notes after Wikidata declines, as for any lookup', async () => {
+    updateSettings({ tools: { ...settings.value.tools, notes: true } });
+    mocks.fact = () => Promise.reject(new NoFact({ fact: 'population', subject: 'france' }));
+    await session.send('what is the population of France?');
+    expect(mocks.notesCalls).toEqual(['what is the population of France?']);
+    expect(mocks.liveCalls).toEqual(['population of france']);
+  });
+
+  it('answers from Wikidata when the notes have nothing for a question asked of them', async () => {
+    updateSettings({ tools: { ...settings.value.tools, notes: true } });
+    mocks.fact = () => Promise.resolve({ tool: 'facts', markdown: 'Population of France: **68.4 million**', card: { label: 'Wikidata · France', headline: '68.4 million' } });
+    await session.send('notes: what is the population of France?');
+    const reply = session.active.value?.messages.at(-1);
+    expect(mocks.notesCalls).toEqual(['what is the population of France?']);
+    expect(reply?.meta?.tool).toBe('facts');
+    expect(reply?.meta?.note).toMatch(/Nothing in your notes/);
+    expect(mocks.liveCalls).toEqual([]);
   });
 });

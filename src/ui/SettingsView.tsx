@@ -29,7 +29,7 @@ const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
   {
     key: 'wikidata',
     name: 'Facts from Wikidata',
-    detail: 'For populations, capitals, heights, birthdays and the like: sends the subject’s name (like “France”) to Wikidata. When it has no answer, the question is looked up as usual.',
+    detail: 'For populations, capitals, heights, birthdays and the like: sends the subject’s name (like “France”) to Wikidata. When it has no answer, the question goes on as without it: to Wikipedia or your offline collections when they’re on, otherwise to the model.',
   },
   {
     key: 'wikipedia',
