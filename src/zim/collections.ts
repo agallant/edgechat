@@ -4,6 +4,9 @@ import { blobSource, ZimArchive, ZimError } from './archive';
 import { checkedDownloadUrl, downloadUrl, entryKey, type CatalogEntry, type LiveFile } from './catalog';
 import { searchCollections, type SearchTarget } from './search';
 import { KNOWLEDGE_DIR, type FilesEvent, type FilesRequest } from './files-protocol';
+import { searchIndex } from './fulltext';
+import { deleteIndex, lookup, readMeta, type IndexMeta } from './fulltext-store';
+import type { IndexEvent, IndexRequest } from './index-protocol';
 
 /**
  * Offline knowledge collections (Kiwix ZIM files) kept on this device, in the Origin Private
@@ -465,8 +468,77 @@ export async function removeCollection(id: string): Promise<void> {
       // The list can't be saved: the startup tidy drops the entry once its file is gone.
     }
     archives.delete(id);
+    if (indexing.value?.id === id) cancelSearchIndex();
+    await deleteIndex(id).catch(() => undefined);
+    indexes.value = { ...indexes.value, [id]: null };
     await (await opfs())?.removeEntry(c.file).catch(() => undefined);
   });
+}
+
+// ---- Word indexes ----
+
+/** Each collection's word index, once read: null for none. */
+export const indexes = signal<Record<string, IndexMeta | null>>({});
+/** The index being built, and how far along. */
+export const indexing = signal<{ id: string; phase: 'reading' | 'saving'; done: number; total: number } | null>(null);
+/** Why the last build stopped, by collection, when it didn't finish. */
+export const indexErrors = signal<Record<string, string>>({});
+
+/** Read which collections have an index. */
+export async function refreshIndexes(): Promise<void> {
+  const list = collections.value;
+  const metas = await Promise.all(list.map((c) => readMeta(c.id).catch(() => null)));
+  indexes.value = Object.fromEntries(list.map((c, i) => [c.id, metas[i] ?? null]));
+}
+
+let indexWorker: Worker | null = null;
+
+/** Build (or rebuild) a collection's word index in a worker. */
+export function buildSearchIndex(c: Collection): void {
+  if (indexing.value) return;
+  indexErrors.value = { ...indexErrors.value, [c.id]: '' };
+  indexing.value = { id: c.id, phase: 'reading', done: 0, total: 0 };
+  const w = (indexWorker ??= new Worker(new URL('./index.worker.ts', import.meta.url), { type: 'module', name: 'edgechat-index' }));
+  const stop = (message: string) => {
+    indexing.value = null;
+    if (message) indexErrors.value = { ...indexErrors.value, [c.id]: message };
+    w.removeEventListener('message', onMessage);
+    w.removeEventListener('error', onError);
+  };
+  const onMessage = (e: MessageEvent<IndexEvent>) => {
+    const ev = e.data;
+    if (ev.id !== c.id) return;
+    if (ev.type === 'progress') indexing.value = { id: c.id, phase: ev.phase, done: ev.done, total: ev.total };
+    else if (ev.type === 'done') {
+      indexes.value = { ...indexes.value, [c.id]: ev.meta };
+      stop('');
+    } else stop(ev.cancelled ? '' : ev.message);
+  };
+  const onError = () => {
+    // The worker died (most likely out of memory): a fresh one next time.
+    indexWorker = null;
+    stop('Building the index stopped. The device may be short of memory.');
+  };
+  w.addEventListener('message', onMessage);
+  w.addEventListener('error', onError);
+  w.postMessage({ type: 'build', id: c.id, file: c.file } satisfies IndexRequest);
+}
+
+export function cancelSearchIndex(): void {
+  const id = indexing.value?.id;
+  if (id) indexWorker?.postMessage({ type: 'cancel', id } satisfies IndexRequest);
+}
+
+export async function removeSearchIndex(id: string): Promise<void> {
+  await deleteIndex(id);
+  indexes.value = { ...indexes.value, [id]: null };
+}
+
+/** The articles a collection's index ranks best for a query, when it has one. */
+async function rankedByIndex(target: SearchTarget, query: string, limit: number): Promise<number[]> {
+  const meta = await readMeta(target.id);
+  if (!meta) return [];
+  return searchIndex((term) => lookup(target.id, term), meta.articles, query, limit);
 }
 
 /**
@@ -547,6 +619,6 @@ export async function searchOffline(query: string, signal?: AbortSignal): Return
   const targets = opened.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
   if (!targets.length && opened.length) throw new ZimError('Your offline collections couldn’t be opened.');
   const unopened = list.filter((_, i) => opened[i]!.status === 'rejected').map((c) => c.title);
-  const found = await searchCollections(targets, query, { signal });
+  const found = await searchCollections(targets, query, { signal, ranked: rankedByIndex });
   return { ...found, skipped: [...unopened, ...found.skipped] };
 }
