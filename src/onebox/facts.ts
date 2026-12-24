@@ -212,9 +212,11 @@ export function bestStatements(list: Statement[], many: boolean, now = new Date(
   const today = wikidataTime(now);
   const usable = list.filter((s) => {
     if (s.rank === 'deprecated' || s.mainsnak?.snaktype !== 'value' || !s.mainsnak.datavalue) return false;
-    const start = qualifierTime(s, 'P580');
-    const end = qualifierTime(s, 'P582');
-    return (!start || compareTime(start, today) <= 0) && (!end || compareTime(end, today) > 0);
+    const start = sinceToday(s, 'P580', today);
+    const end = sinceToday(s, 'P582', today);
+    // A start or end known only to the year or month we're in (2026, asked in 2026) leaves it
+    // unknown whether the statement holds today: dropped, so the question is looked up instead.
+    return (start === null || start === 'before') && (end === null || end === 'after');
   });
   const preferred = usable.filter((s) => s.rank === 'preferred');
   const pool = preferred.length ? preferred : usable;
@@ -223,6 +225,30 @@ export function bestStatements(list: Statement[], many: boolean, now = new Date(
   const when = (s: Statement) => qualifierTime(s, 'P585') ?? qualifierTime(s, 'P580') ?? '';
   const sorted = [...pool].sort((a, b) => compareTime(when(b), when(a)));
   return sorted.slice(0, 1);
+}
+
+/**
+ * Whether a statement's start or end time (qualifier `p`) falls before today, after it, or in
+ * the period that holds today at its own precision ('unknown'); null when there's none.
+ */
+function sinceToday(s: Statement, p: string, today: string): 'before' | 'after' | 'unknown' | null {
+  const v = s.qualifiers?.[p]?.[0]?.datavalue?.value as Time | undefined;
+  if (!v?.time) return null;
+  const precision = v.precision ?? 11;
+  if (precision < 11) {
+    const year = (t: string) => Number(t.slice(0, t.indexOf('-', 1)));
+    const [ty, vy] = [year(today), year(v.time)];
+    if (precision === 10) {
+      const month = (t: string) => t.slice(t.indexOf('-', 1) + 1, t.indexOf('-', 1) + 3);
+      if (ty === vy && month(today) === month(v.time)) return 'unknown';
+    } else {
+      // A year, decade, century or millennium: the span of years it names.
+      const span = precision >= 9 ? 1 : 10 ** (9 - precision);
+      const from = Math.floor(vy / span) * span;
+      if (ty >= from && ty < from + span) return 'unknown';
+    }
+  }
+  return compareTime(v.time, today) <= 0 ? 'before' : 'after';
 }
 
 /** A date in Wikidata's form, "+2026-12-24T00:00:00Z", to compare with statement times. */

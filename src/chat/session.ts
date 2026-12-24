@@ -465,10 +465,12 @@ export async function send(text: string): Promise<void> {
   replyControl = control;
 
   let lookup = routed?.tool === 'wikipedia' ? routed : null;
+  /** Why Wikidata couldn't answer, when it couldn't be reached and a lookup stands in. */
+  const failed: { message?: string } = {};
   try {
     if (tool) {
       // A tool answers by itself, with or without a model.
-      if (await answerWithTool(reply, tool, control.signal)) return finish();
+      if (await answerWithTool(reply, tool, control.signal, failed)) return finish();
       // Wikidata had no value: go on as without it, notes first, then a lookup or the model.
       reply.meta = {};
       if (tool.tool === 'facts' && tool.fallback) lookup = { tool: 'wikipedia', query: tool.fallback };
@@ -500,7 +502,8 @@ export async function send(text: string): Promise<void> {
         if (asked?.tool === 'wikipedia') lookup = asked;
         else if (asked?.tool === 'facts') {
           // A fact Wikidata holds answers it; otherwise its lookup stands in, as above.
-          if (await answerWithTool(reply, asked, control.signal)) {
+          show({ ...reply, meta: { tool: 'facts', status: `${TOOL_LABELS.facts}…` } });
+          if (await answerWithTool(reply, asked, control.signal, failed)) {
             reply.meta = { ...reply.meta, note: NO_NOTES_MATCH };
             return finish();
           }
@@ -511,7 +514,7 @@ export async function send(text: string): Promise<void> {
     }
     if (lookup) {
       const notice = reply.meta?.note;
-      await answerWithLookup(reply, lookup.query, convo.messages, show, control.signal, notice);
+      await answerWithLookup(reply, lookup.query, convo.messages, show, control.signal, notice, failed.message);
     } else if (engine.value.kind === 'ready') {
       await answerWithModel(reply, toTurns(systemPromptFor('chat', { maxChars: systemRoom(budget().prompt) }), convo.messages), show, control.signal);
     } else {
@@ -549,7 +552,13 @@ export const MODEL_CHANGED = 'The model changed before this reply started. Send 
 const NO_NOTES_MATCH = 'Nothing in your notes matched this question.';
 
 /** False when the tool had no answer and the message should go on as if no tool matched. */
-async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wikipedia' }>, signal: AbortSignal): Promise<boolean> {
+async function answerWithTool(
+  reply: ChatMessage,
+  r: Exclude<Route, { tool: 'wikipedia' }>,
+  signal: AbortSignal,
+  /** Given the error when Wikidata couldn't be reached and its lookup stands in. */
+  failed?: { message?: string },
+): Promise<boolean> {
   reply.meta = { tool: r.tool };
   try {
     const answer = await unlessStopped(runTool(r), signal);
@@ -558,7 +567,10 @@ async function answerWithTool(reply: ChatMessage, r: Exclude<Route, { tool: 'wik
   } catch (err) {
     if (err instanceof Stopped) throw err;
     // Wikidata had no value, or couldn't be reached while a lookup can stand in: carry on without it.
-    if (r.tool === 'facts' && (err instanceof NoFact || r.fallback)) return false;
+    if (r.tool === 'facts' && (err instanceof NoFact || r.fallback)) {
+      if (!(err instanceof NoFact) && failed) failed.message = err instanceof Error ? err.message : String(err);
+      return false;
+    }
     // Offline or a service problem: say so plainly rather than let a model guess at live data.
     reply.content = err instanceof Error ? err.message : String(err);
     reply.meta = { tool: r.tool };
@@ -574,6 +586,11 @@ async function answerWithLookup(
   signal: AbortSignal,
   /** Said before anything from Wikipedia, e.g. that nothing in your notes matched. */
   notice?: string,
+  /**
+   * Why a service that should have answered couldn't (Wikidata offline): when the lookup finds
+   * nothing either, that is the reply, rather than a model guessing at a fact without sources.
+   */
+  failure?: string,
 ): Promise<void> {
   let ctx: RetrievedContext | null = null;
   let sources: { title: string; url: string }[] | undefined;
@@ -614,6 +631,11 @@ async function answerWithLookup(
   }
   const note = notes.join(' ') || undefined;
   const combined = [notice, note].filter(Boolean).join(' ') || undefined;
+  if (failure && !ctx?.passages.length) {
+    reply.content = failure;
+    reply.meta = { tool: 'facts', note: combined };
+    return;
+  }
   // Credited to the lookup that answered, else to the last one tried: an offline-only miss
   // never says it asked Wikipedia.
   const tool = ctx?.tool === 'knowledge' || (!ctx && offline && !askedOnline) ? ('knowledge' as const) : ('wikipedia' as const);

@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { signal } from '@preact/signals';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ fact: null as null | (() => Promise<unknown>), liveCalls: [] as string[], notesCalls: [] as string[] }));
+const mocks = vi.hoisted(() => ({ fact: null as null | (() => Promise<unknown>), liveCalls: [] as string[], notesCalls: [] as string[], wikiDown: false }));
 
 vi.mock('../src/llm/engine', async () => {
   const { signal: sig } = await import('@preact/signals');
@@ -24,6 +24,7 @@ vi.mock('../src/onebox/wikipedia', async (orig) => ({
   ...(await orig<typeof import('../src/onebox/wikipedia')>()),
   searchWikipedia: (query: string) => {
     mocks.liveCalls.push(query);
+    if (mocks.wikiDown) return Promise.reject(new Error('You’re offline.'));
     return Promise.resolve({ tool: 'wikipedia', query, passages: [{ title: 'France', text: 'France has about 68 million people.', url: 'https://en.wikipedia.org/wiki/France' }] });
   },
 }));
@@ -35,6 +36,7 @@ const { updateSettings, settings } = await import('../src/settings');
 beforeEach(() => {
   mocks.liveCalls = [];
   mocks.notesCalls = [];
+  mocks.wikiDown = false;
   updateSettings({ tools: { ...settings.value.tools, wikipedia: true, wikidata: true, notes: false }, offlineLookups: false });
   session.newChat();
 });
@@ -63,6 +65,24 @@ describe('facts from Wikidata in the chat', () => {
     mocks.fact = () => Promise.reject(new Error('Wikidata is busy right now. Try again in a minute.'));
     await session.send('what is the population of France?');
     expect(session.active.value?.messages.at(-1)?.content).toContain('Wikidata is busy');
+  });
+
+  it('keeps Wikidata’s error when the lookup standing in finds nothing either', async () => {
+    mocks.fact = () => Promise.reject(new Error('Couldn’t reach Wikidata. Check your connection.'));
+    mocks.wikiDown = true;
+    await session.send('what is the population of France?');
+    const reply = session.active.value?.messages.at(-1);
+    expect(mocks.liveCalls).toEqual(['population of france']);
+    expect(reply?.content).toContain('Couldn’t reach Wikidata');
+    expect(reply?.meta?.tool).toBe('facts');
+  });
+
+  it('answers from the lookup when Wikidata can’t be reached but Wikipedia can', async () => {
+    mocks.fact = () => Promise.reject(new Error('Couldn’t reach Wikidata. Check your connection.'));
+    await session.send('what is the population of France?');
+    const reply = session.active.value?.messages.at(-1);
+    expect(reply?.meta?.tool).toBe('wikipedia');
+    expect(reply?.content).not.toContain('Couldn’t reach Wikidata');
   });
 
   it('searches the notes after Wikidata declines, as for any lookup', async () => {

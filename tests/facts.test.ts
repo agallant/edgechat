@@ -105,6 +105,7 @@ describe('bestStatements', () => {
 
   it('keeps only statements current today: started and not yet ended', () => {
     const now = new Date('2026-12-24T12:00:00Z');
+    const when = (time: string) => [{ datavalue: { type: 'time', value: { time, precision: 11 } } }];
     const ceo = [
       st(item('Q1'), { qualifiers: { P580: when('+2015-01-01T00:00:00Z'), P582: when('+2027-01-01T00:00:00Z') } }),
       st(item('Q2'), { qualifiers: { P580: when('+2027-01-01T00:00:00Z') } }),
@@ -117,6 +118,20 @@ describe('bestStatements', () => {
     expect(bestStatements(former as never, false, now)).toEqual([]);
     // A current normal statement is kept when the preferred one has ended.
     expect(ids(bestStatements([former[0], st(item('Q5'))] as never, false, now))).toEqual(['Q5']);
+  });
+
+  it('treats a start or end known only to this year or month as unknown, so it is looked up', () => {
+    const now = new Date('2026-12-24T12:00:00Z');
+    const at = (time: string, precision: number) => [{ datavalue: { type: 'time', value: { time, precision } } }];
+    const pick = (q: Record<string, unknown>) => bestStatements([st(item('Q1'), { qualifiers: q })] as never, false, now).length;
+    expect(pick({ P582: at('+2026-00-00T00:00:00Z', 9) })).toBe(0);
+    expect(pick({ P580: at('+2026-00-00T00:00:00Z', 9) })).toBe(0);
+    expect(pick({ P580: at('+2026-12-00T00:00:00Z', 10) })).toBe(0);
+    expect(pick({ P580: at('+2020-00-00T00:00:00Z', 8) })).toBe(0);
+    // Earlier or later periods still count: started in 2025, or in November; ending in 2027.
+    expect(pick({ P580: at('+2025-00-00T00:00:00Z', 9), P582: at('+2027-00-00T00:00:00Z', 9) })).toBe(1);
+    expect(pick({ P580: at('+2026-11-00T00:00:00Z', 10) })).toBe(1);
+    expect(pick({ P582: at('+2026-11-00T00:00:00Z', 10) })).toBe(0);
   });
 
   it('prefers preferred ones, and drops those that ended', () => {
