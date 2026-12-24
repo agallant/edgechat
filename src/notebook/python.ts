@@ -33,7 +33,7 @@ export function startPython(): Promise<void> {
         const p = waiting.get(ev.id);
         waiting.delete(ev.id);
         if (ev.type === 'failed') p?.reject(new Error(ev.message));
-        else p?.resolve(ev.type === 'analyzed' ? ev.cells : ev.result);
+        else p?.resolve(ev.type === 'ran' ? ev.result : ev.cells);
       }
     });
     w.addEventListener('error', (e) => {
@@ -86,6 +86,11 @@ export function analyzeCells(cells: { id: string; code: string }[]): Promise<Ana
 
 export function runCell(code: string, refs: string[], defs: string[]): Promise<CellResult> {
   return ask<CellResult>({ type: 'run', code, refs, defs });
+}
+
+/** The cells of a marimo `.py` app, read with Python's own parser. */
+export function parseMarimo(source: string): Promise<string[]> {
+  return ask<string[]>({ type: 'parse-marimo', source });
 }
 
 /** Drop names a deleted cell defined. */

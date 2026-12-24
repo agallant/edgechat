@@ -10,11 +10,13 @@ export type PyRequest =
   | { type: 'init'; indexURL: string }
   | { type: 'analyze'; id: string; cells: { id: string; code: string }[] }
   | { type: 'run'; id: string; code: string; refs: string[]; defs: string[] }
-  | { type: 'forget'; defs: string[] };
+  | { type: 'forget'; defs: string[] }
+  | { type: 'parse-marimo'; id: string; source: string };
 
 export type PyEvent =
   | { type: 'ready'; version: string }
   | { type: 'init-error'; message: string }
   | { type: 'analyzed'; id: string; cells: { id: string; defs: string[]; refs: string[]; error?: string }[] }
   | { type: 'ran'; id: string; result: CellResult }
+  | { type: 'parsed'; id: string; cells: string[] }
   | { type: 'failed'; id: string; message: string };

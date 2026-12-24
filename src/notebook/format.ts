@@ -114,3 +114,33 @@ export function toIpynb(nb: Notebook, pythonVersion = '3.14'): string {
     1,
   );
 }
+
+/**
+ * A Jupyter notebook's cells: code cells as they are, Markdown cells as Python comments (cells
+ * here are all code), outputs left behind: they come back when the notebook runs.
+ */
+export function fromIpynb(text: string): Notebook {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new Error('This isn’t a Jupyter notebook.');
+  }
+  const cells = (v as { cells?: unknown }).cells;
+  if (!Array.isArray(cells)) throw new Error('This isn’t a Jupyter notebook.');
+  const out: NotebookCell[] = [];
+  for (const c of cells as { cell_type?: unknown; source?: unknown }[]) {
+    const src = Array.isArray(c?.source) ? c.source.filter((x): x is string => typeof x === 'string').join('') : typeof c?.source === 'string' ? c.source : '';
+    if (c?.cell_type === 'code') out.push({ id: newCellId(), code: src.replace(/\s+$/, '') });
+    else if (c?.cell_type === 'markdown' && src.trim())
+      out.push({
+        id: newCellId(),
+        code: src
+          .replace(/\s+$/, '')
+          .split('\n')
+          .map((l) => (l ? `# ${l}` : '#'))
+          .join('\n'),
+      });
+  }
+  return out.length ? { cells: out } : emptyNotebook();
+}

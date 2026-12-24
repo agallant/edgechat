@@ -102,3 +102,44 @@ def run_cell(code, refs_json, defs_json):
 def forget(defs_json):
     for name in json.loads(defs_json):
         GLOBALS.pop(name, None)
+
+
+def parse_marimo(source):
+    """The cells of a marimo app, read with Python's own parser: each @app.cell function's body,
+    without its closing return, as the code of one cell."""
+    import textwrap
+
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as e:
+        return json.dumps({"error": f"This file isn't valid Python: {e.msg} (line {e.lineno})."})
+    lines = source.splitlines()
+    cells = []
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        is_cell = False
+        for d in node.decorator_list:
+            target = d.func if isinstance(d, ast.Call) else d
+            if isinstance(target, ast.Attribute) and target.attr == "cell":
+                is_cell = True
+        if not is_cell:
+            continue
+        body = list(node.body)
+        if body and isinstance(body[-1], ast.Return):
+            body.pop()
+        if body and isinstance(body[0], ast.Pass) and len(body) == 1:
+            cells.append("")
+            continue
+        if not body:
+            cells.append("")
+            continue
+        start = body[0].lineno - 1
+        # Decorators and comments above the first statement aren't part of it; keep comments.
+        while start > node.lineno and lines[start - 1].strip().startswith("#"):
+            start -= 1
+        end = body[-1].end_lineno
+        cells.append(textwrap.dedent("\n".join(lines[start:end])).rstrip())
+    if not cells:
+        return json.dumps({"error": "No marimo cells (@app.cell) were found in this file."})
+    return json.dumps({"cells": cells})

@@ -45,3 +45,23 @@ describe('notebook format', () => {
     expect(j.cells[3].outputs[0]).toMatchObject({ output_type: 'error', ename: 'ZeroDivisionError', evalue: 'division by zero' });
   });
 });
+
+describe('importing a Jupyter notebook', () => {
+  it('takes code cells as they are and Markdown as comments', async () => {
+    const { fromIpynb } = await import('../src/notebook/format');
+    const nb = fromIpynb(
+      JSON.stringify({
+        cells: [
+          { cell_type: 'markdown', source: ['# Title\n', '\n', 'Some text'] },
+          { cell_type: 'code', source: 'x = 1\nx\n', outputs: [{ output_type: 'stream' }] },
+          { cell_type: 'raw', source: 'ignored' },
+          { cell_type: 'markdown', source: '   ' },
+        ],
+      }),
+    );
+    expect(nb.cells.map((c) => c.code)).toEqual(['# # Title\n#\n# Some text', 'x = 1\nx']);
+    expect(nb.cells[1]).not.toHaveProperty('result');
+    expect(() => fromIpynb('not json')).toThrow(/Jupyter/);
+    expect(() => fromIpynb('{"nope": 1}')).toThrow(/Jupyter/);
+  });
+});

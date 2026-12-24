@@ -41,6 +41,10 @@ function handle(req: PyRequest): void {
     if (req.type === 'analyze') {
       const cells = req.cells.map((c) => ({ id: c.id, ...(JSON.parse(call!('analyze', c.code)) as { defs?: string[]; refs?: string[]; error?: string }) }));
       post({ type: 'analyzed', id: req.id, cells: cells.map((c) => ({ id: c.id, defs: c.defs ?? [], refs: c.refs ?? [], error: c.error })) });
+    } else if (req.type === 'parse-marimo') {
+      const out = JSON.parse(call('parse_marimo', req.source)) as { cells?: string[]; error?: string };
+      if (out.error) throw new Error(out.error);
+      post({ type: 'parsed', id: req.id, cells: out.cells ?? [] });
     } else {
       const result = JSON.parse(call('run_cell', req.code, JSON.stringify(req.refs), JSON.stringify(req.defs)));
       post({ type: 'ran', id: req.id, result });

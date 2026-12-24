@@ -6,7 +6,7 @@ import { excerpt, type Artifact, type ArtifactKind } from '../artifacts/store';
 import { parseNotebook } from '../notebook/format';
 import { DocView } from './DocView';
 import { DocIcon, NotebookIcon, PlusIcon, SheetIcon, SlidesIcon, UploadIcon } from './icons';
-import { NotebookView } from './NotebookView';
+import { notebookFromFile, NotebookView } from './NotebookView';
 import { SheetView, sheetFromFile } from './SheetView';
 import { SlidesView } from './SlidesView';
 import { openArtifact, openArtifactId, stillHere } from './nav';
@@ -71,7 +71,7 @@ function ArtifactList() {
     void loadArtifacts();
   }, []);
 
-  const importSheet = async (files: FileList | null) => {
+  const importFile = async (files: FileList | null) => {
     const file = files?.[0];
     if (picker.current) picker.current.value = '';
     if (!file) return;
@@ -79,6 +79,11 @@ function ArtifactList() {
     importNote.value = '';
     const here = stillHere();
     try {
+      if (/\.(?:py|ipynb)$/i.test(file.name)) {
+        const a = await createDoc(file.name.replace(/\.[^.]+$/, '') || 'Imported notebook', await notebookFromFile(file), 'notebook');
+        if (here()) openArtifact(a.id);
+        return;
+      }
       const { title, content, cut } = await sheetFromFile(file);
       const a = await createDoc(title, content, 'sheet');
       if (cut) importNote.value = `“${a.title}” was larger than a sheet here holds, so only its first part was imported.`;
@@ -127,14 +132,15 @@ function ArtifactList() {
           <PlusIcon size={18} /> New notebook
         </button>
         <button type="button" class="btn" onClick={() => picker.current?.click()}>
-          <UploadIcon size={18} /> Open CSV or Excel
+          <UploadIcon size={18} /> Open a file
         </button>
         <input
           ref={picker}
           type="file"
-          accept=".csv,.tsv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          accept=".csv,.tsv,.txt,.xlsx,.py,.ipynb,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           hidden
-          onChange={(e) => void importSheet(e.currentTarget.files)}
+          aria-label="Open a CSV, Excel, marimo or Jupyter file"
+          onChange={(e) => void importFile(e.currentTarget.files)}
         />
       </div>
       {importNote.value && (
