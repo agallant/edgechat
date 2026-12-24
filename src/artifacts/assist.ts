@@ -50,7 +50,7 @@ export async function suggest(action: WriteAction, ctx: WriteContext, run: Gener
       // selection, so the model must read all of it: a selection that doesn't fit isn't sent.
       const chars = prompt * 3;
       // The person's system prompt, as much of it as leaves the document room (see systemPromptFor).
-      const system = systemPromptFor('writing', { maxChars: Math.min(systemRoom(prompt), systemFits(chars)) });
+      const system = systemPromptFor(ctx.kind === 'slides' ? 'slides' : 'writing', { maxChars: Math.min(systemRoom(prompt), systemFits(chars)) });
       if ((action === 'rewrite' || action === 'shorten') && ctx.selected.trim().length > textRoom(chars - systemChars(system))) return { kind: 'too-long' };
       const req = buildRequest(action, ctx, chars, narrow, system);
       const maxNewTokens = Math.min(req.maxNewTokens, reply);

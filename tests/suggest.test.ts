@@ -227,3 +227,21 @@ describe('review fixes', () => {
   });
 });
 
+
+describe('writing help on a slide', () => {
+  const slide = (over: Partial<WriteContext> = {}) => ctx({ kind: 'slides', title: 'Q3 review', before: '## Results\n\n- Revenue up', ...over });
+
+  it('asks for bullet points, not a paragraph, and never an outline', () => {
+    const req = buildRequest('continue', slide(), 4000);
+    expect(req.turns[1]!.content).toMatch(/Deck title: Q3 review/);
+    expect(req.turns[1]!.content).toMatch(/bullet points for this slide/);
+    expect(availableActions(slide({ before: '', title: 'Q3 review' }), 4)).toEqual([]);
+  });
+
+  it('keeps only bullet replies, and puts them on new lines', () => {
+    expect(checkOutput('- Churn down\n* Costs flat', 'continue', slide())).toEqual({ ok: true, text: '- Churn down\n- Costs flat' });
+    expect(checkOutput('Churn went down a lot this quarter.', 'continue', slide()).ok).toBe(false);
+    expect(checkOutput('- a\n- b\n- c\n- d\n- e', 'continue', slide()).ok).toBe(false);
+    expect(joinContinuation('- Churn down', slide())).toEqual({ text: '- Churn down', inline: false });
+  });
+});

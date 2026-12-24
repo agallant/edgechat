@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadBlob, downloadText, escapeHtml, fileName } from '../artifacts/export';
-import { countSlides } from '../artifacts/slides';
+import { countSlides, slideIndexAt, slideRanges } from '../artifacts/slides';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import type { RenderedDeck } from './artifacts/marp';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
 import { closeArtifact } from './nav';
+import { WriteHelp, type WriteTarget } from './WriteHelp';
+
+interface SlideAnchor {
+  value: string;
+  from: number;
+  to: number;
+}
 
 type Marp = typeof import('./artifacts/marp');
 
@@ -21,6 +28,60 @@ export function SlidesView({ id }: { id: string }) {
   const [presenting, setPresenting] = useState<{ deck: RenderedDeck; start: number } | null>(null);
   const preview = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLTextAreaElement>(null);
+
+  /** Writing help sees only the slide the cursor is on; new bullets go on the next line. */
+  const target: WriteTarget<SlideAnchor> = {
+    context: () => {
+      const t = text.current;
+      if (!t) return null;
+      const { value } = t;
+      let { selectionStart: s, selectionEnd: e } = t;
+      while (s < e && /\s/.test(value[s] ?? '')) s++;
+      while (e > s && /\s/.test(value[e - 1] ?? '')) e--;
+      const [from, to] = slideRanges(value)[slideIndexAt(value, s)] ?? [0, value.length];
+      // A selection across slides isn't one slide's text.
+      if (e > to) return null;
+      const selected = value.slice(s, e);
+      const heading = (s === 0 || value[s - 1] === '\n') && /^#{1,6}\s/.test(selected);
+      return {
+        ctx: {
+          kind: 'slides',
+          before: value.slice(Math.max(from, 0), Math.max(s, from)),
+          selected,
+          after: value.slice(e, to),
+          inline: !selected.includes('\n') && !heading,
+        },
+        anchor: { value, from: s, to: e },
+      };
+    },
+    apply: (anchor, insert, inline) => {
+      const t = text.current;
+      if (!t || t.value !== anchor.value) return false;
+      let { from, to } = anchor;
+      let put = insert;
+      if (from === to && !inline) {
+        // After the line the cursor is on.
+        const end = anchor.value.indexOf('\n', from);
+        const lineEnd = end < 0 ? anchor.value.length : end;
+        const lineStart = anchor.value.lastIndexOf('\n', from - 1) + 1;
+        const line = anchor.value.slice(lineStart, lineEnd);
+        // An empty bullet ("- ") or empty line takes the suggestion in its place.
+        if (/^\s*(?:[-*+]\s*)?$/.test(line)) [from, to] = [lineStart, lineEnd];
+        else {
+          from = to = lineEnd;
+          put = `\n${insert}`;
+        }
+      }
+      t.focus();
+      t.setSelectionRange(from, to);
+      if (!document.execCommand('insertText', false, put)) {
+        t.setRangeText(put, from, to, 'end');
+        change({ content: t.value });
+      }
+      return true;
+    },
+    changed: (anchor) => text.current?.value !== anchor.value,
+  };
 
   useEffect(() => {
     import('./artifacts/marp').then(setMarp, () => setMessage("The slide renderer couldn't load. Your Markdown is safe; try reloading."));
@@ -167,6 +228,7 @@ export function SlidesView({ id }: { id: string }) {
             defaultValue={current().content}
             onInput={(e) => change({ content: e.currentTarget.value })}
           />
+          <WriteHelp target={target} title={current().title} version={version} />
           <p class="hint slides-help">
             A line with <code>---</code> starts a new slide. <code>&lt;!-- _class: lead --&gt;</code> centers one, and other
             comments become speaker notes.

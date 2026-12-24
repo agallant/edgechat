@@ -7,13 +7,13 @@
  *
  * Placeholders, each replaced with a sentence or two (or nothing):
  * - `{date}`: today's date.
- * - `{task}`: what the model is helping with (chatting, or writing a document).
+ * - `{task}`: what the model is helping with (chatting, writing a document, or slides).
  * - `{resources}`: the sources and tools turned on in Settings (and offline collections, when
  *   there are any), and what the model can't do.
  */
 import type { ToolSettings } from '../onebox/router';
 
-export type PromptTask = 'chat' | 'writing';
+export type PromptTask = 'chat' | 'writing' | 'slides';
 
 export interface PromptEnv {
   task: PromptTask;
@@ -45,11 +45,14 @@ const TASK: Record<PromptTask, string> = {
   // adding what the person didn't give.
   writing:
     'Right now you are helping the user write a document in Markdown. Keep to what they’ve written: don’t invent facts, names or numbers.',
+  slides:
+    'Right now you are helping the user write a slide deck in Markdown: short slide titles and bullet points, one idea per slide. Keep to what they’ve written: don’t invent facts, names or numbers.',
 };
 
 const TASK_TINY: Record<PromptTask, string> = {
   chat: 'Answer clearly and briefly.',
   writing: 'Right now you are helping the user write a document.',
+  slides: 'Right now you are helping the user write slides.',
 };
 
 /** Fill in the placeholders of `template` for `env`. Unknown `{words}` are left as they are. */
@@ -89,7 +92,7 @@ function trimLineEnds(text: string): string {
 function resources(env: PromptEnv): string {
   const offline = 'You can’t browse the web or see live information, so don’t guess at it.';
   // Writing help gives the model only the document: sources and tools don't apply there.
-  if (env.task === 'writing') return env.tiny ? '' : offline;
+  if (env.task !== 'chat') return env.tiny ? '' : offline;
   const t = env.tools;
   const sources = [
     env.knowledge && 'offline collections on this device',
