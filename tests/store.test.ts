@@ -5,6 +5,7 @@ import { toTurns } from '../src/chat/session';
 import {
   exportAll,
   importConversations,
+  mergeConversations,
   listConversations,
   parseExport,
   saveConversation,
@@ -131,5 +132,34 @@ describe('model cache helpers', () => {
     expect(formatBytes(1_500_000_000)).toBe('1.5 GB');
     expect(formatBytes(136_000_000)).toBe('136 MB');
     expect(formatBytes(900)).toBe('900 B');
+  });
+});
+
+describe('pins and folders', () => {
+  const base = { id: 'p', title: 'T', createdAt: 1, updatedAt: 5, messages: [] };
+
+  it('keep the latest choice when copies are merged', () => {
+    const pinnedHere = { ...base, pinned: true as const, organizedAt: 10 };
+    const filedThere = { ...base, folder: 'Work', organizedAt: 20 };
+    expect(mergeConversations(pinnedHere, filedThere)).toMatchObject({ folder: 'Work', organizedAt: 20 });
+    expect(mergeConversations(pinnedHere, filedThere).pinned).toBeUndefined();
+    expect(mergeConversations(filedThere, pinnedHere)).toMatchObject({ folder: 'Work', organizedAt: 20 });
+    // An unpin is a choice too: the later copy without a pin wins over an earlier pin.
+    expect(mergeConversations({ ...base, pinned: true, organizedAt: 10 }, { ...base, organizedAt: 30 }).pinned).toBeUndefined();
+    // A copy that never changed them doesn't undo them.
+    expect(mergeConversations({ ...base }, pinnedHere).pinned).toBe(true);
+    expect(mergeConversations(pinnedHere, { ...base }).pinned).toBe(true);
+  });
+
+  it('come through a backup, cleaned', () => {
+    const [c] = parseExport({
+      app: 'edgechat',
+      conversations: [{ ...base, pinned: true, folder: `  Work\n${'x'.repeat(100)}`, organizedAt: 7 }],
+    });
+    expect(c?.pinned).toBe(true);
+    expect(c?.folder).toBe(`Work ${'x'.repeat(100)}`.slice(0, 60));
+    expect(c?.organizedAt).toBe(7);
+    const [d] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinned: 'yes', folder: 3, organizedAt: 'x' }] });
+    expect(d).toEqual({ ...base });
   });
 });

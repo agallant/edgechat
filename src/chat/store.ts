@@ -37,7 +37,16 @@ export interface Conversation {
    * copy from another tab that still has them doesn't bring them back.
    */
   removed?: string[];
+  /** Kept at the top of the chat list. */
+  pinned?: true;
+  /** The folder it's filed in, by name. */
+  folder?: string;
+  /** When `pinned` or `folder` last changed, so the latest choice wins when copies are merged. */
+  organizedAt?: number;
 }
+
+/** Longest folder name kept. */
+export const MAX_FOLDER = 60;
 
 interface EdgeChatDB extends DBSchema {
   conversations: {
@@ -124,7 +133,20 @@ export function mergeConversations(mine: Conversation, other: Conversation | und
   };
   if (removed.length) merged.removed = removed;
   else delete merged.removed;
+  // Pin and folder: whichever copy changed them last (another tab may have filed the chat meanwhile).
+  if ((other.organizedAt ?? 0) > (mine.organizedAt ?? 0)) {
+    delete merged.pinned;
+    delete merged.folder;
+    if (other.pinned) merged.pinned = true;
+    if (other.folder) merged.folder = other.folder;
+    merged.organizedAt = other.organizedAt;
+  }
   return merged;
+}
+
+/** A folder name as kept: one line, trimmed, at most MAX_FOLDER characters; empty for none. */
+export function cleanFolder(v: unknown): string {
+  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, MAX_FOLDER) : '';
 }
 
 /**
@@ -256,15 +278,22 @@ export function parseExport(json: unknown): Conversation[] {
           (m) => !!m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
         ),
     )
-    .map(({ removed: _removed, ...c }) => ({
-      ...c,
-      messages: c.messages.map((m) => {
-        const meta = cleanMeta(m.meta);
-        const msg: ChatMessage = { id: m.id, role: m.role, content: m.content, createdAt: num(m.createdAt) ? m.createdAt : c.createdAt };
-        if (meta) msg.meta = meta;
-        return msg;
-      }),
-    }));
+    .map(({ removed: _removed, pinned, folder, organizedAt, ...c }) => {
+      const out: Conversation = {
+        ...c,
+        messages: c.messages.map((m) => {
+          const meta = cleanMeta(m.meta);
+          const msg: ChatMessage = { id: m.id, role: m.role, content: m.content, createdAt: num(m.createdAt) ? m.createdAt : c.createdAt };
+          if (meta) msg.meta = meta;
+          return msg;
+        }),
+      };
+      const name = cleanFolder(folder);
+      if (pinned === true) out.pinned = true;
+      if (name) out.folder = name;
+      if ((pinned === true || name) && num(organizedAt)) out.organizedAt = organizedAt;
+      return out;
+    });
 }
 
 /** Add imported conversations, keeping the newer copy when an id already exists. */

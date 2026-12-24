@@ -102,6 +102,38 @@ describe('several tabs', () => {
     expect(session.conversations.value[0]?.messages.map((x) => x.id)).toEqual(['u1', 'a1']);
   });
 
+  it('shows a pin or folder set in another tab, and keeps it when this tab sends', async () => {
+    const store = await import('../src/chat/store');
+    await store.saveConversation(convo([msg('u1', 'user', 1), msg('a1', 'assistant', 2)]));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    session.activeId.value = 'c1';
+    // The other tab pins the chat and files it.
+    await store.saveConversation(convo([msg('u1', 'user', 1), msg('a1', 'assistant', 2)], { pinned: true, folder: 'Work', organizedAt: 50 }));
+    await session.onTabMessage({ type: 'changed', id: 'c1' });
+    expect(session.active.value).toMatchObject({ pinned: true, folder: 'Work' });
+    // This tab's next message doesn't undo it, even before it heard.
+    await session.send('more');
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.messages).toHaveLength(4));
+    expect(await store.getConversation('c1')).toMatchObject({ pinned: true, folder: 'Work' });
+  });
+
+  it('pins, files and unfiles a chat without moving it in time', async () => {
+    const store = await import('../src/chat/store');
+    await store.saveConversation(convo([msg('u1', 'user', 1)], { updatedAt: 7 }));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    session.organize('c1', { pinned: true, folder: '  Trips  ' });
+    expect(session.conversations.value[0]).toMatchObject({ pinned: true, folder: 'Trips', updatedAt: 7 });
+    expect(session.folderNames()).toEqual(['Trips']);
+    session.organize('c1', { pinned: false, folder: null });
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.organizedAt).toBeDefined());
+    const stored = await store.getConversation('c1');
+    expect(stored?.pinned).toBeUndefined();
+    expect(stored?.folder).toBeUndefined();
+    expect(stored?.updatedAt).toBe(7);
+  });
+
   it('adds a chat another tab started', async () => {
     const store = await import('../src/chat/store');
     const session = await import('../src/chat/session');

@@ -16,6 +16,7 @@ import { systemPromptFor, systemRoom } from './active-prompt';
 import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft, writeDraft } from './draft';
 import {
   appendMessage,
+  cleanFolder,
   clearConversations,
   deleteConversation,
   exportFile,
@@ -263,6 +264,7 @@ function takeStored(stored: Conversation): void {
   const next = mergeConversations(current, stored);
   const same =
     next.updatedAt === current.updatedAt &&
+    next.organizedAt === current.organizedAt &&
     sameIds(next.messages.map((m) => m.id), current.messages.map((m) => m.id)) &&
     sameIds(next.removed ?? [], current.removed ?? []);
   if (!same) putInMemory(next);
@@ -334,6 +336,28 @@ export async function onTabMessage(m: TabMessage): Promise<void> {
 
 /** The person's own moves between chats since the app opened; recovery never overrides one. */
 let navigations = 0;
+
+/** Pin a chat or file it in a folder (null takes it out), without moving it in time. */
+export function organize(id: string, change: { pinned?: boolean; folder?: string | null }): void {
+  const c = conversations.value.find((x) => x.id === id);
+  if (!c) return;
+  const next: Conversation = { ...c, organizedAt: Date.now() };
+  if (change.pinned !== undefined) {
+    if (change.pinned) next.pinned = true;
+    else delete next.pinned;
+  }
+  if (change.folder !== undefined) {
+    const name = cleanFolder(change.folder);
+    if (name) next.folder = name;
+    else delete next.folder;
+  }
+  upsert(next);
+}
+
+/** Folder names in use, sorted. */
+export function folderNames(list: Conversation[] = conversations.value): string[] {
+  return [...new Set(list.map((c) => c.folder).filter((f): f is string => !!f))].sort((a, b) => a.localeCompare(b));
+}
 
 export function newChat(): void {
   navigations++;

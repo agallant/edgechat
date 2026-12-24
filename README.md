@@ -13,7 +13,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   EdgeChat closed or crashed comes back on the next start, with what was written so far.
   **Search chats** from the top of the chat list: every word must appear in the chat, accents and
   case aside, and a result opens the chat at the message that matched. The search runs on the
-  device.
+  device. **Pin** chats to the top of the list, or file them in **folders** (the ⋯ button on a
+  chat); both are kept in the backup file and stay in step across tabs.
 - **Sized for the device**: how much of the chat and of the sources a model reads at once is
   capped lower on phones, tablets and the CPU, where a browser tab can be closed for using too
   much memory. A reply cut off by a crash makes EdgeChat give that model less from then on
