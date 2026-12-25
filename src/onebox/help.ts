@@ -42,6 +42,9 @@ const ARGS: Record<string, string> = {
   sun: "Paris",
   holidays: "Japan",
   sea: "Biarritz",
+  books: "Ursula K. Le Guin",
+  doi: "10.1038/nature14539",
+  crypto: "bitcoin",
   fact: "France",
   roll: "2d6",
   number: "255 in hex",
@@ -139,7 +142,7 @@ export const HELP: HelpSection[] = [
   },
   {
     title: 'Online lookups',
-    note: 'Only the place, country, word or search phrase is sent, never your chat. Each can be turned off in Settings → Smart answers.',
+    note: 'Only what the question is about (a place, country, word, title or search phrase) is sent, never your chat. Each can be turned off in Settings → Smart answers.',
     commands: [
       c('weather', 'Weather', 'weather in ', 'weather', 'weather', 'weather in Lisbon', 'will it rain tomorrow'),
       c('air', 'Air quality', 'air quality in ', 'weather', 'weather', 'air quality in Delhi'),
@@ -147,6 +150,9 @@ export const HELP: HelpSection[] = [
       c('sun', 'Sunrise and sunset', 'sunrise in ', 'sky', ['offline', 'weather'], 'sunrise in Paris', 'sunset in Tokyo'),
       c('rate', 'Exchange rates', 'convert ', 'currency', 'currency', '100 USD to EUR'),
       c('holidays', 'Public holidays', 'public holidays in ', 'holidays', 'holidays', 'public holidays in Japan', 'next bank holiday in the UK'),
+      c('books', 'Books', 'books by ', 'books', 'books', 'books by Ursula K. Le Guin', 'book The Left Hand of Darkness'),
+      c('doi', 'Papers by DOI', 'doi ', 'books', 'papers', 'doi 10.1038/nature14539'),
+      c('crypto', 'Crypto prices', '{} price', 'crypto', 'crypto', 'bitcoin price', '0.5 eth in eur'),
       c('define', 'Definitions', 'define ', 'dictionary', 'dictionary', 'define serendipity'),
       c('quakes', 'Recent earthquakes', 'recent earthquakes', 'quakes', 'earthquakes', 'recent earthquakes', 'any earthquakes today'),
       c('fact', 'Facts from Wikidata', 'population of ', 'facts', 'wikidata', 'population of France', 'how tall is Mount Everest', 'when was Ada Lovelace born'),
