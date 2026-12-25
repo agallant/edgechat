@@ -102,8 +102,8 @@ Settings.
   Wikipedia or offline lookup when one is on, otherwise the model). Country facts were planned on REST
   Countries, which now redirects every request to a file of the whole dataset on another host.
 - Air quality (done: "air quality in Delhi", part of Weather, from Open-Meteo's CAMS data) and
-  marine forecasts (Open-Meteo, like Weather).
-- Recent earthquakes (USGS feeds).
+  marine forecasts (done: "waves in Biarritz", "sea temperature in Nice", part of Weather).
+- Recent earthquakes (done: "recent earthquakes", "earthquakes near Tokyo", from the USGS).
 - Books by title or author (Open Library); paper metadata by DOI (Crossref).
 - Cryptocurrency prices (CoinGecko's free tier, if its limits allow).
 

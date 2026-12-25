@@ -20,6 +20,7 @@ export type ToolId =
   | 'dictionary'
   | 'holidays'
   | 'facts'
+  | 'quakes'
   | 'wikipedia'
   /** An offline collection (Kiwix) on the device. */
   | 'knowledge'
