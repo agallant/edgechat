@@ -57,6 +57,7 @@ export function Sidebar() {
   const closeBtn = useRef<HTMLButtonElement>(null);
   useDrawerFocus(sidebarOpen.value, closeBtn);
   const [query, setQuery] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
   const all = conversations.value;
   const hits = useMemo(() => (query.trim() ? searchChats(all, query) : null), [all, query]);
   const open = (id: string, messageId?: string) => {
@@ -79,7 +80,19 @@ export function Sidebar() {
         onClick={() => (sidebarOpen.value = false)}
         aria-hidden="true"
       />
-      <nav class={`sidebar${sidebarOpen.value ? ' open' : ''}`} aria-label="Chats">
+      <nav
+        class={`sidebar${sidebarOpen.value ? ' open' : ''}`}
+        aria-label="Chats"
+        onKeyDown={(e) => {
+          // Escape clears the search first, wherever focus is in the drawer (a result, say); the next one
+          // reaches the document handler and closes the drawer.
+          if (e.key === 'Escape' && query) {
+            e.stopPropagation();
+            setQuery('');
+            searchInput.current?.focus();
+          }
+        }}
+      >
         <div class="sidebar-top">
           <span class="brand">
             <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={28} height={28} />
@@ -105,19 +118,13 @@ export function Sidebar() {
         >
           <PlusIcon size={18} /> New chat
         </button>
-        {all.length > 0 && (
+        {(all.length > 0 || query !== '') && (
           <div class="chat-search">
             <input
               type="search"
               value={query}
               onInput={(e) => setQuery(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && query) {
-                  // Clears the search first; a second Escape closes the drawer.
-                  e.stopPropagation();
-                  setQuery('');
-                }
-              }}
+              ref={searchInput}
               placeholder="Search chats"
               aria-label="Search chats"
               enterKeyHint="search"

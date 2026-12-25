@@ -183,7 +183,11 @@ export function go(v: Exclude<View, 'article'>): void {
   // Leaving an open document: only once it's saved. Artifacts goes back to the list.
   void mayLeave().then((ok) => {
     if (n !== navSeq) return;
-    if (!ok) return stayOnDocument();
+    if (!ok) {
+      // The search hit that asked for this chat doesn't apply any more.
+      focusMessage.value = null;
+      return stayOnDocument();
+    }
     if (v === 'artifacts') closeArtifact();
     else move(v);
   });

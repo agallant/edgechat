@@ -130,6 +130,14 @@ export function ChatView() {
   const s = engine.value;
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const seeking = useRef<number | undefined>(undefined);
+  const flash = useRef<{ el: HTMLElement; timer: number } | null>(null);
+  const endFlash = () => {
+    if (!flash.current) return;
+    clearTimeout(flash.current.timer);
+    flash.current.el.classList.remove('flash');
+    flash.current = null;
+  };
 
   const messages = convo?.messages ?? [];
   const showLive = live && live.conversationId === convo?.id;
@@ -147,14 +155,24 @@ export function ChatView() {
     focusMessage.value = null;
     if (!el) return;
     stick.current = false;
+    // Until the jump settles, scroll events don't decide whether to follow a streaming reply.
+    clearTimeout(seeking.current);
+    seeking.current = window.setTimeout(() => (seeking.current = undefined), 1000);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
-    el.classList.remove('flash');
+    // The highlight's lifetime is its own: consuming the request re-runs this effect, which mustn't cut it short.
+    endFlash();
     void el.offsetWidth;
     el.classList.add('flash');
-    const t = setTimeout(() => el.classList.remove('flash'), 2000);
-    return () => clearTimeout(t);
+    flash.current = { el, timer: window.setTimeout(endFlash, 2000) };
   }, [target, convo?.id]);
+  useEffect(
+    () => () => {
+      endFlash();
+      clearTimeout(seeking.current);
+    },
+    [],
+  );
 
   // Follow the reply as it streams, unless the reader has scrolled up.
   useEffect(() => {
@@ -192,6 +210,7 @@ export function ChatView() {
         class="messages"
         ref={scroller}
         onScroll={(e) => {
+          if (seeking.current !== undefined) return;
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}

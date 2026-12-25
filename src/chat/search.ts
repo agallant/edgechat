@@ -15,16 +15,30 @@ export interface ChatHit {
   updatedAt: number;
 }
 
-/** Lowercase without accents, keeping one character per character so offsets still line up. */
-export function fold(s: string): string {
-  let out = '';
+/**
+ * Lowercase without accents. Combining marks are dropped, so a decomposed "re\u0301sume\u0301"
+ * folds like "résumé". `at[i]` is where folded unit i came from in the original, with one entry past
+ * the end, so a match can be mapped back for its snippet.
+ */
+export function foldMap(s: string): { text: string; at: number[] } {
+  let text = '';
+  const at: number[] = [];
+  let o = 0;
   for (const ch of s) {
-    const base = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    // Characters that fold to more or fewer UTF-16 units (rare: "ß", some ligatures) keep their length.
-    out += base.length === ch.length ? base : ch.toLowerCase().length === ch.length ? ch.toLowerCase() : ch;
+    if (!/\p{M}/u.test(ch)) {
+      const base = ch.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+      // Characters that fold to more or fewer UTF-16 units (rare: "ß", some ligatures) keep their length.
+      const f = base.length === ch.length ? base : ch.toLowerCase().length === ch.length ? ch.toLowerCase() : ch;
+      text += f;
+      for (let k = 0; k < f.length; k++) at.push(o + k);
+    }
+    o += ch.length;
   }
-  return out;
+  at.push(s.length);
+  return { text, at };
 }
+
+export const fold = (s: string) => foldMap(s).text;
 
 export const queryWords = (q: string) => fold(q).split(/\s+/).filter((w) => w.length > 0);
 
@@ -52,7 +66,8 @@ export function searchChats(conversations: Conversation[], query: string, limit 
   const hits: (ChatHit & { inTitle: boolean })[] = [];
   for (const c of conversations) {
     const title = fold(c.title);
-    const texts = c.messages.map((m) => fold(m.content));
+    const folded = c.messages.map((m) => foldMap(m.content));
+    const texts = folded.map((f) => f.text);
     // Every word somewhere in the chat, not necessarily in one message.
     if (!words.every((w) => title.includes(w) || texts.some((t) => t.includes(w)))) continue;
     const inTitle = words.every((w) => title.includes(w));
@@ -69,7 +84,10 @@ export function searchChats(conversations: Conversation[], query: string, limit 
       const t = texts[best]!;
       const word = words.map((w) => ({ w, at: t.indexOf(w) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0]!;
       hit.messageId = m.id;
-      hit.snippet = snippetAt(m.content, word.at, word.w.length);
+      // Back to the original text: the match runs up to the next kept character, so trailing marks stay in it.
+      const map = folded[best]!.at;
+      const from = map[word.at]!;
+      hit.snippet = snippetAt(m.content, from, map[word.at + word.w.length]! - from);
     }
     hits.push(hit);
   }

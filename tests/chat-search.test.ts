@@ -17,6 +17,14 @@ const chats = [
 ];
 
 describe('searchChats', () => {
+  it('matches decomposed accents, in messages and queries, and highlights the original text', () => {
+    const decomposed = [chat('d', 'Notes', 5, 'Update my re\u0301sume\u0301 tonight')];
+    const [hit] = searchChats(decomposed, 'resume');
+    expect(hit?.snippet).toEqual({ before: 'Update my ', match: 're\u0301sume\u0301', after: ' tonight' });
+    expect(searchChats(decomposed, 're\u0301sume\u0301').length).toBe(1);
+    expect(searchChats(chats, 'cafe\u0301').map((h) => h.conversationId)).toEqual(['c']);
+  });
+
   it('finds a word in a message, with a snippet around it', () => {
     const [hit, ...rest] = searchChats(chats, 'jacket');
     expect(rest).toEqual([]);
