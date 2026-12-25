@@ -27,6 +27,8 @@ export const openArtifactId = signal<string | null>(artifactFromHash());
 /** The article being shown, when the view is `article`. */
 export const article = signal<ArticleRef | null>(parseArticleHash(location.hash));
 export const sidebarOpen = signal(false);
+/** A message to scroll to and highlight once its chat is showing, as when opening a search result. */
+export const focusMessage = signal<{ conversationId: string; messageId: string } | null>(null);
 
 /**
  * Asked before an open document is left, so its last edits are saved first: false keeps it open
@@ -145,6 +147,8 @@ export function stillHere(): () => boolean {
 export function openArtifact(id: string): void {
   sidebarOpen.value = false;
   navSeq++;
+  // Any pending jump to a search result is superseded (a conflict copy opened while leaving a document, say).
+  focusMessage.value = null;
   const { edgechatBack: back, edgechatArtifact } = navState();
   const open = openArtifactId.value;
   const url = docHash(id);
@@ -181,7 +185,11 @@ export function go(v: Exclude<View, 'article'>): void {
   // Leaving an open document: only once it's saved. Artifacts goes back to the list.
   void mayLeave().then((ok) => {
     if (n !== navSeq) return;
-    if (!ok) return stayOnDocument();
+    if (!ok) {
+      // The search hit that asked for this chat doesn't apply any more.
+      focusMessage.value = null;
+      return stayOnDocument();
+    }
     if (v === 'artifacts') closeArtifact();
     else move(v);
   });

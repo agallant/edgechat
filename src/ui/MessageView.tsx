@@ -224,7 +224,7 @@ export function MessageView({ message, streaming, onRegenerate }: Props) {
 
   if (message.role === 'user') {
     return (
-      <div class="msg user">
+      <div class="msg user" data-msg={message.id}>
         <div class="bubble">{message.content}</div>
       </div>
     );
@@ -247,7 +247,7 @@ export function MessageView({ message, streaming, onRegenerate }: Props) {
   const via = meta?.tool && meta.model ? `with ${TOOL_LABELS[meta.tool]}` : null;
 
   return (
-    <div class="msg assistant" aria-busy={streaming ? 'true' : undefined}>
+    <div class="msg assistant" data-msg={message.id} aria-busy={streaming ? 'true' : undefined}>
       {meta?.card && <ToolCard card={meta.card} />}
       {showText && message.content ? (
         <Markdown text={message.content} />
