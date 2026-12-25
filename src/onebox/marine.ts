@@ -25,7 +25,7 @@ export function detectMarine(message: string): MarineIntent | null {
     .replace(/\s+/g, ' ');
   if (s.length > 120 || !ASK.test(s)) return null;
   // About the sea in general, or something else that has waves ("radio waves", "how do waves form").
-  if (/\b(why|cause|causes|explain|how (?:do|does)|what (?:is|are) (?:a |the )?(?:wave|swell|surf)s?$|form|poem|story|essay|song|history|learn|lesson|board|wetsuit|tides?|radio|sound|light|micro|brain|gravitational|seismic|electromagnetic|shock|ultrasonic|alpha|beta|gamma|theta|delta|sine|square|standing|transverse|longitudinal|heat ?wave|new wave|mexican wave|crime|of (?:immigration|layoffs|covid|protests))\b/.test(s)) {
+  if (/\b(why|cause|causes|explain|how (?:do|does)|what (?:is|are) (?:a |the )?(?:wave|swell|surf)s?$|form|poem|story|essay|song|history|learn|lesson|board|wetsuit|tides?|radio|sound|light|micro|brain|(?:gravitational|seismic|electromagnetic|shock|ultrasonic|alpha|beta|gamma|theta|delta|sine|square|standing|transverse|longitudinal) waves?|heat ?wave|new wave|mexican wave|crime|of (?:immigration|layoffs|covid|protests))\b/.test(s)) {
     return null;
   }
   // "what are gravitational waves?": a kind of wave, defined, isn't a place's waves.
@@ -127,6 +127,8 @@ export function marineAnswer(placeName: string, day: MarineIntent['day'], data: 
     if (num(d.wave_direction_dominant?.[1])) rows.push({ label: 'From', value: compass(d.wave_direction_dominant[1]) });
   } else {
     lead = 'Now';
+    // Asked for tomorrow, but there's no forecast for it: say so rather than answer a different question silently.
+    if (day === 'tomorrow') rows.push({ label: 'Tomorrow', value: 'no forecast yet; showing current conditions' });
     headline = num(c.wave_height) ? `${h(c.wave_height)} waves · ${seaState(metres(c.wave_height))}` : `Sea ${Math.round(c.sea_surface_temperature as number)}${deg}`;
     if (num(c.wave_period)) rows.push({ label: 'Wave period', value: `${Math.round(c.wave_period)} s${num(c.wave_direction) ? `, from the ${compass(c.wave_direction)}` : ''}` });
     if (num(c.swell_wave_height) && c.swell_wave_height > 0)

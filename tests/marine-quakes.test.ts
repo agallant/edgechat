@@ -14,6 +14,8 @@ describe('detectMarine', () => {
     ['marine forecast for Brighton', 'brighton', 'now'],
     ['how big are the waves at Nazaré today', 'nazaré', 'now'],
     ['waves in Surf City, NC', 'surf city, nc', 'now'],
+    // A place whose name is also a kind of wave.
+    ['surf forecast in Delta, BC', 'delta, bc', 'now'],
   ])('"%s" asks about the sea at %s', (q, place, day) => {
     expect(detectMarine(q)).toEqual({ kind: 'marine', place, day });
   });
@@ -73,6 +75,12 @@ describe('marineAnswer', () => {
     expect(a.card?.headline).toBe('Waves up to 2.4 m · Moderate');
     // The temperature is today's, and says so.
     expect(a.card?.rows).toContainEqual({ label: 'Sea temperature now', value: '15°C' });
+  });
+
+  it("says when tomorrow's forecast is missing", () => {
+    const a = marineAnswer('Ericeira', 'tomorrow', { current: data.current }, false);
+    expect(a.card?.lead).toBe('Now');
+    expect(a.card?.rows).toContainEqual({ label: 'Tomorrow', value: 'no forecast yet; showing current conditions' });
   });
 
   it('reads sea states from metres even in feet', () => {
