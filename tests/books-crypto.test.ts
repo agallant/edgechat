@@ -100,6 +100,9 @@ describe('book answers', () => {
     expect(paperAnswer({ title: ['The <i>E. coli</i> genome'] }, '10.1/x').card?.headline).toBe('The E. coli genome');
     expect(paperAnswer({ title: ['<scr<script>ipt>alert(1)</script>'] }, '10.1/x').card?.headline).not.toMatch(/[<>]/);
     expect(paperAnswer({ title: ['<b></b>'] }, '10.1/x').card?.headline).toBe('10.1/x');
+    // A comparison sign isn't markup: the rest of the title stays.
+    expect(paperAnswer({ title: ['p < 0.05 improves recovery'] }, '10.1/x').card?.headline).toBe('p ＜ 0.05 improves recovery');
+    expect(paperAnswer({ title: ['Effects of <i>x</i> > 2'] }, '10.1/x').card?.headline).toBe('Effects of x ＞ 2');
   });
 
   afterEach(() => vi.unstubAllGlobals());

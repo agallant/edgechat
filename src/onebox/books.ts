@@ -183,16 +183,24 @@ const citeName = (a: { given?: string; family?: string; name?: string }) =>
   a.family ? `${a.family}${a.given ? `, ${a.given.split(/[\s-]+/).map((g) => `${g[0]}.`).join(' ')}` : ''}` : (a.name ?? '');
 
 /**
- * Crossref titles carry JATS markup (<i>, <sub>): keep the words, and leave no angle bracket at all,
- * however the markup nests (so "<scr<script>ipt>" can't become a tag).
+ * Crossref titles carry JATS markup (<i>, <sub>): drop the tags and keep the words. A "<" or ">" that
+ * isn't part of a tag ("p < 0.05") stays as a look-alike (＜ ＞) that can never form one, however the
+ * input nests ("<scr<script>ipt>").
  */
 export function plainTitle(raw: string): string {
+  const TAG = /^<\/?[A-Za-z][^<>]*>/;
   let out = '';
-  let depth = 0;
-  for (const ch of raw) {
-    if (ch === '<') depth++;
-    else if (ch === '>') depth = Math.max(0, depth - 1);
-    else if (depth === 0) out += ch;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === '<') {
+      const tag = TAG.exec(raw.slice(i));
+      if (tag) {
+        i += tag[0].length - 1;
+        continue;
+      }
+      out += '＜';
+    } else if (ch === '>') out += '＞';
+    else out += ch;
   }
   return out.replace(/\s+/g, ' ').trim();
 }
