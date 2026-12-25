@@ -151,7 +151,7 @@ export const HELP: HelpSection[] = [
       c('rate', 'Exchange rates', 'convert ', 'currency', 'currency', '100 USD to EUR'),
       c('holidays', 'Public holidays', 'public holidays in ', 'holidays', 'holidays', 'public holidays in Japan', 'next bank holiday in the UK'),
       c('books', 'Books', 'books by ', 'books', 'books', 'books by Ursula K. Le Guin', 'book The Left Hand of Darkness'),
-      c('doi', 'Papers by DOI', 'doi ', 'books', 'books', 'doi 10.1038/nature14539'),
+      c('doi', 'Papers by DOI', 'doi ', 'books', 'papers', 'doi 10.1038/nature14539'),
       c('crypto', 'Crypto prices', '{} price', 'crypto', 'crypto', 'bitcoin price', '0.5 eth in eur'),
       c('define', 'Definitions', 'define ', 'dictionary', 'dictionary', 'define serendipity'),
       c('quakes', 'Recent earthquakes', 'recent earthquakes', 'quakes', 'earthquakes', 'recent earthquakes', 'any earthquakes today'),

@@ -48,8 +48,10 @@ export interface ToolSettings {
   holidays: boolean;
   /** Recent earthquakes, from the USGS. */
   earthquakes: boolean;
-  /** Books from Open Library, and papers by DOI from Crossref. */
+  /** Books from Open Library. */
   books: boolean;
+  /** Papers by DOI, from Crossref. */
+  papers: boolean;
   /** Cryptocurrency prices, from CoinGecko. */
   crypto: boolean;
   /** Facts such as populations, capitals and heights, from Wikidata. */
@@ -67,6 +69,7 @@ export const DEFAULT_TOOLS: ToolSettings = {
   holidays: true,
   earthquakes: true,
   books: true,
+  papers: true,
   crypto: true,
   wikidata: true,
   wikipedia: true,
@@ -156,6 +159,11 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     const calc = detectCalc(text);
     if (calc) return { tool: 'calculator', ...calc };
   }
+  // Before Weather: "book The Weather Machine" names a book.
+  if (tools.books || tools.papers) {
+    const book = detectBook(text);
+    if (book && (book.kind === 'doi' ? tools.papers : tools.books)) return { tool: 'books', intent: book };
+  }
   if (tools.weather) {
     const air = detectAir(text);
     if (air) return { tool: 'weather', intent: air };
@@ -167,10 +175,6 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
   if (tools.earthquakes) {
     const quakes = detectQuakes(text);
     if (quakes) return { tool: 'quakes', intent: quakes, lookup: tools.weather };
-  }
-  if (tools.books) {
-    const book = detectBook(text);
-    if (book) return { tool: 'books', intent: book };
   }
   if (tools.holidays) {
     const holidays = detectHolidays(text, now);
@@ -190,7 +194,8 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
   if (!tools.weather && (detectWeather(text) || detectAir(text) || detectMarine(text))) return null;
   if (!tools.earthquakes && detectQuakes(text)) return null;
   if (!tools.crypto && detectCrypto(text)) return null;
-  if (!tools.books && detectBook(text)?.kind === 'doi') return null;
+  const book = detectBook(text);
+  if (book && !(book.kind === 'doi' ? tools.papers : tools.books)) return null;
   if (!tools.currency && detectCurrency(text)) return null;
   if (!tools.dictionary && detectDefine(text)) return null;
   if (!tools.holidays && detectHolidays(text, now)) return null;

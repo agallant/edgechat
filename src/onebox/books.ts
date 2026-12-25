@@ -12,8 +12,16 @@ export type BookIntent =
   | { kind: 'isbn'; isbn: string }
   | { kind: 'doi'; doi: string };
 
-/** A DOI: "10." then a registrant code, "/" and a suffix (anything up to whitespace). */
-const DOI = /\b(10\.\d{4,9}\/[^\s"<>]+)/i;
+/** A DOI: "10." then a registrant code, "/" and a suffix (anything up to whitespace; old Wiley suffixes have angle brackets). */
+const DOI = /\b(10\.\d{4,9}\/[^\s"]+)/i;
+
+/** Drops sentence punctuation after a DOI, and a ")" only when it closes nothing in the DOI itself. */
+export function trimDoi(doi: string): string {
+  let d = doi.replace(/[.,;\]]+$/, '');
+  const count = (c: string) => d.split(c).length - 1;
+  while (d.endsWith(')') && count(')') > count('(')) d = d.slice(0, -1).replace(/[.,;\]]+$/, '');
+  return d;
+}
 
 export function detectBook(message: string): BookIntent | null {
   const raw = message.trim().replace(/’/g, "'");
@@ -27,7 +35,7 @@ export function detectBook(message: string): BookIntent | null {
       .replace(/^\s*(?:doi:?|look up|lookup|find|cite|citation for|reference for|what is|what's|paper|article)\s*/gi, '')
       .replace(/^\s*(?:doi:?|the|this|paper|article)\s*/gi, '')
       .replace(/[\s?.!:]+/g, '');
-    if (!rest) return { kind: 'doi', doi: doi[1]!.replace(/[.,;)\]]+$/, '') };
+    if (!rest) return { kind: 'doi', doi: trimDoi(doi[1]!) };
   }
   const s = raw.toLowerCase().replace(/[?!.]+$/, '').replace(/\s+/g, ' ');
   const isbn = /^(?:(?:look ?up|find|search(?: for)?|what(?:'s| is)(?: the)? book(?: with)?|which book (?:has|is)|book(?: with)?)\s+)?isbn(?:-1[03])?:?\s*([\dx -]{10,17})$/.exec(s);
@@ -43,8 +51,10 @@ export function detectBook(message: string): BookIntent | null {
   const title = /^(?:(?:find|look ?up|search(?: for)?|tell me about|info on|details (?:of|for|on))\s+)?the (?:book|novel) (.{2,80})$|^(?:find|look ?up|search(?: for)?)\s+(?:a )?(?:book|novel)(?: called| titled| named)? (.{2,80})$|^(?:book|novel):? (.{2,80})$/.exec(s);
   if (title) {
     const t = (title[1] ?? title[2] ?? title[3] ?? '').replace(/^(?:called|titled|named) /, '').trim();
-    // "book a table", "book a flight": a booking, not a book.
-    if (!/^(?:a|an|me|my|us|our|your|for|tickets?|flights?|tables?|rooms?|hotels?|appointments?|reviews?|club|recommendations?|ideas?|about)\b/.test(t)) {
+    // "book a table", "book a flight": a booking, not a book. Only a bare "book …" can be one; after
+    // "the book" or "find a book called", "A Tale of Two Cities" is a title.
+    const booking = title[3] !== undefined && /^(?:a|an|me|my|us|our|your|for|tickets?|flights?|tables?|rooms?|hotels?|appointments?)\b/.test(t);
+    if (!booking && !/^(?:reviews?|club|recommendations?|ideas?|about|on)\b/.test(t)) {
       return { kind: 'title', title: t };
     }
   }
@@ -114,7 +124,7 @@ const fold = (s: string) =>
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 
 export function authorAnswer(asked: string, docs: OLDoc[]): ToolAnswer {

@@ -65,7 +65,7 @@ const coinNames = Object.keys(COINS).sort((a, b) => b.length - a.length).map((k)
 const fiatNames = Object.keys(FIAT).sort((a, b) => b.length - a.length).join('|');
 const COIN = `(${coinNames})`;
 const IN = String.raw`(?:\s+(?:in|to|into|as|vs\.?|against)\s+(${fiatNames}))?`;
-const NUM = String.raw`(\d+(?:[.,]\d+)?|\.\d+)`;
+const NUM = String.raw`(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?|\.\d+)`;
 
 const PATTERNS: RegExp[] = [
   // "bitcoin price", "btc price in eur", "price of ethereum", "what is the price of solana in gbp"
@@ -89,7 +89,8 @@ export function detectCrypto(message: string): CryptoIntent | null {
   const amount = AMOUNT.exec(s);
   if (amount) {
     const coin = COINS[amount[2]!];
-    const n = Number(amount[1]!.replace(',', '.'));
+    // "1,000" is a thousand, as the app writes numbers; "0,5" (a decimal comma) is a half.
+    const n = Number(/^\d{1,3}(?:,\d{3})+$/.test(amount[1]!) ? amount[1]!.replace(/,/g, '') : amount[1]!.replace(',', '.'));
     if (coin && Number.isFinite(n) && n > 0) return { coin: coin[0], vs: FIAT[amount[3]!] ?? 'usd', amount: n };
   }
   for (const re of PATTERNS) {
