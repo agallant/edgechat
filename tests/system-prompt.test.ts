@@ -18,7 +18,7 @@ describe('renderSystemPrompt', () => {
     expect(p).toContain('Help with questions');
     expect(p).toContain('passages from Wikipedia and the user’s notes');
     expect(p).toContain('cite them like [1]');
-    expect(p).toContain('The app answers maths, unit conversions and dates, weather, exchange rates, word definitions and public holidays by itself.');
+    expect(p).toContain('The app answers maths, unit conversions and dates, weather, exchange rates, word definitions, public holidays and facts such as populations and capitals by itself.');
     expect(p).toContain('can’t browse the web');
     expect(p).toMatch(/say so plainly/);
     expect(p).not.toMatch(/\n{3,}/);

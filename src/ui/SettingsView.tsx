@@ -27,6 +27,11 @@ const TOOLS: { key: keyof ToolSettings; name: string; detail: string }[] = [
   { key: 'dictionary', name: 'Definitions', detail: 'Sends the word to the Free Dictionary API.' },
   { key: 'holidays', name: 'Public holidays', detail: 'Sends the country code and year to Nager.Date.' },
   {
+    key: 'wikidata',
+    name: 'Facts from Wikidata',
+    detail: 'For populations, capitals, heights, birthdays and the like: sends the subject’s name (like “France”) to Wikidata. When it has no answer, the question goes on as without it: to Wikipedia or your offline collections when they’re on, otherwise to the model.',
+  },
+  {
     key: 'wikipedia',
     name: 'Wikipedia for factual questions',
     detail:

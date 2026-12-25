@@ -76,6 +76,12 @@ describe('detectHolidays', () => {
     });
   });
 
+  it('keeps a year on next-holiday questions, and refuses a past one', () => {
+    expect(d('next bank holiday in the UK next year')).toEqual({ kind: 'next', country: 'GB', year: 2027 });
+    expect(d('next public holiday in Canada in 2028')).toEqual({ kind: 'next', country: 'CA', year: 2028 });
+    expect(d('next public holiday in Canada in 2025')).toBeNull();
+  });
+
   it('checks today and tomorrow', () => {
     expect(d('is today a public holiday in France')).toEqual({ kind: 'today', country: 'FR', year: 2026 });
     expect(d('Is tomorrow a bank holiday?', 'GB')).toEqual({ kind: 'tomorrow', country: 'GB', year: 2026 });

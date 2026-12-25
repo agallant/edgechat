@@ -65,6 +65,7 @@ const CONNECT_SRC = [
   'https://api.frankfurter.dev',
   'https://api.dictionaryapi.dev',
   'https://date.nager.at',
+  'https://www.wikidata.org',
   'https://en.wikipedia.org',
   // Offline knowledge (src/zim/): Kiwix's catalog, only while the Knowledge screen is open. Downloads
   // run in a worker (src/zim/files.worker.ts) and only from Kiwix's own server; listed for completeness.

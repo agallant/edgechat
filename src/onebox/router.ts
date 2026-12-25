@@ -28,9 +28,11 @@ import { answerText, codeBlock, detectText, type TextIntent } from './texttools'
 import type { ToolAnswer, ToolId } from './types';
 import { detectConversion, type Conversion } from './units';
 import { detectAir, getAir, type AirIntent } from './air';
+import { detectFact, getFact, type FactIntent } from './facts';
 import { detectHolidays, getHolidays, type HolidayIntent } from './holidays';
 import { detectWeather, geocode, getWeather, type WeatherIntent } from './weather';
 import { detectLookup } from './wikipedia';
+import { detectNotesQuery } from '../notes/intent';
 
 export interface ToolSettings {
   /** Calculator, conversions, dates, number and text tools, and random: all on-device. */
@@ -40,6 +42,8 @@ export interface ToolSettings {
   dictionary: boolean;
   /** Public holidays by country and year, from Nager.Date. */
   holidays: boolean;
+  /** Facts such as populations, capitals and heights, from Wikidata. */
+  wikidata: boolean;
   wikipedia: boolean;
   /** Answer from the notes you've added, when a question matches them. On-device. */
   notes: boolean;
@@ -51,6 +55,7 @@ export const DEFAULT_TOOLS: ToolSettings = {
   currency: true,
   dictionary: true,
   holidays: true,
+  wikidata: true,
   wikipedia: true,
   notes: true,
 };
@@ -76,6 +81,8 @@ export type Route =
   | { tool: 'currency'; intent: CurrencyIntent }
   | { tool: 'dictionary'; word: string }
   | { tool: 'holidays'; intent: HolidayIntent }
+  /** With the lookup to make instead when Wikidata has no value. */
+  | { tool: 'facts'; intent: FactIntent; fallback: string | null }
   | { tool: 'wikipedia'; query: string };
 
 /** Which tool, if any, should handle this message. */
@@ -138,6 +145,12 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     const holidays = detectHolidays(text, now);
     if (holidays) return { tool: 'holidays', intent: holidays };
   }
+  // A question asked of the user's own notes ("… according to my notes") isn't sent to Wikidata.
+  if (tools.wikidata && detectNotesQuery(text) === null) {
+    const fact = detectFact(text);
+    // "population of France" isn't phrased as a question, but is still worth looking up.
+    if (fact) return { tool: 'facts', intent: fact, fallback: tools.wikipedia ? (detectLookup(text) ?? text.toLowerCase().replace(/[?!.]+$/, '')) : null };
+  }
   if (tools.dictionary) {
     const word = detectDefine(text);
     if (word) return { tool: 'dictionary', word };
@@ -175,6 +188,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   currency: 'Currency',
   dictionary: 'Dictionary',
   holidays: 'Public holidays',
+  facts: 'Wikidata',
   wikipedia: 'Wikipedia',
   knowledge: 'Offline knowledge',
   notes: 'Your notes',
@@ -223,6 +237,8 @@ export async function runTool(r: Exclude<Route, { tool: 'wikipedia' }>, now = ne
       return getDefinition(r.word);
     case 'holidays':
       return getHolidays(r.intent, now);
+    case 'facts':
+      return getFact(r.intent, now);
   }
 }
 
