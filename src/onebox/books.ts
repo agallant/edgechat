@@ -184,11 +184,14 @@ const citeName = (a: { given?: string; family?: string; name?: string }) =>
 
 /**
  * Crossref titles carry JATS markup (<i>, <sub>): drop the tags and keep the words. A "<" or ">" that
- * isn't part of a tag ("p < 0.05") stays as a look-alike (＜ ＞) that can never form one, however the
+ * isn't part of a known tag ("p < 0.05") stays as a look-alike (＜ ＞) that can never form one, however the
  * input nests ("<scr<script>ipt>").
  */
 export function plainTitle(raw: string): string {
-  const TAG = /^<\/?[A-Za-z][^<>]*>/;
+  // Only names Crossref deposits use (JATS, HTML, MathML), optionally prefixed jats: or mml:, with
+  // attributes only as name=value: "x<y and z>0" is text, not a tag.
+  const TAG =
+    /^<\/?(?:jats:|mml:)?(?:i|b|u|em|strong|sub|sup|sc|scp|italic|bold|underline|monospace|small-caps|span|p|br|title|inline-formula|alternatives|tex-math|math|mi|mo|mn|ms|mtext|mrow|msub|msup|msubsup|mfrac|msqrt|mover|munder|mspace|mstyle|mfenced|menclose|mtable|mtr|mtd|semantics|annotation)(?:\s+[\w:.-]+\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s<>"'=]+))*\s*\/?>/i;
   let out = '';
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i]!;
