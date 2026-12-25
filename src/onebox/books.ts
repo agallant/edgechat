@@ -53,8 +53,8 @@ export function detectBook(message: string): BookIntent | null {
     const t = (title[1] ?? title[2] ?? title[3] ?? '').replace(/^(?:called|titled|named) /, '').trim();
     // "book a table", "book a flight": a booking, not a book. Only a bare "book …" can be one; after
     // "the book" or "find a book called", "A Tale of Two Cities" is a title.
-    const booking = title[3] !== undefined && /^(?:a|an|me|my|us|our|your|for|tickets?|flights?|tables?|rooms?|hotels?|appointments?)\b/.test(t);
-    if (!booking && !/^(?:reviews?|club|recommendations?|ideas?|about|on)\b/.test(t)) {
+    const booking = title[3] !== undefined && /^(?:a|an|me|my|us|our|your|for|on|tickets?|flights?|tables?|rooms?|hotels?|appointments?)\b/.test(t);
+    if (!booking && !/^(?:reviews?|club|recommendations?|ideas?|about)\b/.test(t)) {
       return { kind: 'title', title: t };
     }
   }

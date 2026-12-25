@@ -160,10 +160,9 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
     if (calc) return { tool: 'calculator', ...calc };
   }
   // Before Weather: "book The Weather Machine" names a book.
-  if (tools.books || tools.papers) {
-    const book = detectBook(text);
-    if (book && (book.kind === 'doi' ? tools.papers : tools.books)) return { tool: 'books', intent: book };
-  }
+  // With its switch off, a book question goes to the model, not to Weather or a Wikipedia search.
+  const book = detectBook(text);
+  if (book) return (book.kind === 'doi' ? tools.papers : tools.books) ? { tool: 'books', intent: book } : null;
   if (tools.weather) {
     const air = detectAir(text);
     if (air) return { tool: 'weather', intent: air };
@@ -194,8 +193,6 @@ export function route(message: string, tools: ToolSettings = DEFAULT_TOOLS, now 
   if (!tools.weather && (detectWeather(text) || detectAir(text) || detectMarine(text))) return null;
   if (!tools.earthquakes && detectQuakes(text)) return null;
   if (!tools.crypto && detectCrypto(text)) return null;
-  const book = detectBook(text);
-  if (book && !(book.kind === 'doi' ? tools.papers : tools.books)) return null;
   if (!tools.currency && detectCurrency(text)) return null;
   if (!tools.dictionary && detectDefine(text)) return null;
   if (!tools.holidays && detectHolidays(text, now)) return null;

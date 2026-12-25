@@ -21,6 +21,8 @@ describe('detectBook', () => {
     ['10.1000/abc(12)', { kind: 'doi', doi: '10.1000/abc(12)' }],
     ['find the book A Tale of Two Cities', { kind: 'title', title: 'a tale of two cities' }],
     ['look up a book called A Wizard of Earthsea', { kind: 'title', title: 'a wizard of earthsea' }],
+    ['find the book On the Road', { kind: 'title', title: 'on the road' }],
+    ['look up a book called On Chesil Beach', { kind: 'title', title: 'on chesil beach' }],
   ])('"%s"', (q, intent) => {
     expect(detectBook(q)).toEqual(intent);
   });
@@ -41,6 +43,8 @@ describe('detectBook', () => {
     expect(route('book The Weather Machine', DEFAULT_TOOLS)).toEqual({ tool: 'books', intent: { kind: 'title', title: 'the weather machine' } });
     // Off, a book question goes to the model, not to a Wikipedia search.
     expect(route('what are books by Toni Morrison?', { ...DEFAULT_TOOLS, books: false })).toBeNull();
+    expect(route('book The Weather Machine', { ...DEFAULT_TOOLS, books: false, papers: false })).toBeNull();
+    expect(route('find the book The Weather Machine', { ...DEFAULT_TOOLS, books: false })).toBeNull();
     expect(route('doi 10.1038/nature14539', { ...DEFAULT_TOOLS, papers: false })).toBeNull();
     expect(route('doi 10.1038/nature14539', { ...DEFAULT_TOOLS, books: false })?.tool).toBe('books');
     expect(route('books by Ursula K. Le Guin', { ...DEFAULT_TOOLS, papers: false })?.tool).toBe('books');
