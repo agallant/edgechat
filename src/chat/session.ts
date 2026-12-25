@@ -342,15 +342,17 @@ let navigations = 0;
 export function organize(id: string, change: { pinned?: boolean; folder?: string | null }): void {
   const c = conversations.value.find((x) => x.id === id);
   if (!c) return;
+  // Later than the choice it replaces, even one stamped by a device whose clock ran ahead (a backup
+  // from it would otherwise keep winning until this clock caught up).
   const now = Date.now();
   const next: Conversation = { ...c };
   if (change.pinned !== undefined) {
-    next.pinnedAt = now;
+    next.pinnedAt = Math.max(now, (c.pinnedAt ?? 0) + 1);
     if (change.pinned) next.pinned = true;
     else delete next.pinned;
   }
   if (change.folder !== undefined) {
-    next.folderAt = now;
+    next.folderAt = Math.max(now, (c.folderAt ?? 0) + 1);
     const name = cleanFolder(change.folder);
     if (name) next.folder = name;
     else delete next.folder;

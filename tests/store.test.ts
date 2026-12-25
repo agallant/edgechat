@@ -186,6 +186,14 @@ describe('pins and folders', () => {
     expect(await importConversations([newer])).toBe(0);
   });
 
+  it('keeps a message saved while an import applies a folder choice', async () => {
+    await saveConversation(convo('race', 20));
+    const more = { ...convo('race', 21), messages: [...convo('race', 21).messages, { id: 'new', role: 'user' as const, content: 'more', createdAt: 21 }] };
+    await Promise.all([importConversations([{ ...convo('race', 10), folder: 'Work', folderAt: 60 }]), saveConversation(more)]);
+    expect(await getConversation('race')).toMatchObject({ updatedAt: 21, folder: 'Work' });
+    expect((await getConversation('race'))?.messages.map((m) => m.id)).toEqual(['race-m', 'new']);
+  });
+
   it('trims a folder name cut at the length limit, so cleaning it again keeps it', () => {
     const name = cleanFolder(`${'a'.repeat(59)} x`);
     expect(name).toBe('a'.repeat(59));

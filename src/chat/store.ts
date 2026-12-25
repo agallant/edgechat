@@ -326,18 +326,20 @@ export async function importConversations(items: Conversation[]): Promise<number
   const d = await db();
   let added = 0;
   for (const c of items) {
-    const existing = await d.get('conversations', c.id);
-    if (!existing) {
-      await d.put('conversations', c);
-      added++;
-      continue;
+    // Read, choose and write in one transaction, so a message another tab saves meanwhile isn't lost.
+    const tx = d.transaction('conversations', 'readwrite');
+    const existing = await tx.store.get(c.id);
+    let next: Conversation | undefined = c;
+    if (existing) {
+      const newer = existing.updatedAt < c.updatedAt;
+      next = withOrganization(newer ? c : existing, existing, c);
+      if (!newer && sameOrganization(next, existing)) next = undefined;
     }
-    const newer = existing.updatedAt < c.updatedAt;
-    const next = withOrganization(newer ? c : existing, existing, c);
-    if (newer || !sameOrganization(next, existing)) {
-      await d.put('conversations', next);
+    if (next) {
+      await tx.store.put(next);
       added++;
     }
+    await tx.done;
   }
   return added;
 }

@@ -134,6 +134,8 @@ describe('several tabs', () => {
     await session.send('more');
     await vi.waitFor(async () => expect((await store.getConversation('c1'))?.messages).toHaveLength(4));
     expect(await store.getConversation('c1')).toMatchObject({ pinned: true, folder: 'Work' });
+    // And this tab's own list picks them up from the save.
+    await vi.waitFor(() => expect(session.active.value).toMatchObject({ pinned: true, folder: 'Work' }));
   });
 
   it('keeps a folder chosen in another tab when this tab pins the chat', async () => {
@@ -145,6 +147,19 @@ describe('several tabs', () => {
     session.organize('c1', { pinned: true });
     await vi.waitFor(async () => expect((await store.getConversation('c1'))?.pinned).toBe(true));
     expect((await store.getConversation('c1'))?.folder).toBe('Work');
+  });
+
+  it('lets a choice here replace one from a backup stamped by a clock that ran ahead', async () => {
+    const store = await import('../src/chat/store');
+    const future = Date.now() + 1e10;
+    await store.saveConversation(convo([msg('u1', 'user', 1)], { pinned: true, pinnedAt: future, folder: 'Work', folderAt: future }));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    session.organize('c1', { pinned: false, folder: null });
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.pinned).toBeUndefined());
+    const stored = await store.getConversation('c1');
+    expect(stored?.folder).toBeUndefined();
+    expect(session.active.value ?? session.conversations.value[0]).not.toHaveProperty('pinned');
   });
 
   it('pins, files and unfiles a chat without moving it in time', async () => {
