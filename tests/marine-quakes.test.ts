@@ -13,6 +13,7 @@ describe('detectMarine', () => {
     ['water temperature in Miami beach', 'miami beach', 'now'],
     ['marine forecast for Brighton', 'brighton', 'now'],
     ['how big are the waves at Nazaré today', 'nazaré', 'now'],
+    ['waves in Surf City, NC', 'surf city, nc', 'now'],
   ])('"%s" asks about the sea at %s', (q, place, day) => {
     expect(detectMarine(q)).toEqual({ kind: 'marine', place, day });
   });
@@ -21,6 +22,11 @@ describe('detectMarine', () => {
     expect(detectMarine('surf forecast')).toEqual({ kind: 'marine', place: null, day: 'now' });
     expect(detectMarine("what's the sea temperature")).toEqual({ kind: 'marine', place: null, day: 'now' });
     expect(detectMarine('how are the waves')).toEqual({ kind: 'marine', place: null, day: 'now' });
+    // The request words before the ask aren't a place.
+    expect(detectMarine('show me waves')).toEqual({ kind: 'marine', place: null, day: 'now' });
+    expect(detectMarine('check surf')).toEqual({ kind: 'marine', place: null, day: 'now' });
+    // The bare form of the /sea shortcut.
+    expect(detectMarine('wave height')).toEqual({ kind: 'marine', place: null, day: 'now' });
   });
 
   it.each([
@@ -33,6 +39,9 @@ describe('detectMarine', () => {
     'water temperature for green tea',
     'what is a swell',
     'the waves',
+    'what are gravitational waves?',
+    'what are seismic waves',
+    'weather in Surf City, NC',
   ])('leaves "%s" alone', (q) => {
     expect(detectMarine(q)).toBeNull();
   });
@@ -62,6 +71,8 @@ describe('marineAnswer', () => {
     const a = marineAnswer('Ericeira', 'tomorrow', data, false);
     expect(a.card?.lead).toBe('Tomorrow');
     expect(a.card?.headline).toBe('Waves up to 2.4 m · Moderate');
+    // The temperature is today's, and says so.
+    expect(a.card?.rows).toContainEqual({ label: 'Sea temperature now', value: '15°C' });
   });
 
   it('reads sea states from metres even in feet', () => {
@@ -91,6 +102,8 @@ describe('detectQuakes', () => {
     ['show me earthquakes in the last 24 hours', null, 'day'],
     ['have there been any earthquakes near Istanbul recently', 'istanbul', 'recent'],
     ['earthquakes worldwide', null, 'recent'],
+    ['earthquakes near Tokyo in the past week', 'tokyo', 'week'],
+    ['earthquakes in the past month', null, 'month'],
   ])('"%s" asks for earthquakes near %s', (q, place, span) => {
     expect(detectQuakes(q)).toEqual({ place, span });
   });
@@ -103,6 +116,7 @@ describe('detectQuakes', () => {
     'the 1906 San Francisco earthquake',
     'write a story about an earthquake',
     'earthquake safety tips',
+    'earthquakes in Japan in 2011',
   ])('leaves "%s" alone', (q) => {
     expect(detectQuakes(q)).toBeNull();
   });
@@ -124,7 +138,8 @@ describe('quake answers', () => {
   it('lists the latest and names the strongest', () => {
     const a = quakeAnswer([f(4.6, 'A', 1), f(6.1, 'B', 30, 1), f(4.9, 'C', 50)], 'worldwide', 7, now);
     expect(a.card?.headline).toBe('3 · strongest M 6.1');
-    expect(a.card?.rows?.[1]).toEqual({ label: 'yesterday', value: 'M 6.1 · B · tsunami alert issued' });
+    expect(a.card?.rows?.[1]).toEqual({ label: 'yesterday', value: 'M 6.1 · B · large ocean quake: see tsunami.gov for any warnings' });
+    expect(a.sources?.map((x) => x.url)).toContain('https://www.tsunami.gov/');
     expect(a.sources?.[1]?.url).toContain('/B');
   });
 
@@ -158,6 +173,10 @@ describe('quake answers', () => {
     expect(usgs.searchParams.get('maxradiuskm')).toBe('300');
     expect(usgs.searchParams.get('starttime')).toBe('2026-11-24T15:00:00');
     expect(a.card?.label).toContain('within 300 km of Tokyo');
+    // A week asked for is a week, near a place too.
+    calls.length = 0;
+    await getQuakes({ place: 'tokyo', span: 'week' }, true, now);
+    expect(new URL(calls.find((c) => c.includes('orderby=time')) ?? '').searchParams.get('starttime')).toBe('2026-12-17T15:00:00');
   });
 
   it('asks for Weather to find a place', async () => {

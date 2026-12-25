@@ -143,7 +143,7 @@ export const HELP: HelpSection[] = [
     commands: [
       c('weather', 'Weather', 'weather in ', 'weather', 'weather', 'weather in Lisbon', 'will it rain tomorrow'),
       c('air', 'Air quality', 'air quality in ', 'weather', 'weather', 'air quality in Delhi'),
-      c('sea', 'Waves and sea temperature', 'waves in ', 'weather', 'weather', 'waves in Biarritz', 'sea temperature in Nice'),
+      c('sea', 'Waves and sea temperature', 'wave height in ', 'weather', 'weather', 'waves in Biarritz', 'sea temperature in Nice'),
       c('sun', 'Sunrise and sunset', 'sunrise in ', 'sky', ['offline', 'weather'], 'sunrise in Paris', 'sunset in Tokyo'),
       c('rate', 'Exchange rates', 'convert ', 'currency', 'currency', '100 USD to EUR'),
       c('holidays', 'Public holidays', 'public holidays in ', 'holidays', 'holidays', 'public holidays in Japan', 'next bank holiday in the UK'),

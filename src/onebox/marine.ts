@@ -25,9 +25,11 @@ export function detectMarine(message: string): MarineIntent | null {
     .replace(/\s+/g, ' ');
   if (s.length > 120 || !ASK.test(s)) return null;
   // About the sea in general, or something else that has waves ("radio waves", "how do waves form").
-  if (/\b(why|cause|causes|explain|how (?:do|does)|what (?:is|are) (?:a |the )?(?:wave|swell|surf)s?$|form|poem|story|essay|song|history|learn|lesson|board|wetsuit|tides?|radio|sound|light|micro|brain|heat ?wave|new wave|mexican wave|crime|of (?:immigration|layoffs|covid|protests))\b/.test(s)) {
+  if (/\b(why|cause|causes|explain|how (?:do|does)|what (?:is|are) (?:a |the )?(?:wave|swell|surf)s?$|form|poem|story|essay|song|history|learn|lesson|board|wetsuit|tides?|radio|sound|light|micro|brain|gravitational|seismic|electromagnetic|shock|ultrasonic|alpha|beta|gamma|theta|delta|sine|square|standing|transverse|longitudinal|heat ?wave|new wave|mexican wave|crime|of (?:immigration|layoffs|covid|protests))\b/.test(s)) {
     return null;
   }
+  // "what are gravitational waves?": a kind of wave, defined, isn't a place's waves.
+  if (/^what (?:is|are) (?:an? |the )?[\p{L}-]+ (?:waves?|swells?)$/u.test(s)) return null;
   // "water temperature" needs a sea word or a forecast-style ask, not "water temperature for tea".
   if (/water temperature/.test(s) && !/\b(sea|ocean|beach|coast|surf)\b/.test(s) && !/^(?:what(?:'s| is) the |how (?:warm|cold) is the )?water temperature (?:in|at|near|off) /.test(s)) return null;
   const day: MarineIntent['day'] = /\btomorrow\b/.test(s) ? 'tomorrow' : 'now';
@@ -48,7 +50,10 @@ export function detectMarine(message: string): MarineIntent | null {
     new RegExp(String.raw`^(?:${ask}\s+)?(?:the\s+)?(?:sea temperature|sea conditions|surf forecast|surf report|marine forecast|wave height|swell forecast|wave forecast)${where}`).test(words) ||
     new RegExp(String.raw`^${ask}\s+(?:the\s+)?(?:surf|waves|swell)${where}`).test(words);
   if (!place && !here) return null;
-  return { kind: 'marine', place: place || null, day };
+  // The ask must be outside the place's name: "weather in Surf City" is for the forecast.
+  if (place && !ASK.test(words.replace(place, ' '))) return null;
+  // "show me waves", "check surf": the words before the ask are a request, not a place.
+  return { kind: 'marine', place: here ? null : place, day };
 }
 
 interface MarineData {
@@ -130,7 +135,7 @@ export function marineAnswer(placeName: string, day: MarineIntent['day'], data: 
         value: `${h(c.swell_wave_height)}${num(c.swell_wave_period) ? ` at ${Math.round(c.swell_wave_period)} s` : ''}${num(c.swell_wave_direction) ? `, from the ${compass(c.swell_wave_direction)}` : ''}`,
       });
   }
-  if (num(c.sea_surface_temperature) && !headline.startsWith('Sea ')) rows.push({ label: 'Sea temperature', value: `${Math.round(c.sea_surface_temperature)}${deg}` });
+  if (num(c.sea_surface_temperature) && !headline.startsWith('Sea ')) rows.push({ label: lead === 'Tomorrow' ? 'Sea temperature now' : 'Sea temperature', value: `${Math.round(c.sea_surface_temperature)}${deg}` });
   // The next days' biggest waves, for planning.
   if (d?.time?.length) {
     d.time.forEach((t, i) => {
