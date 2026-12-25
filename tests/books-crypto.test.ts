@@ -103,6 +103,10 @@ describe('book answers', () => {
     // A comparison sign isn't markup: the rest of the title stays.
     expect(paperAnswer({ title: ['p < 0.05 improves recovery'] }, '10.1/x').card?.headline).toBe('p ＜ 0.05 improves recovery');
     expect(paperAnswer({ title: ['Effects of <i>x</i> > 2'] }, '10.1/x').card?.headline).toBe('Effects of x ＞ 2');
+    expect(paperAnswer({ title: ['x<y and z>0 improves recovery'] }, '10.1/x').card?.headline).toBe('x＜y and z＞0 improves recovery');
+    expect(paperAnswer({ title: ['a<b>c'] }, '10.1/x').card?.headline).toBe('ac');
+    expect(paperAnswer({ title: ['<jats:italic>E. coli</jats:italic> in H<sub>2</sub>O'] }, '10.1/x').card?.headline).toBe('E. coli in H2O');
+    expect(paperAnswer({ title: ['<mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"><mml:mi>k</mml:mi></mml:math>-means'] }, '10.1/x').card?.headline).toBe('k-means');
   });
 
   afterEach(() => vi.unstubAllGlobals());
