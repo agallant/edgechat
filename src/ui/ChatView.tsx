@@ -132,6 +132,16 @@ export function ChatView() {
   const stick = useRef(true);
   const seeking = useRef<number | undefined>(undefined);
   const flash = useRef<{ el: HTMLElement; timer: number } | null>(null);
+  // The jump has settled, or the reader took over: from here, where they are decides whether to follow.
+  const endSeek = () => {
+    clearTimeout(seeking.current);
+    seeking.current = undefined;
+    const el = scroller.current;
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+  const takeOver = () => {
+    if (seeking.current !== undefined) endSeek();
+  };
   const endFlash = () => {
     if (!flash.current) return;
     clearTimeout(flash.current.timer);
@@ -157,7 +167,7 @@ export function ChatView() {
     stick.current = false;
     // Until the jump settles, scroll events don't decide whether to follow a streaming reply.
     clearTimeout(seeking.current);
-    seeking.current = window.setTimeout(() => (seeking.current = undefined), 1000);
+    seeking.current = window.setTimeout(endSeek, 1000);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
     // The highlight's lifetime is its own: consuming the request re-runs this effect, which mustn't cut it short.
@@ -209,6 +219,11 @@ export function ChatView() {
       <div
         class="messages"
         ref={scroller}
+        // A wheel, touch, pointer or key in the list is the reader scrolling, which ends the jump's settling at once.
+        onWheel={takeOver}
+        onTouchStart={takeOver}
+        onPointerDown={takeOver}
+        onKeyDown={takeOver}
         onScroll={(e) => {
           if (seeking.current !== undefined) return;
           const el = e.currentTarget;

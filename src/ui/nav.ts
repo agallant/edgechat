@@ -147,6 +147,8 @@ export function stillHere(): () => boolean {
 export function openArtifact(id: string): void {
   sidebarOpen.value = false;
   navSeq++;
+  // Any pending jump to a search result is superseded (a conflict copy opened while leaving a document, say).
+  focusMessage.value = null;
   const { edgechatBack: back, edgechatArtifact } = navState();
   const open = openArtifactId.value;
   const url = docHash(id);
