@@ -69,6 +69,7 @@ window.addEventListener('hashchange', () => {
   const n = ++navSeq;
   const v = fromHash();
   const id = artifactFromHash();
+  if (v !== 'chat' || id !== null) focusMessage.value = null;
   const ref = parseArticleHash(location.hash);
   const apply = () => {
     article.value = ref;
@@ -181,6 +182,9 @@ export function closeArtifact(): void {
 export function go(v: Exclude<View, 'article'>): void {
   sidebarOpen.value = false;
   const n = ++navSeq;
+  // A pending jump to a search result belongs to the chat navigation that set it: any other navigation
+  // (here, the browser's back or forward, or an artifact opening) supersedes it.
+  if (v !== 'chat') focusMessage.value = null;
   if (openArtifactId.value === null) return move(v);
   // Leaving an open document: only once it's saved. Artifacts goes back to the list.
   void mayLeave().then((ok) => {
