@@ -7,7 +7,7 @@ export interface CellResult {
 }
 
 export type PyRequest =
-  | { type: 'init'; indexURL: string }
+  | { type: 'init'; indexURL: string; packageBaseUrl: string }
   | { type: 'analyze'; id: string; cells: { id: string; code: string }[] }
   | { type: 'run'; id: string; code: string; refs: string[]; defs: string[] }
   | { type: 'forget'; defs: string[] }
@@ -15,6 +15,8 @@ export type PyRequest =
 
 export type PyEvent =
   | { type: 'ready'; version: string }
+  /** Packages a cell imports, being downloaded before it runs (empty once they're in). */
+  | { type: 'packages'; names: string[] }
   | { type: 'init-error'; message: string }
   | { type: 'analyzed'; id: string; cells: { id: string; defs: string[]; refs: string[]; error?: string }[] }
   | { type: 'ran'; id: string; result: CellResult }

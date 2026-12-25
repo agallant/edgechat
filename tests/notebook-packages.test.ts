@@ -1,0 +1,22 @@
+import { describe, expect, it } from 'vitest';
+import { packageBaseUrl, packageNames, packagesFailed, packagesStatus } from '../src/notebook/packages';
+
+describe('notebook packages', () => {
+  it('points at the CDN folder for this Pyodide version', () => {
+    expect(packageBaseUrl('314.0.8')).toBe('https://cdn.jsdelivr.net/pyodide/v314.0.8/full/');
+  });
+
+  it('reads the packages from Pyodide’s progress messages', () => {
+    expect(packageNames('Loading numpy')).toEqual(['numpy']);
+    expect(packageNames('Loading numpy, pandas, python-dateutil')).toEqual(['numpy', 'pandas', 'python-dateutil']);
+    expect(packageNames('Loaded numpy')).toEqual([]);
+    expect(packageNames('No new packages to load')).toEqual([]);
+  });
+
+  it('says why a package couldn’t be downloaded, offline or not', () => {
+    expect(packagesFailed(['numpy'], ['Failed to fetch'], false)).toMatch(/Couldn’t download numpy: you’re offline\. .*kept on this device/);
+    expect(packagesFailed(['numpy'], ['Failed to fetch'], true)).toBe('Couldn’t download numpy from Pyodide’s package server. Failed to fetch');
+    expect(packagesFailed([], [], false)).toMatch(/^Couldn’t download the packages this cell imports/);
+    expect(packagesStatus(['numpy', 'pandas'])).toBe('Downloading numpy, pandas (the first time only)…');
+  });
+});

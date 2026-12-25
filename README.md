@@ -75,7 +75,9 @@ on it runs on your own device, even offline. Your chats never leave it.
   on the Artifacts screen imports a CSV or Excel file as a new sheet; Export saves Excel (`.xlsx`,
   formulas kept), CSV of the values, a web page or PDF.
 - **Notebooks**: Python cells that run on the device ([Pyodide](https://pyodide.org), Python
-  3.14 and its standard library, about 13 MB the first time). They follow
+  3.14 and its standard library, about 13 MB the first time). A cell that imports a package
+  Pyodide builds, such as numpy, pandas or matplotlib, downloads it from Pyodide's CDN
+  (jsDelivr) the first time, then keeps it on the device for offline use. They follow
   [marimo](https://marimo.io)'s rules: each name is defined in one cell, and running a cell runs
   the cells that use its names too, in order. Shift+Enter runs a cell; Stop restarts Python.
   Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF;
@@ -185,7 +187,8 @@ and open http://localhost:4173/edgechat/.
   as CSV of what was typed (formulas too), worked out by EdgeChat's own formula engine
   (`src/sheets/formula.ts`); `.xlsx` files are read and written by `src/sheets/xlsx.ts`, with no
   library. Notebooks keep their cells as JSON; Pyodide's core is copied from the `pyodide` npm
-  package into `pyodide/` at build time, and `src/notebook/runtime.py` applies marimo's rules.
+  package into `pyodide/` at build time, packages come from the matching version's folder on
+  jsDelivr (`src/notebook/packages.ts`), and `src/notebook/runtime.py` applies marimo's rules.
   The plan is in [`docs/artifacts.md`](docs/artifacts.md).
 - The system prompt is a template (`src/chat/system-prompt.ts`) filled in per request. It stays
   under about 200 tokens because it's read with every message; instructions about a source go

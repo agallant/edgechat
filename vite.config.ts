@@ -27,6 +27,7 @@ const ORT_FILES = [
 // Pyodide's core (Python 3 compiled to WebAssembly, and its standard library), also shipped with
 // the app, for notebooks. Fetched only when a notebook first runs Python (~13 MB) and kept by
 // the service worker in a cache of its own for offline use.
+const pyodideVersion = (JSON.parse(readFileSync(join(dirname(createRequire(import.meta.url).resolve('pyodide/pyodide.mjs')), 'package.json'), 'utf8')) as { version: string }).version;
 const PYODIDE_FILES = ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json'];
 
 function pyodideRuntimeFiles(): Plugin {
@@ -94,6 +95,8 @@ const CONNECT_SRC = [
   // run in a worker (src/zim/files.worker.ts) and only from Kiwix's own server; listed for completeness.
   'https://opds.library.kiwix.org',
   'https://mirror.download.kiwix.org',
+  // Notebook packages (src/notebook/): Pyodide's builds of numpy and the like, the first time a cell imports one.
+  'https://cdn.jsdelivr.net',
 ];
 const csp = [
   "default-src 'self'",
@@ -123,6 +126,7 @@ export default defineConfig({
   define: {
     __BUILD_SHA__: JSON.stringify(buildSha),
     __BUILD_LABEL__: JSON.stringify(buildLabel),
+    __PYODIDE_VERSION__: JSON.stringify(pyodideVersion),
   },
   worker: { format: 'es' },
   resolve: {
@@ -169,6 +173,12 @@ export default defineConfig({
             urlPattern: new RegExp(`${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}pyodide/`),
             handler: 'CacheFirst',
             options: { cacheName: 'edgechat-pyodide', expiration: { maxEntries: 20 } },
+          },
+          {
+            // Packages a notebook imported (numpy…), from Pyodide's CDN: kept, so they work offline too.
+            urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/pyodide\//,
+            handler: 'CacheFirst',
+            options: { cacheName: 'edgechat-pyodide-packages', expiration: { maxEntries: 200 }, cacheableResponse: { statuses: [200] } },
           },
         ],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,

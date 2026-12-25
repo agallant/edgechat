@@ -1,10 +1,12 @@
 /// <reference lib="webworker" />
 /**
  * Python for notebooks: Pyodide, loaded from the app's own `pyodide/` folder, running EdgeChat's
- * notebook runtime (runtime.py). Requests are handled one at a time. A run can't be interrupted
+ * notebook runtime (runtime.py). Packages a cell imports (numpy, pandas…) come from Pyodide's CDN
+ * the first time, then from the service worker's cache. Requests are handled one at a time. A run can't be interrupted
  * in place (that needs SharedArrayBuffer, which GitHub Pages can't enable), so Stop ends this worker.
  */
 import type { PyodideAPI } from 'pyodide';
+import { packageNames, packagesFailed } from './packages';
 import type { PyEvent, PyRequest } from './protocol';
 import runtimeSource from './runtime.py?raw';
 
@@ -14,10 +16,10 @@ const post = (e: PyEvent) => self.postMessage(e);
 let py: PyodideAPI | null = null;
 let call: ((name: string, ...args: string[]) => string) | null = null;
 
-async function init(indexURL: string): Promise<void> {
+async function init(indexURL: string, packageBaseUrl: string): Promise<void> {
   try {
     const { loadPyodide } = (await import(/* @vite-ignore */ `${indexURL}pyodide.mjs`)) as typeof import('pyodide');
-    py = await loadPyodide({ indexURL, stdout: () => undefined, stderr: () => undefined });
+    py = await loadPyodide({ indexURL, packageBaseUrl, stdout: () => undefined, stderr: () => undefined });
     py.runPython(runtimeSource);
     const globals = py.globals;
     call = (name, ...args) => {
@@ -30,7 +32,7 @@ async function init(indexURL: string): Promise<void> {
   }
 }
 
-function handle(req: PyRequest): void {
+async function handle(req: PyRequest): Promise<void> {
   if (req.type === 'forget') {
     call?.('forget', JSON.stringify(req.defs));
     return;
@@ -46,6 +48,7 @@ function handle(req: PyRequest): void {
       if (out.error) throw new Error(out.error);
       post({ type: 'parsed', id: req.id, cells: out.cells ?? [] });
     } else {
+      await loadImports(req.code);
       const result = JSON.parse(call('run_cell', req.code, JSON.stringify(req.refs), JSON.stringify(req.defs)));
       post({ type: 'ran', id: req.id, result });
     }
@@ -54,12 +57,39 @@ function handle(req: PyRequest): void {
   }
 }
 
+/** Download the packages `code` imports that Pyodide has but hasn't loaded yet. */
+async function loadImports(code: string): Promise<void> {
+  if (!py) return;
+  const errors: string[] = [];
+  let names: string[] = [];
+  try {
+    await py.loadPackagesFromImports(code, {
+      messageCallback: (m) => {
+        const found = packageNames(m);
+        if (found.length) {
+          names = found;
+          post({ type: 'packages', names });
+        }
+      },
+      errorCallback: (m) => errors.push(m),
+    });
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  } finally {
+    if (names.length) post({ type: 'packages', names: [] });
+  }
+  if (errors.length) throw new Error(packagesFailed(names, errors, navigator.onLine));
+}
+
 let started: Promise<void> | null = null;
+/** Requests run in order: one waits for the one before, packages downloads included. */
+let queue: Promise<void> = Promise.resolve();
 self.addEventListener('message', (e: MessageEvent<PyRequest>) => {
   const req = e.data;
   if (req.type === 'init') {
-    started ??= init(req.indexURL);
+    started ??= init(req.indexURL, req.packageBaseUrl);
     return;
   }
-  void (started ?? Promise.resolve()).then(() => handle(req));
+  const before = started ?? Promise.resolve();
+  queue = queue.then(() => before).then(() => handle(req));
 });

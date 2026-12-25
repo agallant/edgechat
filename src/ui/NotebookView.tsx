@@ -8,6 +8,7 @@ import {
   forgetNames,
   parseMarimo,
   python,
+  pythonPackages,
   PYTHON_MB,
   PythonStopped,
   runCell,
@@ -15,6 +16,7 @@ import {
   stopPython,
   type Analysis,
 } from '../notebook/python';
+import { packagesStatus } from '../notebook/packages';
 import { canSuggest, roughDefs } from '../notebook/assist';
 import { cancelCodeSuggestion, suggestCode } from '../notebook/code-help';
 import { paramsB } from '../llm/catalog';
@@ -265,7 +267,9 @@ export function NotebookView({ id }: { id: string }) {
       )}
       <div class="page-body notebook-body">
         <p class="hint notebook-status" role="status">
-          {py.kind === 'ready'
+          {pythonPackages.value.length
+            ? packagesStatus(pythonPackages.value)
+            : py.kind === 'ready'
             ? `Python ${py.version}, on this device.`
             : py.kind === 'loading'
               ? 'Starting Python…'
