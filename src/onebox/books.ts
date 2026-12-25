@@ -173,7 +173,8 @@ const citeName = (a: { given?: string; family?: string; name?: string }) =>
   a.family ? `${a.family}${a.given ? `, ${a.given.split(/[\s-]+/).map((g) => `${g[0]}.`).join(' ')}` : ''}` : (a.name ?? '');
 
 export function paperAnswer(w: CrossrefWork, doi: string): ToolAnswer {
-  const title = w.title?.[0]?.replace(/<[^>]+>/g, '') ?? doi;
+  // Crossref titles carry JATS markup (<i>, <sub>): keep the words, and no angle brackets at all.
+  const title = w.title?.[0]?.replace(/<[^>]*>/g, '').replace(/[<>]/g, '').trim() || doi;
   const authors = w.author ?? [];
   const year = w.issued?.['date-parts']?.[0]?.[0];
   const journal = w['container-title']?.[0];

@@ -78,6 +78,12 @@ describe('book answers', () => {
     expect(a.markdown).toContain('LeCun, Y., Bengio, Y., & Hinton, G. (2015). Deep learning. *Nature*, 521(7553), 436-444. https://doi.org/10.1038/nature14539');
   });
 
+  it("keeps a title's words and drops its markup", () => {
+    expect(paperAnswer({ title: ['The <i>E. coli</i> genome'] }, '10.1/x').card?.headline).toBe('The E. coli genome');
+    expect(paperAnswer({ title: ['<scr<script>ipt>alert(1)</script>'] }, '10.1/x').card?.headline).not.toMatch(/[<>]/);
+    expect(paperAnswer({ title: ['<b></b>'] }, '10.1/x').card?.headline).toBe('10.1/x');
+  });
+
   afterEach(() => vi.unstubAllGlobals());
 
   it('sends only the DOI, and says so when Crossref lacks it', async () => {
