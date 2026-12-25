@@ -182,9 +182,23 @@ const authorName = (a: { given?: string; family?: string; name?: string }) => a.
 const citeName = (a: { given?: string; family?: string; name?: string }) =>
   a.family ? `${a.family}${a.given ? `, ${a.given.split(/[\s-]+/).map((g) => `${g[0]}.`).join(' ')}` : ''}` : (a.name ?? '');
 
+/**
+ * Crossref titles carry JATS markup (<i>, <sub>): keep the words, and leave no angle bracket at all,
+ * however the markup nests (so "<scr<script>ipt>" can't become a tag).
+ */
+export function plainTitle(raw: string): string {
+  let out = '';
+  let depth = 0;
+  for (const ch of raw) {
+    if (ch === '<') depth++;
+    else if (ch === '>') depth = Math.max(0, depth - 1);
+    else if (depth === 0) out += ch;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
 export function paperAnswer(w: CrossrefWork, doi: string): ToolAnswer {
-  // Crossref titles carry JATS markup (<i>, <sub>): keep the words, and no angle brackets at all.
-  const title = w.title?.[0]?.replace(/<[^>]*>/g, '').replace(/[<>]/g, '').trim() || doi;
+  const title = plainTitle(w.title?.[0] ?? '') || doi;
   const authors = w.author ?? [];
   const year = w.issued?.['date-parts']?.[0]?.[0];
   const journal = w['container-title']?.[0];
