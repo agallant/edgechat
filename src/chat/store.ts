@@ -142,7 +142,8 @@ export function mergeConversations(mine: Conversation, other: Conversation | und
 /**
  * `into`, with its pin taken from whichever of `a` and `b` changed it last, and its folder
  * likewise, each on its own: pinning in one tab doesn't undo a folder chosen in another. A tie
- * keeps `a`'s.
+ * goes by the value itself (pinned over not, the later folder name in sort order), so every tab
+ * settles on the same choice whichever copy it merges first.
  */
 export function withOrganization(into: Conversation, a: Conversation, b: Conversation): Conversation {
   const out: Conversation = { ...into };
@@ -150,13 +151,20 @@ export function withOrganization(into: Conversation, a: Conversation, b: Convers
   delete out.pinnedAt;
   delete out.folder;
   delete out.folderAt;
-  const pin = (b.pinnedAt ?? 0) > (a.pinnedAt ?? 0) ? b : a;
+  const pin = later(a.pinnedAt, b.pinnedAt, a.pinned ? 1 : 0, b.pinned ? 1 : 0) ? b : a;
   if (pin.pinned) out.pinned = true;
   if (pin.pinnedAt !== undefined) out.pinnedAt = pin.pinnedAt;
-  const filed = (b.folderAt ?? 0) > (a.folderAt ?? 0) ? b : a;
+  const filed = later(a.folderAt, b.folderAt, a.folder ?? '', b.folder ?? '') ? b : a;
   if (filed.folder) out.folder = filed.folder;
   if (filed.folderAt !== undefined) out.folderAt = filed.folderAt;
   return out;
+}
+
+/** Whether `b`'s choice (time `bt`, value `bv`) beats `a`'s: later, or as late with the greater value. */
+function later<T extends number | string>(at: number | undefined, bt: number | undefined, av: T, bv: T): boolean {
+  const x = at ?? 0;
+  const y = bt ?? 0;
+  return y > x || (y === x && bv > av);
 }
 
 /** Whether two copies of a chat have the same pin and folder, with the same times. */
@@ -331,6 +339,8 @@ export async function importConversations(items: Conversation[]): Promise<number
   for (const c of items) {
     // Read, choose and write in one transaction, so a message another tab saves meanwhile isn't lost.
     const tx = d.transaction('conversations', 'readwrite');
+    // A failed write rejects through the awaited request below; this only marks tx.done as handled.
+    tx.done.catch(() => {});
     const existing = await tx.store.get(c.id);
     let next: Conversation | undefined = c;
     if (existing) {

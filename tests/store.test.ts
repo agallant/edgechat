@@ -150,6 +150,13 @@ describe('pins and folders', () => {
     const unpinned = mergeConversations({ ...base, pinned: true, pinnedAt: 10 }, { ...base, pinnedAt: 30 });
     expect(unpinned.pinned).toBeUndefined();
     expect(unpinned.pinnedAt).toBe(30);
+    // Two choices at the same moment settle the same way in every tab, whichever it merges first.
+    const home = { ...base, folder: 'Home', folderAt: 50 };
+    const other = { ...base, folder: 'Other', folderAt: 50 };
+    expect(mergeConversations(home, other).folder).toBe('Other');
+    expect(mergeConversations(other, home).folder).toBe('Other');
+    expect(mergeConversations({ ...base, pinnedAt: 50 }, { ...base, pinned: true, pinnedAt: 50 }).pinned).toBe(true);
+    expect(mergeConversations({ ...base, pinned: true, pinnedAt: 50 }, { ...base, pinnedAt: 50 }).pinned).toBe(true);
     // An earlier folder doesn't replace a later one.
     expect(mergeConversations({ ...base, folder: 'Home', folderAt: 40 }, filedThere).folder).toBe('Home');
     // A copy that never changed them doesn't undo them.
