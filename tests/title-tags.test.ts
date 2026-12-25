@@ -14,3 +14,9 @@ it("plainTitle stays fast on crafted attribute runs", () => {
   }
   expect(plainTitle('<span class="x" data-a=b>t</span>')).toBe("t");
 });
+
+it('plainTitle strips MathML fences and only the jats: and mml: prefixes', () => {
+  expect(plainTitle('<mml:mfenced open="(" close=")"><mml:mi>x</mml:mi></mml:mfenced> bounds')).toBe('x bounds');
+  expect(plainTitle('x<foo:b>0')).toBe('x＜foo:b＞0');
+  expect(plainTitle('<jats:sub>2</jats:sub>')).toBe('2');
+});
