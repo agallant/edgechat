@@ -24,6 +24,7 @@ import {
   listConversations,
   MAX_REMOVED,
   mergeConversations,
+  sameOrganization,
   saveConversation,
   titleFrom,
   withMessage,
@@ -264,7 +265,7 @@ function takeStored(stored: Conversation): void {
   const next = mergeConversations(current, stored);
   const same =
     next.updatedAt === current.updatedAt &&
-    next.organizedAt === current.organizedAt &&
+    sameOrganization(next, current) &&
     sameIds(next.messages.map((m) => m.id), current.messages.map((m) => m.id)) &&
     sameIds(next.removed ?? [], current.removed ?? []);
   if (!same) putInMemory(next);
@@ -341,12 +342,15 @@ let navigations = 0;
 export function organize(id: string, change: { pinned?: boolean; folder?: string | null }): void {
   const c = conversations.value.find((x) => x.id === id);
   if (!c) return;
-  const next: Conversation = { ...c, organizedAt: Date.now() };
+  const now = Date.now();
+  const next: Conversation = { ...c };
   if (change.pinned !== undefined) {
+    next.pinnedAt = now;
     if (change.pinned) next.pinned = true;
     else delete next.pinned;
   }
   if (change.folder !== undefined) {
+    next.folderAt = now;
     const name = cleanFolder(change.folder);
     if (name) next.folder = name;
     else delete next.folder;

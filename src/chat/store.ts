@@ -41,8 +41,10 @@ export interface Conversation {
   pinned?: true;
   /** The folder it's filed in, by name. */
   folder?: string;
-  /** When `pinned` or `folder` last changed, so the latest choice wins when copies are merged. */
-  organizedAt?: number;
+  /** When `pinned` last changed (set or cleared), so the latest choice wins when copies are merged. */
+  pinnedAt?: number;
+  /** When `folder` last changed (set or cleared), likewise, apart from the pin. */
+  folderAt?: number;
 }
 
 /** Longest folder name kept. */
@@ -133,20 +135,38 @@ export function mergeConversations(mine: Conversation, other: Conversation | und
   };
   if (removed.length) merged.removed = removed;
   else delete merged.removed;
-  // Pin and folder: whichever copy changed them last (another tab may have filed the chat meanwhile).
-  if ((other.organizedAt ?? 0) > (mine.organizedAt ?? 0)) {
-    delete merged.pinned;
-    delete merged.folder;
-    if (other.pinned) merged.pinned = true;
-    if (other.folder) merged.folder = other.folder;
-    merged.organizedAt = other.organizedAt;
-  }
-  return merged;
+  // Pin and folder: whichever copy changed each last (another tab may have filed the chat meanwhile).
+  return withOrganization(merged, mine, other);
+}
+
+/**
+ * `into`, with its pin taken from whichever of `a` and `b` changed it last, and its folder
+ * likewise, each on its own: pinning in one tab doesn't undo a folder chosen in another. A tie
+ * keeps `a`'s.
+ */
+export function withOrganization(into: Conversation, a: Conversation, b: Conversation): Conversation {
+  const out: Conversation = { ...into };
+  delete out.pinned;
+  delete out.pinnedAt;
+  delete out.folder;
+  delete out.folderAt;
+  const pin = (b.pinnedAt ?? 0) > (a.pinnedAt ?? 0) ? b : a;
+  if (pin.pinned) out.pinned = true;
+  if (pin.pinnedAt !== undefined) out.pinnedAt = pin.pinnedAt;
+  const filed = (b.folderAt ?? 0) > (a.folderAt ?? 0) ? b : a;
+  if (filed.folder) out.folder = filed.folder;
+  if (filed.folderAt !== undefined) out.folderAt = filed.folderAt;
+  return out;
+}
+
+/** Whether two copies of a chat have the same pin and folder, with the same times. */
+export function sameOrganization(a: Conversation, b: Conversation): boolean {
+  return a.pinned === b.pinned && a.pinnedAt === b.pinnedAt && a.folder === b.folder && a.folderAt === b.folderAt;
 }
 
 /** A folder name as kept: one line, trimmed, at most MAX_FOLDER characters; empty for none. */
 export function cleanFolder(v: unknown): string {
-  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, MAX_FOLDER) : '';
+  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, MAX_FOLDER).trim() : '';
 }
 
 /**
@@ -278,7 +298,7 @@ export function parseExport(json: unknown): Conversation[] {
           (m) => !!m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
         ),
     )
-    .map(({ removed: _removed, pinned, folder, organizedAt, ...c }) => {
+    .map(({ removed: _removed, pinned, folder, pinnedAt, folderAt, ...c }) => {
       const out: Conversation = {
         ...c,
         messages: c.messages.map((m) => {
@@ -291,19 +311,31 @@ export function parseExport(json: unknown): Conversation[] {
       const name = cleanFolder(folder);
       if (pinned === true) out.pinned = true;
       if (name) out.folder = name;
-      if ((pinned === true || name) && num(organizedAt)) out.organizedAt = organizedAt;
+      // A time is kept without its setting too: it records that the pin or folder was cleared.
+      if (num(pinnedAt)) out.pinnedAt = pinnedAt;
+      if (num(folderAt)) out.folderAt = folderAt;
       return out;
     });
 }
 
-/** Add imported conversations, keeping the newer copy when an id already exists. */
+/**
+ * Add imported conversations, keeping the newer copy when an id already exists. Pin and folder
+ * go by their own times instead: the later choice of each wins, whichever copy's messages are kept.
+ */
 export async function importConversations(items: Conversation[]): Promise<number> {
   const d = await db();
   let added = 0;
   for (const c of items) {
     const existing = await d.get('conversations', c.id);
-    if (!existing || existing.updatedAt < c.updatedAt) {
+    if (!existing) {
       await d.put('conversations', c);
+      added++;
+      continue;
+    }
+    const newer = existing.updatedAt < c.updatedAt;
+    const next = withOrganization(newer ? c : existing, existing, c);
+    if (newer || !sameOrganization(next, existing)) {
+      await d.put('conversations', next);
       added++;
     }
   }

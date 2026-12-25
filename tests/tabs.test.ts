@@ -109,13 +109,42 @@ describe('several tabs', () => {
     await session.loadConversations();
     session.activeId.value = 'c1';
     // The other tab pins the chat and files it.
-    await store.saveConversation(convo([msg('u1', 'user', 1), msg('a1', 'assistant', 2)], { pinned: true, folder: 'Work', organizedAt: 50 }));
+    await store.saveConversation(
+      convo([msg('u1', 'user', 1), msg('a1', 'assistant', 2)], { pinned: true, pinnedAt: 50, folder: 'Work', folderAt: 50 }),
+    );
     await session.onTabMessage({ type: 'changed', id: 'c1' });
     expect(session.active.value).toMatchObject({ pinned: true, folder: 'Work' });
-    // This tab's next message doesn't undo it, even before it heard.
+    // This tab's next message doesn't undo it.
     await session.send('more');
     await vi.waitFor(async () => expect((await store.getConversation('c1'))?.messages).toHaveLength(4));
     expect(await store.getConversation('c1')).toMatchObject({ pinned: true, folder: 'Work' });
+  });
+
+  it('keeps a pin or folder set in another tab when this tab sends before it heard', async () => {
+    const store = await import('../src/chat/store');
+    await store.saveConversation(convo([msg('u1', 'user', 1), msg('a1', 'assistant', 2)]));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    session.activeId.value = 'c1';
+    await store.saveConversation(
+      convo([msg('u1', 'user', 1), msg('a1', 'assistant', 2)], { pinned: true, pinnedAt: 50, folder: 'Work', folderAt: 50 }),
+    );
+    // No 'changed' delivered: this tab's copy has neither.
+    expect(session.active.value?.pinned).toBeUndefined();
+    await session.send('more');
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.messages).toHaveLength(4));
+    expect(await store.getConversation('c1')).toMatchObject({ pinned: true, folder: 'Work' });
+  });
+
+  it('keeps a folder chosen in another tab when this tab pins the chat', async () => {
+    const store = await import('../src/chat/store');
+    await store.saveConversation(convo([msg('u1', 'user', 1)]));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    await store.saveConversation(convo([msg('u1', 'user', 1)], { folder: 'Work', folderAt: 50 }));
+    session.organize('c1', { pinned: true });
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.pinned).toBe(true));
+    expect((await store.getConversation('c1'))?.folder).toBe('Work');
   });
 
   it('pins, files and unfiles a chat without moving it in time', async () => {
@@ -127,7 +156,7 @@ describe('several tabs', () => {
     expect(session.conversations.value[0]).toMatchObject({ pinned: true, folder: 'Trips', updatedAt: 7 });
     expect(session.folderNames()).toEqual(['Trips']);
     session.organize('c1', { pinned: false, folder: null });
-    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.organizedAt).toBeDefined());
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.pinned).toBeUndefined());
     const stored = await store.getConversation('c1');
     expect(stored?.pinned).toBeUndefined();
     expect(stored?.folder).toBeUndefined();

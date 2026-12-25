@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { repoFromUrl, formatBytes } from '../src/llm/cache';
 import { toTurns } from '../src/chat/session';
 import {
+  cleanFolder,
   exportAll,
+  getConversation,
   importConversations,
   mergeConversations,
   listConversations,
@@ -138,14 +140,18 @@ describe('model cache helpers', () => {
 describe('pins and folders', () => {
   const base = { id: 'p', title: 'T', createdAt: 1, updatedAt: 5, messages: [] };
 
-  it('keep the latest choice when copies are merged', () => {
-    const pinnedHere = { ...base, pinned: true as const, organizedAt: 10 };
-    const filedThere = { ...base, folder: 'Work', organizedAt: 20 };
-    expect(mergeConversations(pinnedHere, filedThere)).toMatchObject({ folder: 'Work', organizedAt: 20 });
-    expect(mergeConversations(pinnedHere, filedThere).pinned).toBeUndefined();
-    expect(mergeConversations(filedThere, pinnedHere)).toMatchObject({ folder: 'Work', organizedAt: 20 });
+  it('keep the latest choice of each when copies are merged', () => {
+    const pinnedHere = { ...base, pinned: true as const, pinnedAt: 10 };
+    const filedThere = { ...base, folder: 'Work', folderAt: 20 };
+    // A pin in one tab and a folder in another are separate choices: both stay.
+    expect(mergeConversations(pinnedHere, filedThere)).toMatchObject({ pinned: true, pinnedAt: 10, folder: 'Work', folderAt: 20 });
+    expect(mergeConversations(filedThere, pinnedHere)).toMatchObject({ pinned: true, pinnedAt: 10, folder: 'Work', folderAt: 20 });
     // An unpin is a choice too: the later copy without a pin wins over an earlier pin.
-    expect(mergeConversations({ ...base, pinned: true, organizedAt: 10 }, { ...base, organizedAt: 30 }).pinned).toBeUndefined();
+    const unpinned = mergeConversations({ ...base, pinned: true, pinnedAt: 10 }, { ...base, pinnedAt: 30 });
+    expect(unpinned.pinned).toBeUndefined();
+    expect(unpinned.pinnedAt).toBe(30);
+    // An earlier folder doesn't replace a later one.
+    expect(mergeConversations({ ...base, folder: 'Home', folderAt: 40 }, filedThere).folder).toBe('Home');
     // A copy that never changed them doesn't undo them.
     expect(mergeConversations({ ...base }, pinnedHere).pinned).toBe(true);
     expect(mergeConversations(pinnedHere, { ...base }).pinned).toBe(true);
@@ -154,12 +160,35 @@ describe('pins and folders', () => {
   it('come through a backup, cleaned', () => {
     const [c] = parseExport({
       app: 'edgechat',
-      conversations: [{ ...base, pinned: true, folder: `  Work\n${'x'.repeat(100)}`, organizedAt: 7 }],
+      conversations: [{ ...base, pinned: true, folder: `  Work\n${'x'.repeat(100)}`, pinnedAt: 7, folderAt: 8 }],
     });
     expect(c?.pinned).toBe(true);
     expect(c?.folder).toBe(`Work ${'x'.repeat(100)}`.slice(0, 60));
-    expect(c?.organizedAt).toBe(7);
-    const [d] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinned: 'yes', folder: 3, organizedAt: 'x' }] });
+    expect(c).toMatchObject({ pinnedAt: 7, folderAt: 8 });
+    const [d] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinned: 'yes', folder: 3, pinnedAt: 'x', folderAt: null }] });
     expect(d).toEqual({ ...base });
+    // A cleared pin or folder keeps its time, so a restore still outranks an older choice.
+    const [e] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinnedAt: 20, folderAt: 21 }] });
+    expect(e).toEqual({ ...base, pinnedAt: 20, folderAt: 21 });
+  });
+
+  it('go by their own times on import, whichever copy\'s messages are kept', async () => {
+    const here = { ...convo('org', 10), pinned: true as const, pinnedAt: 50 };
+    await saveConversation(here);
+    // Same messages, a later folder choice and an earlier unpin: the folder comes in, the pin stays.
+    expect(await importConversations([{ ...convo('org', 10), pinnedAt: 20, folder: 'Work', folderAt: 60 }])).toBe(1);
+    expect(await getConversation('org')).toMatchObject({ pinned: true, pinnedAt: 50, folder: 'Work', folderAt: 60 });
+    // Newer messages from the backup keep this device's later choices.
+    const newer = { ...convo('org', 30), folderAt: 40 };
+    expect(await importConversations([newer])).toBe(1);
+    expect(await getConversation('org')).toMatchObject({ updatedAt: 30, pinned: true, folder: 'Work', folderAt: 60 });
+    // Nothing newer at all: nothing written.
+    expect(await importConversations([newer])).toBe(0);
+  });
+
+  it('trims a folder name cut at the length limit, so cleaning it again keeps it', () => {
+    const name = cleanFolder(`${'a'.repeat(59)} x`);
+    expect(name).toBe('a'.repeat(59));
+    expect(cleanFolder(name)).toBe(name);
   });
 });
