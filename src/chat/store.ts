@@ -311,9 +311,12 @@ export function parseExport(json: unknown): Conversation[] {
       const name = cleanFolder(folder);
       if (pinned === true) out.pinned = true;
       if (name) out.folder = name;
-      // A time is kept without its setting too: it records that the pin or folder was cleared.
-      if (num(pinnedAt)) out.pinnedAt = pinnedAt;
-      if (num(folderAt)) out.folderAt = folderAt;
+      // A time is kept without its setting too: it records that the pin or folder was cleared. One
+      // ahead of this clock (a device set wrong, or a crafted file) counts as now: no choice was
+      // made in the future, and a time this device can't pass would fix the choice in place.
+      const now = Date.now();
+      if (num(pinnedAt)) out.pinnedAt = Math.min(pinnedAt, now);
+      if (num(folderAt)) out.folderAt = Math.min(folderAt, now);
       return out;
     });
 }

@@ -162,6 +162,26 @@ describe('several tabs', () => {
     expect(session.active.value ?? session.conversations.value[0]).not.toHaveProperty('pinned');
   });
 
+  it('keeps a choice made after restoring a backup with times too large to pass, against a stale tab', async () => {
+    const store = await import('../src/chat/store');
+    const huge = Number.MAX_SAFE_INTEGER + 1; // where adding 1 changes nothing
+    const [restored] = store.parseExport({
+      app: 'edgechat',
+      conversations: [convo([msg('u1', 'user', 1)], { pinned: true, pinnedAt: huge, folder: 'Work', folderAt: huge })],
+    });
+    if (!restored) throw new Error('backup not parsed');
+    expect(restored.pinnedAt).toBeLessThanOrEqual(Date.now());
+    await store.importConversations([restored]);
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    session.organize('c1', { pinned: false, folder: null });
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.pinned).toBeUndefined());
+    // Another tab that still holds the restored copy saves it.
+    await store.saveConversation(restored);
+    expect(await store.getConversation('c1')).not.toHaveProperty('pinned');
+    expect(await store.getConversation('c1')).not.toHaveProperty('folder');
+  });
+
   it('pins, files and unfiles a chat without moving it in time', async () => {
     const store = await import('../src/chat/store');
     await store.saveConversation(convo([msg('u1', 'user', 1)], { updatedAt: 7 }));
