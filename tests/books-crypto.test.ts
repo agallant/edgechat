@@ -144,6 +144,7 @@ describe('detectCrypto', () => {
     ['ada price today', { coin: 'cardano', vs: 'usd', amount: 1 }],
     ['1,000 doge to usd', { coin: 'dogecoin', vs: 'usd', amount: 1000 }],
     ['0,5 btc in eur', { coin: 'bitcoin', vs: 'eur', amount: 0.5 }],
+    ['12,345.6 doge to usd', { coin: 'dogecoin', vs: 'usd', amount: 12345.6 }],
   ])('"%s"', (q, intent) => {
     expect(detectCrypto(q)).toEqual(intent);
   });

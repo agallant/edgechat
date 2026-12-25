@@ -90,7 +90,7 @@ export function detectCrypto(message: string): CryptoIntent | null {
   if (amount) {
     const coin = COINS[amount[2]!];
     // "1,000" is a thousand, as the app writes numbers; "0,5" (a decimal comma) is a half.
-    const n = Number(/^\d{1,3}(?:,\d{3})+$/.test(amount[1]!) ? amount[1]!.replace(/,/g, '') : amount[1]!.replace(',', '.'));
+    const n = Number(/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(amount[1]!) ? amount[1]!.replace(/,/g, '') : amount[1]!.replace(',', '.'));
     if (coin && Number.isFinite(n) && n > 0) return { coin: coin[0], vs: FIAT[amount[3]!] ?? 'usd', amount: n };
   }
   for (const re of PATTERNS) {
