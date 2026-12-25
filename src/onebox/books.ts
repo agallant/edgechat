@@ -191,7 +191,7 @@ export function plainTitle(raw: string): string {
   // Only names Crossref deposits use (JATS, HTML, MathML), optionally prefixed (jats:, mml:), with
   // attributes only as name=value: "x<y and z>0" is text, not a tag.
   const TAG =
-    /^<\/?(?:[a-z]+:)?(?:i|b|u|em|strong|sub|sup|sc|scp|italic|bold|underline|monospace|small-caps|span|p|br|title|inline-formula|alternatives|tex-math|math|mi|mo|mn|ms|mtext|mrow|msub|msup|msubsup|mfrac|msqrt|mover|munder|mspace|mstyle|semantics|annotation)(?:\s+[\w:.-]+\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s<>]+))*\s*\/?>/i;
+    /^<\/?(?:[a-z]+:)?(?:i|b|u|em|strong|sub|sup|sc|scp|italic|bold|underline|monospace|small-caps|span|p|br|title|inline-formula|alternatives|tex-math|math|mi|mo|mn|ms|mtext|mrow|msub|msup|msubsup|mfrac|msqrt|mover|munder|mspace|mstyle|semantics|annotation)(?:\s+[\w:.-]+\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s<>"'=]+))*\s*\/?>/i;
   let out = '';
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i]!;
