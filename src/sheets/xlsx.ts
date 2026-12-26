@@ -3,8 +3,8 @@
  * years out of date and carries known advisories, and newer builds come only from its own server.
  * An .xlsx is a zip of XML parts; one sheet of values and formulas needs only a few of them.
  */
-import { CellError, display, evaluateGrid, type Value } from './formula';
-import { parseRef, refName, trimGrid, type Grid } from './grid';
+import { CellError, display, evaluateGrid, literal, type Value } from './formula';
+import { parseRef, refName, shiftFormula, trimGrid, type Grid } from './grid';
 
 // ---- Zip ----
 
@@ -78,8 +78,15 @@ export function zip(files: { name: string; data: Uint8Array }[]): Uint8Array {
   return out;
 }
 
-/** The files in a zip, compressed (deflate) or stored, read from its central directory. */
-export async function unzip(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
+/** How much one part of a zip may unpack to here: far more than a sheet of the size kept needs. */
+export const MAX_PART_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The files in a zip, compressed (deflate) or stored, read from its central directory. Only the
+ * names `want` accepts are unpacked, and each stops at `maxBytes` with an error, so a small file
+ * that unpacks to gigabytes can't use up a phone's memory.
+ */
+export async function unzip(bytes: Uint8Array, want: (name: string) => boolean = () => true, maxBytes = MAX_PART_BYTES): Promise<Map<string, Uint8Array>> {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
@@ -103,18 +110,39 @@ export async function unzip(bytes: Uint8Array): Promise<Map<string, Uint8Array>>
     const local = v.getUint32(p + 42, true);
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
     p += 46 + nameLen + extraLen + commentLen;
+    if (!want(name)) continue;
     if (local + 30 > bytes.length) throw new Error('This Excel file is damaged.');
     const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
     const data = bytes.subarray(start, start + csize);
     if (method === 0) out.set(name, data);
-    else if (method === 8) out.set(name, await inflate(data));
+    else if (method === 8) out.set(name, await inflate(data, maxBytes));
   }
   return out;
 }
 
-async function inflate(data: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+const TOO_BIG = 'This Excel file is too large to open here.';
+
+async function inflate(data: Uint8Array, maxBytes: number): Promise<Uint8Array> {
+  const reader = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error(TOO_BIG);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 }
 
 // ---- Writing ----
@@ -205,13 +233,31 @@ const unxml = (s: string) =>
     dec ? String.fromCodePoint(Number(dec)) : hex ? String.fromCodePoint(parseInt(hex, 16)) : ({ '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&amp;': '&' } as Record<string, string>)[m]!,
   );
 
+/** An attribute's value from a tag's attributes, in either kind of quotes. */
+const attr = (attrs: string, name: string) => {
+  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(attrs);
+  return m ? unxml(m[1] ?? m[2] ?? '') : undefined;
+};
+
+/** An element's pattern, with or without a namespace prefix (`<c>` or `<x:c>`). */
+const el = (name: string) => `<(?:[\\w.-]+:)?${name}`;
+const close = (name: string) => `</(?:[\\w.-]+:)?${name}\\s*>`;
+
 /** Text runs of a string item (`<si>` or `<is>`), without phonetic hints. */
 const runs = (s: string) =>
-  [...s.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>|<t(?:\s[^>]*)?\/>/g)].map((m) => unxml(m[1] ?? '')).join('');
+  [...s.replace(new RegExp(`${el('rPh')}\\b[\\s\\S]*?${close('rPh')}`, 'g'), '').matchAll(new RegExp(`${el('t')}(?:\\s[^>]*)?>([\\s\\S]*?)${close('t')}|${el('t')}(?:\\s[^>]*)?/>`, 'g'))]
+    .map((m) => unxml(m[1] ?? ''))
+    .join('');
+
+/** Text from a text cell, as typed here: marked with an apostrophe where it would read as a number, TRUE/FALSE or a formula. */
+const asText = (s: string) => (s.startsWith('=') || literal(s) !== s ? `'${s}` : s);
+
+/** Parts of the file the first sheet can need; nothing else is unpacked. */
+const NEEDED = /^(?:xl\/workbook\.xml|xl\/_rels\/workbook\.xml\.rels|xl\/sharedStrings\.xml|xl\/worksheets\/[^/]+\.xml)$/;
 
 /** The first sheet of an .xlsx file as a grid of what was typed: formulas as "=…", values as text. */
 export async function fromXlsx(bytes: Uint8Array, limits: { rows: number; cols: number }): Promise<{ grid: Grid; name: string; cut: boolean }> {
-  const files = await unzip(bytes);
+  const files = await unzip(bytes, (n) => NEEDED.test(n.replace(/^\//, '')));
   const dec = new TextDecoder();
   const text = (n: string) => {
     const f = files.get(n);
@@ -219,36 +265,50 @@ export async function fromXlsx(bytes: Uint8Array, limits: { rows: number; cols: 
   };
   const book = text('xl/workbook.xml');
   if (!book) throw new Error('This isn’t an Excel workbook.');
-  const first = /<sheet\b[^>]*>/.exec(book)?.[0] ?? '';
-  const name = unxml(/\bname="([^"]*)"/.exec(first)?.[1] ?? 'Sheet1');
-  const rid = /\br:id="([^"]*)"/.exec(first)?.[1];
+  const first = /<(?:[\w.-]+:)?sheet\b([^>]*)>/.exec(book)?.[1] ?? '';
+  const name = attr(first, 'name') ?? 'Sheet1';
+  const rid = attr(first, '[\\w.-]+:id');
   const rels = text('xl/_rels/workbook.xml.rels') ?? '';
-  const target = rid ? new RegExp(`<Relationship\\b[^>]*\\bId="${rid}"[^>]*>`).exec(rels)?.[0] : undefined;
-  const path = /\bTarget="([^"]*)"/.exec(target ?? '')?.[1] ?? 'worksheets/sheet1.xml';
+  const target = rid ? [...rels.matchAll(/<(?:[\w.-]+:)?Relationship\b([^>]*)>/g)].map((m) => m[1]!).find((a) => attr(a, 'Id') === rid) : undefined;
+  const path = (target && attr(target, 'Target')) ?? 'worksheets/sheet1.xml';
   const sheet = text(path.startsWith('/') ? path.slice(1) : `xl/${path}`);
   if (!sheet) throw new Error('This workbook’s first sheet couldn’t be read.');
-  const shared = [...(text('xl/sharedStrings.xml') ?? '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => runs(m[1]!));
+  const shared = [...(text('xl/sharedStrings.xml') ?? '').matchAll(new RegExp(`${el('si')}(?:\\s[^>]*)?>([\\s\\S]*?)${close('si')}`, 'g'))].map((m) => runs(m[1]!));
+  /** Shared formulas by their `si`: the first cell's formula and where that cell is. */
+  const sharedFormulas = new Map<string, { src: string; c: number; r: number }>();
   const grid: Grid = [];
   let cut = false;
-  for (const m of sheet.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+  const cellRe = new RegExp(`${el('c')}\\b([^>]*?)(?:/>|>([\\s\\S]*?)${close('c')})`, 'g');
+  const fRe = new RegExp(`${el('f')}\\b([^>]*?)(?:/>|>([\\s\\S]*?)${close('f')})`);
+  const vRe = new RegExp(`${el('v')}(?:\\s[^>]*)?>([\\s\\S]*?)${close('v')}`);
+  for (const m of sheet.matchAll(cellRe)) {
     const attrs = m[1]!;
     const body = m[2] ?? '';
-    const p = parseRef(/\br="([^"]+)"/.exec(attrs)?.[1] ?? '');
+    const p = parseRef(attr(attrs, 'r') ?? '');
     if (!p) continue;
+    const type = attr(attrs, 't');
+    const fm = fRe.exec(body);
+    let formula = fm?.[2] !== undefined ? unxml(fm[2]) : undefined;
+    if (fm && attr(fm[1]!, 't') === 'shared') {
+      const si = attr(fm[1]!, 'si') ?? '';
+      const def = sharedFormulas.get(si);
+      // The first cell of a shared formula holds it; the others take it moved to where they are.
+      if (formula) sharedFormulas.set(si, { src: formula, c: p.c, r: p.r });
+      else if (def) formula = shiftFormula(`=${def.src}`, p.c - def.c, p.r - def.r).slice(1);
+    }
     if (p.r >= limits.rows || p.c >= limits.cols) {
       cut = true;
       continue;
     }
-    const type = /\bt="([^"]+)"/.exec(attrs)?.[1];
-    const f = /<f(?:\s[^>]*)?>([\s\S]*?)<\/f>/.exec(body)?.[1];
-    const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
+    const v = vRe.exec(body)?.[1];
     let raw: string;
-    if (f !== undefined) raw = `=${unxml(f)}`;
-    else if (type === 's') raw = shared[Number(v)] ?? '';
-    else if (type === 'inlineStr') raw = runs(body);
+    if (formula) raw = `=${formula}`;
+    else if (type === 's') raw = asText(shared[Number(v)] ?? '');
+    else if (type === 'inlineStr') raw = asText(runs(body));
+    else if (type === 'str') raw = asText(v === undefined ? '' : unxml(v));
     else if (type === 'b') raw = v === '1' ? 'TRUE' : 'FALSE';
     else raw = v === undefined ? '' : unxml(v);
-    if (raw === '') continue;
+    if (raw === '' || raw === "'") continue;
     while (grid.length <= p.r) grid.push([]);
     grid[p.r]![p.c] = raw;
   }

@@ -85,9 +85,10 @@ on it runs on your own device, even offline. Your chats never leave it.
   standalone web page, or PDF through the print dialog.
 - **Sheets**: a spreadsheet grid with formulas worked out as you type (`=SUM(B2:B9)`,
   `=IF(C2>100,"high","ok")`, COUNTIF, SUMIF, VLOOKUP, IFERROR and more, written as in Excel).
-  Tap a cell, then tap it again or start typing to edit it in the bar above. **Open CSV or
-  Excel** on the Artifacts screen imports a file as a new sheet; Export saves Excel (`.xlsx`,
-  formulas kept), CSV of the values, a web page or PDF.
+  Tap a cell, then tap it again or start typing to edit it in the bar above; a leading `'`
+  keeps text as written (`'00123`). **Open CSV or Excel** on the Artifacts screen imports a file
+  as a new sheet; Export saves Excel (`.xlsx`, formulas kept), CSV of the values, a web page or
+  PDF.
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
   continues your text from the cursor or drafts an outline from the title. With 1B or more, it
   also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in

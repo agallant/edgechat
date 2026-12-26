@@ -1,3 +1,4 @@
+import { signal } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { artifacts, artifactsError, createDoc, getArtifact, loadArtifacts } from '../artifacts/artifacts';
 import { newSlidesContent, splitFrontMatter, stripComments } from '../artifacts/slides';
@@ -16,6 +17,12 @@ function when(t: number): string {
     ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
     : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 }
+
+/**
+ * A note about the last import, kept outside the list so one that finishes after the list was left
+ * (say, a large file still being read) is there on coming back.
+ */
+const importNote = signal('');
 
 export function ArtifactsView() {
   const id = openArtifactId.value;
@@ -53,7 +60,6 @@ function preview(a: Artifact): string {
 
 function ArtifactList() {
   const [error, setError] = useState('');
-  const [note, setNote] = useState('');
   const picker = useRef<HTMLInputElement>(null);
   useEffect(() => {
     void loadArtifacts();
@@ -64,12 +70,12 @@ function ArtifactList() {
     if (picker.current) picker.current.value = '';
     if (!file) return;
     setError('');
-    setNote('');
+    importNote.value = '';
     const here = stillHere();
     try {
       const { title, content, cut } = await sheetFromFile(file);
       const a = await createDoc(title, content, 'sheet');
-      if (cut) setNote('The file was larger than a sheet here holds, so only its first part was imported.');
+      if (cut) importNote.value = `“${a.title}” was larger than a sheet here holds, so only its first part was imported.`;
       if (here() && !cut) openArtifact(a.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That file couldn’t be read.');
@@ -120,9 +126,12 @@ function ArtifactList() {
           onChange={(e) => void importSheet(e.currentTarget.files)}
         />
       </div>
-      {note && (
+      {importNote.value && (
         <p class="hint" role="status">
-          {note}
+          {importNote.value}{' '}
+          <button type="button" class="link-btn inline" onClick={() => (importNote.value = '')}>
+            Dismiss
+          </button>
         </p>
       )}
       {(error || artifactsError.value) && (

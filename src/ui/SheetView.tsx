@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
 import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
-import { colName, MAX_COLS, MAX_ROWS, padGrid, parseCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
+import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, parseCsv, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
 import { fromXlsx, toXlsx, valuesGrid } from '../sheets/xlsx';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
@@ -25,13 +25,17 @@ const kindOf = (v: Value) => (v instanceof CellError ? 'err' : typeof v === 'num
  * picked cell again, press Enter, or just start typing).
  */
 export function SheetView({ id }: { id: string }) {
-  const { doc, status, message, setMessage, latest, change, flush, deleteIt } = useArtifact(id);
+  const { doc, status, message, setMessage, latest, change, flush, deleteIt, beforeFlush } = useArtifact(id);
   const [grid, setGrid] = useState<Grid | null>(null);
   const [at, setAt] = useState({ c: 0, r: 0 });
   /** The text in the edit bar while editing, or null when not editing. */
   const [draft, setDraft] = useState<string | null>(null);
-  const bar = useRef<HTMLInputElement>(null);
+  const bar = useRef<HTMLTextAreaElement>(null);
   const table = useRef<HTMLTableElement>(null);
+  /** The draft as last typed, read by a save that runs before the next render (Back, leaving the app). */
+  const typed = useRef<string | null>(null);
+  /** Set while Enter, Tab or Escape ends an edit, so the bar losing focus doesn't save it a second time. */
+  const ending = useRef(false);
 
   useEffect(() => {
     if (doc && !grid) setGrid(sized(parseCsv(doc.content)));
@@ -77,10 +81,15 @@ export function SheetView({ id }: { id: string }) {
     if ((grid[r]?.[c] ?? '') === text) return;
     update(grid.map((row, y) => (y === r ? row.map((v, x) => (x === c ? text : v)) : row)));
   };
+  // A save started while the bar still has the focus takes what's typed there too; the edit goes on.
+  beforeFlush.current = () => {
+    if (typed.current !== null) setCell(at.c, at.r, typed.current);
+  };
   const move = (dc: number, dr: number) => setAt((p) => ({ c: Math.min(cols - 1, Math.max(0, p.c + dc)), r: Math.min(rows - 1, Math.max(0, p.r + dr)) }));
   /** Edit the picked cell in the bar. Focused at once, in the tap or key press, so phones show the keyboard. */
   const startEdit = (text = raw) => {
     setDraft(text);
+    typed.current = text;
     const input = bar.current;
     if (!input) return;
     input.value = text;
@@ -88,13 +97,12 @@ export function SheetView({ id }: { id: string }) {
     input.setSelectionRange(text.length, text.length);
   };
   const focusCell = (c: number, r: number) => table.current?.querySelector<HTMLElement>(`[data-cell="${c},${r}"]`)?.focus();
-  /** Set while Enter, Tab or Escape ends an edit, so the bar losing focus doesn't save it a second time. */
-  const ending = useRef(false);
   const endEdit = (save: boolean, dc = 0, dr = 0) => {
     const next = { c: Math.min(cols - 1, Math.max(0, at.c + dc)), r: Math.min(rows - 1, Math.max(0, at.r + dr)) };
     ending.current = true;
     if (save && draft !== null) setCell(at.c, at.r, draft);
     setDraft(null);
+    typed.current = null;
     setAt(next);
     // At once, so keys typed straight after land on the next cell, not in the bar.
     focusCell(next.c, next.r);
@@ -160,8 +168,10 @@ export function SheetView({ id }: { id: string }) {
         <label class="sr-only" for="sheet-edit">
           Cell {refName(at.c, at.r)}
         </label>
-        <input
+        {/* One row, but a textarea, so a cell's line breaks (say, from an imported file) survive an edit. */}
+        <textarea
           ref={bar}
+          rows={1}
           id="sheet-edit"
           class="sheet-input"
           autocomplete="off"
@@ -170,12 +180,19 @@ export function SheetView({ id }: { id: string }) {
           enterkeyhint="done"
           placeholder={draft === null && !raw ? 'A number, text, or =formula' : undefined}
           value={draft ?? raw}
-          onFocus={() => setDraft((d) => d ?? raw)}
-          onInput={(e) => setDraft(e.currentTarget.value)}
+          onFocus={() => {
+            setDraft((d) => d ?? raw);
+            typed.current ??= raw;
+          }}
+          onInput={(e) => {
+            setDraft(e.currentTarget.value);
+            typed.current = e.currentTarget.value;
+          }}
           onBlur={() => {
             if (!ending.current && draft !== null) {
               setCell(at.c, at.r, draft);
               setDraft(null);
+              typed.current = null;
             }
           }}
           onKeyDown={(e) => {
@@ -212,7 +229,11 @@ export function SheetView({ id }: { id: string }) {
               else if (k === 'ArrowUp') move(0, -1);
               else if (k === 'ArrowRight') move(1, 0);
               else if (k === 'ArrowLeft') move(-1, 0);
-              else if (k === 'Tab') move(e.shiftKey ? -1 : 1, 0);
+              // At the first or last column, Tab leaves the grid as it would anywhere else.
+              else if (k === 'Tab') {
+                if (e.shiftKey ? at.c === 0 : at.c === cols - 1) return;
+                move(e.shiftKey ? -1 : 1, 0);
+              }
               else if (k === 'Home') setAt((p) => ({ c: 0, r: e.ctrlKey || e.metaKey ? 0 : p.r }));
               else if (k === 'End') setAt((p) => ({ c: cols - 1, r: e.ctrlKey || e.metaKey ? rows - 1 : p.r }));
               else if (k === 'Enter' || k === 'F2') startEdit();
@@ -263,8 +284,8 @@ export function SheetView({ id }: { id: string }) {
         </div>
         <p class="hint sheet-help">
           Formulas start with <code>=</code>: <code>=SUM(A1:A9)</code>, <code>=AVERAGE(B2:B5)</code>, <code>=IF(C2&gt;100,"high","ok")</code>,{' '}
-          <code>=A2&amp;" "&amp;B2</code>. Also MIN, MAX, COUNT, COUNTIF, SUMIF, ROUND, VLOOKUP, IFERROR and more. Up to {MAX_ROWS} rows and{' '}
-          {MAX_COLS} columns.
+          <code>=A2&amp;" "&amp;B2</code>. Also MIN, MAX, COUNT, COUNTIF, SUMIF, ROUND, VLOOKUP, IFERROR and more. Start with <code>'</code> to keep
+          text as written (<code>'00123</code>). Up to {MAX_ROWS} rows and {MAX_COLS} columns.
         </p>
       </div>
     </div>
@@ -284,17 +305,21 @@ function tableHtml(title: string, grid: Grid): string {
   return `<h1>${escapeHtml(title)}</h1>\n<table>\n${rows}\n</table>`;
 }
 
+/** Larger files than this aren't read at all: far more than a sheet of the size kept could come from. */
+export const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
+
 /** A new sheet's contents from a CSV or Excel file picked on the device. */
 export async function sheetFromFile(file: File): Promise<{ title: string; content: string; cut: boolean }> {
   const base = file.name.replace(/\.[^.]+$/, '') || 'Imported sheet';
+  if (file.size > MAX_IMPORT_BYTES) throw new Error(`That file is too large to open here (over ${MAX_IMPORT_BYTES / 1024 / 1024} MB).`);
   if (/\.xlsx$/i.test(file.name)) {
     const { grid, cut } = await fromXlsx(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS });
     return { title: base, content: toCsv(grid), cut };
   }
   if (/\.(?:csv|tsv|txt)$/i.test(file.name) || file.type.startsWith('text/')) {
-    const all = parseCsv(await file.text());
-    const cut = all.length > MAX_ROWS || all.some((r) => r.length > MAX_COLS);
-    return { title: base, content: toCsv(all.slice(0, MAX_ROWS).map((r) => r.slice(0, MAX_COLS))), cut };
+    const text = await file.text();
+    const { grid, cut } = readCsv(text, detectSeparator(text), { rows: MAX_ROWS, cols: MAX_COLS });
+    return { title: base, content: toCsv(grid), cut };
   }
   throw new Error('Pick a CSV or Excel (.xlsx) file.');
 }

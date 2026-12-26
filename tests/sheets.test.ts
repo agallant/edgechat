@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { display, evaluateGrid, formatNumber, literal, parseFormula, references } from '../src/sheets/formula';
-import { colName, padGrid, parseCsv, parseRef, toCsv, trimGrid, type Grid } from '../src/sheets/grid';
+import { colName, detectSeparator, padGrid, parseCsv, parseRef, readCsv, shiftFormula, toCsv, trimGrid, type Grid } from '../src/sheets/grid';
 
 /** Values of one formula column, given rows above it. */
 function calc(cells: Record<string, string>): (ref: string) => string {
@@ -32,11 +32,39 @@ describe('the grid', () => {
       ['x', ''],
     ]);
     expect(parseCsv(toCsv(g))).toEqual(g);
-    expect(parseCsv('a;b\n1,5;2')).toEqual([
+  });
+
+  it('reads files from elsewhere with their own separator, counted outside quotes', () => {
+    const read = (t: string) => readCsv(t, detectSeparator(t)).grid;
+    expect(read('a;b\n1,5;2')).toEqual([
       ['a', 'b'],
       ['1,5', '2'],
     ]);
-    expect(parseCsv('a\tb\n1\t2')[1]).toEqual(['1', '2']);
+    expect(read('a\tb\n1\t2')[1]).toEqual(['1', '2']);
+    // Semicolons inside a quoted field don't make it a semicolon file.
+    expect(read('"x;y;z",b\n1,2')).toEqual([
+      ['x;y;z', 'b'],
+      ['1', '2'],
+    ]);
+  });
+
+  it('reopens a saved sheet with the same cells, whatever separators its text holds', () => {
+    const g = [
+      ['a;b;c', 'x'],
+      ['1\t2\t3', 'y'],
+    ];
+    expect(parseCsv(toCsv(g))).toEqual(g);
+  });
+
+  it('keeps no more of a file than a sheet holds, and says so', () => {
+    const wide = Array.from({ length: 5 }, (_, i) => `r${i},` + 'v,'.repeat(10) + 'end').join('\n');
+    const { grid, cut } = readCsv(wide, ',', { rows: 3, cols: 4 });
+    expect(grid).toHaveLength(3);
+    expect(grid.every((r) => r.length === 4)).toBe(true);
+    expect(cut).toBe(true);
+    expect(readCsv('a,b\n1,2\n\n', ',', { rows: 2, cols: 2 })).toEqual({ grid: [['a', 'b'], ['1', '2']], cut: false });
+    // Empty cells past the last column kept aren't data left out.
+    expect(readCsv('a,b,,\n', ',', { rows: 5, cols: 2 }).cut).toBe(false);
   });
 
   it('trims empty edges and pads to a size', () => {
@@ -190,5 +218,69 @@ describe('formulas', () => {
     expect(calc({ A1: '=SUM(1;2;3)' })('A1')).toBe('6');
     expect(references('=SUM(A1:B2)+C3*$D$4')).toEqual(['A1:B2', 'C3', 'D4']);
     expect(() => parseFormula('1+')).toThrow();
+  });
+});
+
+describe('formulas, at the edges', () => {
+  it('matches wildcards in steps bounded by the lengths, ~ taking * and ? as written', () => {
+    const v = calc({
+      A1: 'a'.repeat(34),
+      A2: 'what?',
+      A3: 'whats',
+      B1: `=COUNTIF(A1,"${'a*'.repeat(12)}b")`,
+      B2: '=COUNTIF(A1:A3,"wh*")',
+      B3: '=COUNTIF(A1:A3,"what~?")',
+      B4: '=COUNTIF(A1:A3,"WHAT?")',
+      B5: `=COUNTIF(A1,"${'a*'.repeat(12)}")`,
+    });
+    const start = performance.now();
+    expect(['B1', 'B2', 'B3', 'B4', 'B5'].map(v)).toEqual(['0', '2', '1', '2', '1']);
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  it('skips text and booleans in a cell given alone to SUM, as in a range, but reads text typed in', () => {
+    const v = calc({ A1: 'label', A2: 'TRUE', B1: '=SUM(A1,1)', B2: '=SUM(A1:A1,1)', B3: '=SUM(A2,1)', B4: '=SUM("2",1)', B5: '=AVERAGE(A1,4)' });
+    expect(['B1', 'B2', 'B3', 'B4', 'B5'].map(v)).toEqual(['1', '1', '1', '3', '4']);
+  });
+
+  it('rounds up and down in the direction asked, even for values close to a whole number', () => {
+    const v = calc({
+      A1: '=ROUNDUP(0.0000000001,0)',
+      A2: '=ROUNDDOWN(0.9999999999,0)',
+      A3: '=ROUND(1.005,2)',
+      A4: '=ROUNDUP(-1.2,0)',
+      A5: '=ROUNDDOWN(2.675,2)',
+    });
+    expect(['A1', 'A2', 'A3', 'A4', 'A5'].map(v)).toEqual(['1', '0', '1.01', '-2', '2.67']);
+  });
+
+  it('averages only the numbers picked, and shows an error among them', () => {
+    const v = calc({ A1: 'x', A2: 'x', A3: 'y', B1: '10', B2: '', B3: '=1/0', C1: '=AVERAGEIF(A1:A2,"x",B1:B2)', C2: '=SUMIF(A1:A3,"x",B1:B3)', C3: '=SUMIF(A1:A3,"y",B1:B3)', C4: '=AVERAGEIF(A1:A2,"z",B1:B2)' });
+    expect(['C1', 'C2', 'C3', 'C4'].map(v)).toEqual(['10', '10', '#DIV/0!', '#DIV/0!']);
+  });
+
+  it('shows #CYCLE! in every cell of a cycle, even one IFERROR would catch', () => {
+    const v = calc({ A1: '=IFERROR(B1,1)', B1: '=A1', C1: '=A1+1', D1: '=IFERROR(C1,5)' });
+    expect(['A1', 'B1', 'C1'].map(v)).toEqual(['#CYCLE!', '#CYCLE!', '#CYCLE!']);
+    // A cell outside the cycle that reads it can still catch the error.
+    expect(v('D1')).toBe('5');
+  });
+
+  it('drops the fraction of a VLOOKUP column, as Excel does', () => {
+    const v = calc({ A1: '1', B1: '10', C1: '=VLOOKUP(1,A1:B1,1.5,FALSE)', C2: '=VLOOKUP(1,A1:B1,2.9,FALSE)', C3: '=VLOOKUP(1,A1:B1,0.5,FALSE)' });
+    expect(['C1', 'C2', 'C3'].map(v)).toEqual(['1', '10', '#REF!']);
+  });
+
+  it('keeps text marked with an apostrophe as text', () => {
+    expect(literal("'=1+1")).toBe('=1+1');
+    expect(literal("'00123")).toBe('00123');
+    expect(literal("'TRUE")).toBe('TRUE');
+    const v = calc({ A1: "'=1+1", A2: "'5", B1: '=A1', B2: '=SUM(A2,1)', B3: '=A2+1' });
+    expect(['A1', 'B1', 'B2', 'B3'].map(v)).toEqual(['=1+1', '=1+1', '1', '6']);
+  });
+
+  it('moves a formula as a copy does, $ parts staying', () => {
+    expect(shiftFormula('=A1*2+$B$1+B$2+"A1"', 1, 2)).toBe('=B3*2+$B$1+C$2+"A1"');
+    expect(shiftFormula('=A1', -1, 0)).toBe('=#REF!');
   });
 });

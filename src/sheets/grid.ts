@@ -44,42 +44,82 @@ export function padGrid(g: Grid, rows = DEFAULT_ROWS, cols = DEFAULT_COLS): Grid
   return Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => g[r]?.[c] ?? ''));
 }
 
-/** RFC 4180 CSV, also reading semicolon- or tab-separated files, as spreadsheets save them in some regions. */
+/** Sheets saved here are CSV with commas, whatever their cells hold. */
 export function parseCsv(text: string): Grid {
+  return readCsv(text, ',').grid;
+}
+
+/**
+ * The separator a CSV file from elsewhere uses: comma, or semicolon or tab, as spreadsheets save
+ * them in some regions. Counted on the first record, outside quoted fields.
+ */
+export function detectSeparator(text: string): string {
+  const counts: Record<string, number> = { ',': 0, ';': 0, '\t': 0 };
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && (ch === '\n' || ch === '\r')) break;
+    else if (!quoted && ch in counts) counts[ch]!++;
+  }
+  const tab = counts['\t']!;
+  const semi = counts[';']!;
+  const comma = counts[',']!;
+  return tab > comma && tab >= semi ? '\t' : semi > comma ? ';' : ',';
+}
+
+/**
+ * RFC 4180 CSV with the given separator. With limits, cells past them aren't kept (so a huge file
+ * costs no memory for them) and `cut` says some were left out.
+ */
+export function readCsv(text: string, sep: string, limits: { rows: number; cols: number } = { rows: Infinity, cols: Infinity }): { grid: Grid; cut: boolean } {
   const src = text.replace(/^\uFEFF/, '');
-  const firstLine = src.split(/\r?\n/, 1)[0] ?? '';
-  const count = (ch: string) => firstLine.split(ch).length - 1;
-  const sep = count('\t') > count(',') && count('\t') >= count(';') ? '\t' : count(';') > count(',') ? ';' : ',';
   const rows: Grid = [];
   let row: string[] = [];
+  let col = 0;
   let cell = '';
   let quoted = false;
+  let cut = false;
+  const endCell = () => {
+    if (col < limits.cols) row.push(cell);
+    else if (cell !== '') cut = true;
+    col++;
+    cell = '';
+  };
+  const endRow = () => {
+    endCell();
+    rows.push(row);
+    row = [];
+    col = 0;
+  };
   for (let i = 0; i < src.length; i++) {
+    if (rows.length >= limits.rows) {
+      // Anything but blank lines from here on is more than the sheet holds.
+      if (/\S/.test(src.slice(i))) cut = true;
+      break;
+    }
     const ch = src[i]!;
+    // Past the last column kept, a cell's characters aren't kept either; only whether there were any.
+    const keep = col < limits.cols;
     if (quoted) {
       if (ch === '"') {
         if (src[i + 1] === '"') {
-          cell += '"';
+          if (keep) cell += '"';
+          else cut = true;
           i++;
         } else quoted = false;
-      } else cell += ch;
+      } else if (keep) cell += ch;
+      else cut = true;
     } else if (ch === '"' && cell === '') quoted = true;
-    else if (ch === sep) {
-      row.push(cell);
-      cell = '';
-    } else if (ch === '\n' || ch === '\r') {
+    else if (ch === sep) endCell();
+    else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && src[i + 1] === '\n') i++;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-    } else cell += ch;
+      endRow();
+    } else if (keep) cell += ch;
+    else cut = true;
   }
-  if (cell !== '' || row.length) {
-    row.push(cell);
-    rows.push(row);
-  }
-  return rows;
+  if (rows.length < limits.rows && (cell !== '' || row.length || col > 0)) endRow();
+  return { grid: rows, cut };
 }
 
 function csvCell(s: string): string {
@@ -107,4 +147,51 @@ export function trimGrid(g: Grid): Grid {
     }
   }
   return g.slice(0, rows).map((row) => Array.from({ length: cols }, (_, c) => row[c] ?? ''));
+}
+
+const REF = /(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![\w(])/y;
+
+/**
+ * A formula moved `dc` columns and `dr` rows, as a copy-paste moves it: relative references shift,
+ * `$` parts stay, text in quotes is untouched, and a reference pushed off the sheet becomes #REF!.
+ */
+export function shiftFormula(src: string, dc: number, dr: number): string {
+  if (!src.startsWith('=')) return src;
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i]!;
+    if (ch === '"') {
+      const end = src.indexOf('"', i + 1);
+      const stop = end < 0 ? src.length : end + 1;
+      out += src.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    // A reference starts where a name can't be going on: not after a letter, digit, _ or . .
+    if (/[A-Za-z$]/.test(ch) && !/[\w.$]/.test(src[i - 1] ?? '')) {
+      REF.lastIndex = i;
+      const m = REF.exec(src);
+      if (m) {
+        const [, cAbs, col, rAbs, row] = m as unknown as [string, string, string, string, string];
+        let c = 0;
+        for (const x of col.toUpperCase()) c = c * 26 + (x.charCodeAt(0) - 64);
+        c -= 1;
+        let r = Number(row) - 1;
+        if (!cAbs) c += dc;
+        if (!rAbs) r += dr;
+        out += c < 0 || r < 0 || c >= MAX_COLS || r >= MAX_ROWS ? '#REF!' : `${cAbs}${colName(c)}${rAbs}${r + 1}`;
+        i = REF.lastIndex;
+        continue;
+      }
+      // A word that isn't a reference (a function name such as LOG10): copy it whole.
+      const word = /^[A-Za-z_][\w.]*/.exec(src.slice(i))?.[0] ?? ch;
+      out += word;
+      i += word.length;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
 }

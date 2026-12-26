@@ -114,6 +114,63 @@ describe('Excel files', () => {
     expect(back.cut).toBe(true);
   });
 
+  it('reads prefixed elements and single-quoted attributes', async () => {
+    const bytes = zip(
+      Object.entries({
+        'xl/workbook.xml': "<x:workbook xmlns:x='m' xmlns:r='r'><x:sheets><x:sheet name='Q' sheetId='1' r:id='rId1'/></x:sheets></x:workbook>",
+        'xl/_rels/workbook.xml.rels': "<Relationships><Relationship Id='rId1' Type='x' Target='worksheets/sheet1.xml'/></Relationships>",
+        'xl/worksheets/sheet1.xml': "<x:worksheet xmlns:x='m'><x:sheetData><x:row r='1'><x:c r='A1'><x:v>7</x:v></x:c><x:c r='B1'><x:f>A1*2</x:f><x:v>14</x:v></x:c></x:row></x:sheetData></x:worksheet>",
+      }).map(([name, s]) => ({ name, data: enc.encode(s) })),
+    );
+    const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
+    expect(back.name).toBe('Q');
+    expect(back.grid).toEqual([['7', '=A1*2']]);
+  });
+
+  it('keeps shared formulas as formulas in every cell that shares them', async () => {
+    const bytes = await deflatedZip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/worksheets/sheet1.xml':
+        '<worksheet><sheetData>' +
+        '<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B3" si="0">A1*2+$A$1</f><v>3</v></c></row>' +
+        '<row r="2"><c r="A2"><v>2</v></c><c r="B2"><f t="shared" si="0"/><v>5</v></c></row>' +
+        '<row r="3"><c r="A3"><v>3</v></c><c r="B3"><f t="shared" si="0"/><v>7</v></c></row>' +
+        '</sheetData></worksheet>',
+    });
+    const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
+    expect(back.grid.map((r) => r[1])).toEqual(['=A1*2+$A$1', '=A2*2+$A$1', '=A3*2+$A$1']);
+  });
+
+  it('keeps text cells as text, even when they read like formulas, numbers or TRUE', async () => {
+    const bytes = await deflatedZip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/sharedStrings.xml': '<sst><si><t>=1+1</t></si><si><t>00123</t></si><si><t>plain</t></si></sst>',
+      'xl/worksheets/sheet1.xml':
+        '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c>' +
+        '<c r="D1" t="inlineStr"><is><t>TRUE</t></is></c></row></sheetData></worksheet>',
+    });
+    const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
+    expect(back.grid[0]).toEqual(["'=1+1", "'00123", 'plain', "'TRUE"]);
+    // And they go back out as text.
+    const sheet = dec.decode((await unzip(toXlsx(back.grid))).get('xl/worksheets/sheet1.xml'));
+    expect(sheet).toContain('<c r="A1" t="inlineStr"><is><t xml:space="preserve">=1+1</t></is></c>');
+    expect(sheet).toContain('<c r="B1" t="inlineStr"><is><t xml:space="preserve">00123</t></is></c>');
+  });
+
+  it('unpacks only the parts a sheet needs, and stops one that unpacks too far', async () => {
+    const bytes = await deflatedZip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>',
+      'xl/media/big.bin': 'x'.repeat(100_000),
+    });
+    expect([...(await unzip(bytes, (n) => n.startsWith('xl/work'))).keys()]).toEqual(['xl/workbook.xml', 'xl/worksheets/sheet1.xml']);
+    await expect(unzip(bytes, () => true, 50_000)).rejects.toThrow(/too large/);
+    expect((await fromXlsx(bytes, { rows: 5, cols: 5 })).grid).toEqual([['1']]);
+  });
+
   it('exports values for CSV', () => {
     expect(valuesGrid(grid)[3]).toEqual(['', '', 'Sum', '16']);
   });

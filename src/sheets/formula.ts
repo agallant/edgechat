@@ -162,8 +162,12 @@ export function parseFormula(src: string): Node {
   return node;
 }
 
-/** What was typed, as a value: numbers (also "12%", "1,234.5"), TRUE/FALSE, or text. */
+/**
+ * What was typed, as a value: numbers (also "12%", "1,234.5"), TRUE/FALSE, or text. A leading
+ * apostrophe marks text, as in other spreadsheets: '=1+1, '00123 and 'TRUE stay text as written.
+ */
 export function literal(raw: string): Value {
+  if (raw.startsWith("'")) return raw.slice(1);
   const s = raw.trim();
   if (s === '') return null;
   if (/^[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?(?:[eE][-+]?\d+)?%?$/.test(s) && /\d/.test(s)) {
@@ -244,11 +248,10 @@ function criterion(c: Value): (v: Value) => boolean {
   const m = /^(<=|>=|<>|<|>|=)?(.*)$/.exec(s)!;
   const op = m[1] ?? '=';
   const target = literal(m[2]!);
-  const wild = typeof target === 'string' && /[*?]/.test(target);
-  const re = wild ? new RegExp(`^${target.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i') : null;
+  const pattern = typeof target === 'string' && /[*?~]/.test(target) ? globPattern(target) : null;
   return (v) => {
-    if (re) {
-      const hit = typeof v === 'string' && re.test(v);
+    if (pattern) {
+      const hit = typeof v === 'string' && globMatch(pattern, v.toLowerCase());
       return op === '<>' ? !hit : hit;
     }
     if (target === null) return op === '<>' ? v !== null && v !== '' : v === null || v === '';
@@ -257,6 +260,47 @@ function criterion(c: Value): (v: Value) => boolean {
     const d = compare(v, target);
     return op === '=' ? d === 0 : op === '<>' ? d !== 0 : op === '<' ? d < 0 : op === '>' ? d > 0 : op === '<=' ? d <= 0 : d >= 0;
   };
+}
+
+type Glob = { ch: string; any: boolean }[];
+
+/** A criterion's pattern: `*` any run, `?` any one character, `~` before either (or ~) takes it as written. */
+function globPattern(s: string): Glob {
+  const out: Glob = [];
+  const chars = [...s.toLowerCase()];
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i]!;
+    if (ch === '~' && i + 1 < chars.length && '*?~'.includes(chars[i + 1]!)) out.push({ ch: chars[++i]!, any: false });
+    else out.push({ ch, any: ch === '*' || ch === '?' });
+  }
+  return out;
+}
+
+/**
+ * Whether `text` matches the whole pattern. The usual greedy walk that returns only to the last `*`,
+ * so the work stays within pattern length × text length, whatever the pattern (no regex backtracking).
+ */
+function globMatch(p: Glob, text: string): boolean {
+  const t = [...text];
+  let i = 0;
+  let j = 0;
+  let star = -1;
+  let mark = 0;
+  while (i < t.length) {
+    const q = p[j];
+    if (q && (q.any ? q.ch === '?' : q.ch === t[i])) {
+      i++;
+      j++;
+    } else if (q?.any && q.ch === '*') {
+      star = j++;
+      mark = i;
+    } else if (star >= 0) {
+      j = star + 1;
+      i = ++mark;
+    } else return false;
+  }
+  while (p[j]?.any && p[j]!.ch === '*') j++;
+  return j === p.length;
 }
 
 const flat = (args: Arg[]) => args.flatMap((a) => (Array.isArray(a) ? a : [a]));
@@ -308,9 +352,10 @@ const text = (f: (s: string, ...n: number[]) => Value) => (args: Arg[]) => {
 
 const roundTo = (x: number, d: number, mode: 'round' | 'up' | 'down') => {
   const f = 10 ** Math.trunc(d);
-  const y = Math.abs(x) * f;
-  // A small nudge, so 1.005 rounds the way it's written rather than the way it's stored.
-  const r = mode === 'round' ? Math.round(y + 1e-9) : mode === 'up' ? Math.ceil(y - 1e-9) : Math.floor(y + 1e-9);
+  // To 15 significant digits first, so 1.005 rounds the way it's written rather than the way it's
+  // stored (100.49999…), while a value really off a whole number keeps its side of it.
+  const y = Number((Math.abs(x) * f).toPrecision(15));
+  const r = mode === 'round' ? Math.round(y) : mode === 'up' ? Math.ceil(y) : Math.floor(y);
   return (Math.sign(x) * r) / f;
 };
 
@@ -379,6 +424,21 @@ const FUNCTIONS: Record<string, { min: number; max: number; fn: (args: Arg[]) =>
   AVERAGEIF: { min: 2, max: 3, fn: (a) => ifAggregate(a, 'average') },
 };
 
+/** Arguments where a lone cell reference is taken as a range, as Excel's aggregates take it. */
+const AS_RANGE: Record<string, 'all' | number[]> = {
+  SUM: 'all',
+  PRODUCT: 'all',
+  AVERAGE: 'all',
+  MIN: 'all',
+  MAX: 'all',
+  MEDIAN: 'all',
+  AND: 'all',
+  OR: 'all',
+  SUMIF: [0, 2],
+  COUNTIF: [0],
+  AVERAGEIF: [0, 2],
+};
+
 function mapNums(a: Arg[], f: (n: number[]) => Value): Value {
   const n = numbers(a);
   return isErr(n) ? n : f(n);
@@ -418,16 +478,23 @@ function ifAggregate(a: Arg[], kind: 'sum' | 'count' | 'average'): Value {
   const test = criterion(crit ?? null);
   const values = Array.isArray(sumRange) ? sumRange : range;
   let total = 0;
-  let count = 0;
-  range.forEach((v, i) => {
-    if (!test(v)) return;
-    count++;
-    const x = values[i];
-    if (typeof x === 'number') total += x;
-  });
-  if (kind === 'count') return count;
+  let matched = 0;
+  let counted = 0;
+  for (let i = 0; i < range.length; i++) {
+    if (!test(range[i]!)) continue;
+    matched++;
+    if (kind === 'count') continue;
+    const x = values[i] ?? null;
+    // An error among the values picked shows, as in Excel; text and empty cells are skipped.
+    if (isErr(x)) return x;
+    if (typeof x === 'number') {
+      total += x;
+      counted++;
+    }
+  }
+  if (kind === 'count') return matched;
   if (kind === 'sum') return total;
-  return count ? total / count : new CellError('#DIV/0!');
+  return counted ? total / counted : new CellError('#DIV/0!');
 }
 
 /**
@@ -437,26 +504,44 @@ function ifAggregate(a: Arg[], kind: 'sum' | 'count' | 'average'): Value {
 export function evaluateGrid(grid: Grid): Value[][] {
   const rows = grid.length;
   const cols = grid[0]?.length ?? 0;
+  /** Every cell found in a cycle so far: each reads #CYCLE!, whatever IFERROR around it makes of that. */
+  const cyclic = new Set<number>();
+  for (;;) {
+    const known = cyclic.size;
+    const out = evaluatePass(grid, rows, cols, cyclic);
+    // A cycle found partway through may have been read already, as a value, by cells worked out
+    // before it was found; so go again with its cells fixed, until no new cycle turns up.
+    if (cyclic.size === known) return out;
+  }
+}
+
+function evaluatePass(grid: Grid, rows: number, cols: number, cyclic: Set<number>): Value[][] {
   const out: (Value | undefined)[][] = grid.map((r) => Array<Value | undefined>(r.length).fill(undefined));
-  const busy = new Set<number>();
+  /** The formulas being worked out, innermost last. */
+  const stack: number[] = [];
   const cell = (c: number, r: number): Value => {
     if (r < 0 || c < 0 || r >= rows || c >= cols) return null;
     const done = out[r]![c];
     if (done !== undefined) return done;
     const key = r * cols + c;
-    if (busy.has(key)) return new CellError('#CYCLE!');
+    if (cyclic.has(key)) return (out[r]![c] = new CellError('#CYCLE!'));
+    const open = stack.indexOf(key);
+    if (open >= 0) {
+      // Every formula from here round to this one again is in the cycle.
+      for (const k of stack.slice(open)) cyclic.add(k);
+      return new CellError('#CYCLE!');
+    }
     const raw = grid[r]![c] ?? '';
     let v: Value;
     if (raw.startsWith('=') && raw.length > 1) {
-      busy.add(key);
+      stack.push(key);
       try {
         v = evaluate(parseFormula(raw.slice(1)), cell);
       } catch (e) {
         v = e instanceof CellError ? e : new CellError('#ERROR!');
       }
-      busy.delete(key);
-      // A cell in a cycle reads #CYCLE! while the cycle is open; keep that for all its members.
-      if (isErr(v) && v.code === '#CYCLE!') v = new CellError('#CYCLE!');
+      stack.pop();
+      if (cyclic.has(key)) v = new CellError('#CYCLE!');
     } else v = literal(raw);
     out[r]![c] = v;
     return v;
@@ -527,6 +612,10 @@ function evaluate(node: Node, cell: (c: number, r: number) => Value): Value {
         const f = FUNCTIONS[n.name];
         if (!f) return new CellError('#NAME?');
         if (n.args.length < f.min || n.args.length > f.max) return new CellError('#ERROR!');
+        // A cell given on its own counts as a one-cell range here, as in Excel: SUM(A1) skips text in
+        // A1 the way SUM(A1:A1) does, while SUM("2") still reads the text as a number.
+        const ranged = AS_RANGE[n.name];
+        if (ranged) return f.fn(n.args.map((a, i) => (a.t === 'ref' && (ranged === 'all' || ranged.includes(i)) ? Object.assign([cell(a.c, a.r)], { width: 1 }) : ev(a))));
         return f.fn(n.args.map(ev));
       }
     }
@@ -544,8 +633,10 @@ function vlookup(args: Arg[]): Value {
   if (!Array.isArray(table) || Array.isArray(needle) || Array.isArray(colArg)) return new CellError('#VALUE!');
   const shape = (table as Value[] & { width?: number }).width;
   const width = shape ?? 1;
-  const col = toNumber(colArg ?? null);
-  if (isErr(col)) return col;
+  const colNum = toNumber(colArg ?? null);
+  if (isErr(colNum)) return colNum;
+  // Excel drops the fraction of a column number.
+  const col = Math.trunc(colNum);
   if (col < 1 || col > width) return new CellError('#REF!');
   const exact = approx === false || approx === 0;
   const rows = table.length / width;
@@ -561,7 +652,7 @@ function vlookup(args: Arg[]): Value {
     if (!exact && d < 0) hit = r;
     if (!exact && d > 0) break;
   }
-  return hit < 0 ? new CellError('#N/A') : table[hit * width + col - 1]!;
+  return hit < 0 ? new CellError('#N/A') : (table[hit * width + col - 1] ?? null);
 }
 
 /** Cells a formula reads, as names ("A1", "B2:B9"), for showing what a cell depends on. */
