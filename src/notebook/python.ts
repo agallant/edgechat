@@ -8,9 +8,13 @@ export type PythonState = { kind: 'off' } | { kind: 'loading' } | { kind: 'ready
 export const python = signal<PythonState>({ kind: 'off' });
 
 export class PythonStopped extends Error {}
+/** Python itself went (out of memory, most likely): the names cells defined are gone with it. */
+export class PythonLost extends Error {}
 
 let worker: Worker | null = null;
 let ready: Promise<void> | null = null;
+/** Settles the start in progress when Python stops before it's ready. */
+let failStart: ((e: Error) => void) | null = null;
 const waiting = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 
 /** Start Python, if it isn't running: loads Pyodide from the app's own files (cached after the first time). */
@@ -20,10 +24,12 @@ export function startPython(): Promise<void> {
   const w = new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module', name: 'edgechat-python' });
   worker = w;
   ready = new Promise<void>((resolve, reject) => {
+    failStart = reject;
     w.addEventListener('message', (e: MessageEvent<PyEvent>) => {
       const ev = e.data;
       if (ev.type === 'ready') {
         python.value = { kind: 'ready', version: ev.version };
+        failStart = null;
         resolve();
       } else if (ev.type === 'init-error') {
         python.value = { kind: 'error', message: ev.message };
@@ -52,8 +58,12 @@ export function startPython(): Promise<void> {
 export function stopPython(message?: string): void {
   worker?.terminate();
   worker = null;
+  const error = () => (message ? new PythonLost(message) : new PythonStopped('Stopped'));
+  // Whatever waits for Python to start learns it won't, and the next start is a new one.
+  failStart?.(error());
+  failStart = null;
   ready = null;
-  for (const p of waiting.values()) p.reject(message ? new Error(message) : new PythonStopped('Stopped'));
+  for (const p of waiting.values()) p.reject(error());
   waiting.clear();
   if (!message && python.value.kind !== 'error') python.value = { kind: 'off' };
 }

@@ -22,7 +22,7 @@ describe('notebook format', () => {
 
   it('exports a marimo app: names read as arguments, names defined returned, private ones neither', () => {
     const names = new Map([
-      ['a', { defs: ['math', 'total'], refs: ['price'] }],
+      ['a', { defs: ['math', 'total'], refs: ['price', 'print'] }],
       ['b', { defs: ['_tmp', 'price'], refs: [] }],
       ['c', { defs: [], refs: [] }],
       ['d', { defs: [], refs: [] }],

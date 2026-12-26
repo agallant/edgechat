@@ -9,6 +9,7 @@ import {
   parseMarimo,
   python,
   PYTHON_MB,
+  PythonLost,
   PythonStopped,
   runCell,
   startPython,
@@ -37,6 +38,10 @@ export function NotebookView({ id }: { id: string }) {
   const [blocked, setBlocked] = useState<Blocked>({});
   /** Names from the last analysis, for exports and for forgetting a deleted cell's names. */
   const names = useRef(new Map<string, Analysis>());
+  /** The names each cell last gave Python, so a name it no longer defines can be dropped. */
+  const published = useRef(new Map<string, string[]>());
+  /** Cells whose last run failed or didn't happen, so the cells reading them wait, run to run. */
+  const failing = useRef(new Set<string>());
   const busy = useRef(false);
   /** The latest notebook, so results arriving one by one don't overwrite each other. */
   const current = useRef<Notebook>({ cells: [] });
@@ -94,8 +99,17 @@ export function NotebookView({ id }: { id: string }) {
     try {
       if (!(await ensurePython())) return;
       const cells = current.current.cells;
+      // The code that was analyzed is the code that runs, even if a cell is edited meanwhile.
+      const code = new Map(cells.map((c) => [c.id, c.code]));
       const analysis = await analyzeCells(cells.map((c) => ({ id: c.id, code: c.code })));
       names.current = new Map(analysis.map((a) => [a.id, a]));
+      // A name a cell no longer defines goes from Python, so no cell still reads its old value.
+      for (const a of analysis) {
+        const before = published.current.get(a.id) ?? [];
+        const now = new Set(a.error ? [] : a.defs);
+        forgetNames(before.filter((d) => !now.has(d)));
+        published.current.set(a.id, before.filter((d) => now.has(d)));
+      }
       const graph = buildGraph(analysis.filter((a) => !a.error));
       const why: Blocked = {};
       for (const a of analysis) if (a.error) why[a.id] = a.error;
@@ -105,13 +119,14 @@ export function NotebookView({ id }: { id: string }) {
       const order = ids === 'all' ? graph.order : affected(graph, ids.filter((x) => !why[x]));
       // A requested cell that can't run shows why; so do the cells downstream of it.
       for (const cid of ids === 'all' ? cells.map((c) => c.id) : ids) if (why[cid]) patchCell(cid, { result: undefined });
-      const failed = new Set<string>();
+      for (const cid of Object.keys(why)) failing.current.add(cid);
       for (const cid of order) {
         const a = names.current.get(cid)!;
-        const cell = current.current.cells.find((c) => c.id === cid);
-        if (!cell) continue;
-        if ([...graph.parents.get(cid)!].some((p) => failed.has(p) || why[p])) {
-          failed.add(cid);
+        const source = code.get(cid);
+        if (source === undefined || !current.current.cells.some((c) => c.id === cid)) continue;
+        // A parent that failed, now or in an earlier run it isn't part of, keeps this cell waiting.
+        if ([...graph.parents.get(cid)!].some((p) => why[p] || failing.current.has(p))) {
+          failing.current.add(cid);
           why[cid] = 'Didn’t run: a cell it reads from has an error.';
           patchCell(cid, { result: undefined });
           continue;
@@ -119,17 +134,24 @@ export function NotebookView({ id }: { id: string }) {
         setRunning(cid);
         let result: CellResult;
         try {
-          result = await runCell(cell.code, a.refs, a.defs);
+          result = await runCell(source, a.refs, a.defs);
         } catch (err) {
           if (err instanceof PythonStopped) {
             setMessage('Stopped. Python restarted, so the names cells defined are gone: Run all builds them again.');
             return;
           }
+          if (err instanceof PythonLost) {
+            setMessage(`${err.message} Python restarts with the next run, without the names cells defined: Run all builds them again.`);
+            return;
+          }
           result = { stdout: '', output: null, error: err instanceof Error ? err.message : String(err) };
         }
-        if (result.error) failed.add(cid);
+        if (result.error) failing.current.add(cid);
+        else failing.current.delete(cid);
+        published.current.set(cid, a.defs.filter((d) => !d.startsWith('_')));
         delete why[cid];
-        patchCell(cid, { result });
+        // The result belongs to the code that ran: if the cell was edited meanwhile, it isn't shown.
+        if (current.current.cells.find((c) => c.id === cid)?.code === source) patchCell(cid, { result });
       }
       setBlocked(why);
     } catch (err) {
@@ -149,7 +171,9 @@ export function NotebookView({ id }: { id: string }) {
   };
   const deleteCell = (cellId: string) => {
     const cells = current.current.cells.filter((c) => c.id !== cellId);
-    forgetNames(names.current.get(cellId)?.defs.filter((d) => !d.startsWith('_')) ?? []);
+    forgetNames(published.current.get(cellId) ?? []);
+    published.current.delete(cellId);
+    failing.current.delete(cellId);
     names.current.delete(cellId);
     commit(cells.length ? { cells } : emptyNotebook());
   };

@@ -163,7 +163,7 @@ Steps, each one or more PRs:
 4. ~~**Notebooks** on Pyodide~~ (done, standard library): Python 3.14 shipped with the app
    (about 13 MB, fetched on first run and cached for offline use), in a worker. They follow
    **marimo's rules**: each global name is defined in one cell (found with Python's own
-   `symtable`), cells re-run when what they use changes, names starting with `_` stay in their
+   `symtable`), running a cell also runs the cells that use its names, names starting with `_` stay in their
    cell, no cycles. Stop ends the Python worker (GitHub Pages can't enable the cross-origin
    isolation that interrupting needs) and Run all rebuilds. Export: marimo `.py`, `.ipynb` with
    outputs, HTML and PDF. Still to do: packages (numpy, pandas: Pyodide's CDN, with a PEP 723

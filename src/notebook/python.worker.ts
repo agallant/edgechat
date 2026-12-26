@@ -56,6 +56,8 @@ function handle(req: PyRequest): void {
 
 let started: Promise<void> | null = null;
 self.addEventListener('message', (e: MessageEvent<PyRequest>) => {
+  // Only the page that started this worker can post to it; this keeps to the other workers' rule.
+  if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'init') {
     started ??= init(req.indexURL);

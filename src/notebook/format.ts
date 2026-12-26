@@ -64,9 +64,11 @@ const indent = (code: string) =>
 
 /** The notebook as a marimo app, which `marimo edit` opens and `python` runs. */
 export function toMarimo(nb: Notebook, names: Map<string, { defs: string[]; refs: string[] }>): string {
+  // A cell's arguments are the names other cells define; anything else (a builtin) Python finds.
+  const defined = new Set([...names.values()].flatMap((n) => n.defs));
   const cells = nb.cells.map((c) => {
     const n = names.get(c.id) ?? { defs: [], refs: [] };
-    const args = n.refs.filter((r) => !r.startsWith('_')).sort();
+    const args = n.refs.filter((r) => !r.startsWith('_') && defined.has(r)).sort();
     const outs = n.defs.filter((d) => !d.startsWith('_')).sort();
     const body = c.code.trim() ? indent(c.code.replace(/\s+$/, '')) : '    pass';
     const ret = outs.length === 1 ? `    return (${outs[0]},)` : outs.length ? `    return (${outs.join(', ')})` : '    return';
