@@ -44,6 +44,11 @@ function words(run: string): string[] {
  * A run in a script written without spaces ("长城是中国古代的军事防御工程") is split into its words
  * first, the same way for an article and a question, so "长城" finds it.
  */
+/** The words of a question that the index looks up: each once, at most twelve. */
+export function queryTerms(query: string): string[] {
+  return [...new Set(tokenize(query))].slice(0, 12);
+}
+
 export function tokenize(text: string): string[] {
   const runs = text
     .toLowerCase()
@@ -146,7 +151,7 @@ export async function searchIndex(
   limit = 3,
   signal?: AbortSignal,
 ): Promise<number[]> {
-  const terms = [...new Set(tokenize(query))].slice(0, 12);
+  const terms = queryTerms(query);
   if (!terms.length || !articles) return [];
   const lists = await Promise.all(terms.map(async (t) => ({ t, list: (await lookup(t)) ?? [] })));
   const scores = new Map<number, { score: number; hits: number }>();

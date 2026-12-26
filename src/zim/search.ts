@@ -1,6 +1,6 @@
 import type { RetrievedContext } from '../onebox/types';
 import type { DirEntry, ZimArchive } from './archive';
-import { tokenize } from './fulltext';
+import { queryTerms, tokenize } from './fulltext';
 import { articleText } from './text';
 
 /**
@@ -201,14 +201,15 @@ export async function searchCollections(
       const e = await attempt(target, () => findArticle(target.archive, phrase));
       if (e && (await take(target, e, true)) && !best) {
         best = words(phrase);
-        covered = tokenize(phrase).length;
+        const inTitle = new Set(tokenize(phrase));
+        covered = queryTerms(query).filter((t) => inTitle.has(t)).length;
       }
     }
   }
   // The word index, where one was built: when no article is named after the question's words, or
   // the best title covers less than half of them ("largest hot desert in the world" finds only
   // Desert by title; Sahara is the answer). Its articles then come before the titles'.
-  const asked = tokenize(query).length;
+  const asked = queryTerms(query).length;
   if (ranked && (!passages.length || covered * 2 < asked)) {
     const byTitle = passages.splice(0);
     const byTitleFrom = from.splice(0);

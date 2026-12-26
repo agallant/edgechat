@@ -23,19 +23,45 @@ interface FulltextDB extends DBSchema {
   epochs: { key: string; value: number };
 }
 
+export const UPGRADE_BLOCKED = 'Close EdgeChat in your other tabs, then try again: the search index is being updated.';
+
 let dbPromise: Promise<IDBPDatabase<FulltextDB>> | null = null;
 function db(): Promise<IDBPDatabase<FulltextDB>> {
-  dbPromise ??= openDB<FulltextDB>('edgechat-fulltext', 2, {
-    upgrade(d, from) {
-      if (from < 1) {
-        d.createObjectStore('postings');
-        d.createObjectStore('meta');
-      }
-      if (from < 2) {
-        d.createObjectStore('removed');
-        d.createObjectStore('epochs');
-      }
-    },
+  dbPromise ??= new Promise((resolve, reject) => {
+    let gaveUp = false;
+    openDB<FulltextDB>('edgechat-fulltext', 2, {
+      upgrade(d, from) {
+        if (from < 1) {
+          d.createObjectStore('postings');
+          d.createObjectStore('meta');
+        }
+        if (from < 2) {
+          d.createObjectStore('removed');
+          d.createObjectStore('epochs');
+        }
+      },
+      // An older version is open in another tab and won't let go: fail now rather than wait, so
+      // searches fall back to titles and a build says what to do.
+      blocked() {
+        gaveUp = true;
+        dbPromise = null;
+        reject(new Error(UPGRADE_BLOCKED));
+      },
+      // A newer version wants to upgrade: let it, and open again on the next call.
+      blocking(_current, _next, event) {
+        dbPromise = null;
+        (event.target as IDBDatabase).close();
+      },
+      terminated() {
+        dbPromise = null;
+      },
+    }).then(
+      (d) => (gaveUp ? d.close() : resolve(d)),
+      (e: unknown) => {
+        dbPromise = null;
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
   });
   return dbPromise;
 }

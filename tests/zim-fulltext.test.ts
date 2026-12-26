@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import { memorySource, ZimArchive } from '../src/zim/archive';
 import { buildIndex, htmlCount, searchIndex, stem, tokenize, type BuiltIndex } from '../src/zim/fulltext';
-import { deleteIndex, indexEpoch, lookup, readMeta, saveIndex } from '../src/zim/fulltext-store';
+import { deleteIndex, indexEpoch, lookup, readMeta, saveIndex, UPGRADE_BLOCKED } from '../src/zim/fulltext-store';
 import { searchCollections, type SearchTarget } from '../src/zim/search';
 import { buildZim, html, type Item } from './zim-fixture';
 
@@ -95,16 +95,23 @@ describe('the index on the device', () => {
 });
 
 describe('saving alongside other tabs', () => {
-  /** A stand-in for Web Locks: one holder per name at a time, in request order. */
+  /** A stand-in for Web Locks: one holder per name at a time, in request order; a waiting request rejects as soon as its signal aborts. */
   function fakeLocks() {
     const tails = new Map<string, Promise<unknown>>();
     return {
       request: (name: string, opts: { signal?: AbortSignal }, fn: () => Promise<unknown>) => {
-        const run = (tails.get(name) ?? Promise.resolve()).then(() => {
-          if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-          return fn();
+        const before = tails.get(name) ?? Promise.resolve();
+        const run = new Promise((resolve, reject) => {
+          const abort = () => reject(new DOMException('Aborted', 'AbortError'));
+          if (opts.signal?.aborted) return abort();
+          opts.signal?.addEventListener('abort', abort, { once: true });
+          void before.then(() => {
+            opts.signal?.removeEventListener('abort', abort);
+            if (opts.signal?.aborted) return;
+            fn().then(resolve, reject);
+          });
         });
-        tails.set(name, run.catch(() => undefined));
+        tails.set(name, before.then(() => run).catch(() => undefined));
         return run;
       },
     };
@@ -145,16 +152,21 @@ describe('saving alongside other tabs', () => {
     expect((await saveIndex('w8', big(), { epoch: await indexEpoch('w8') })).terms).toBe(5000);
   });
 
-  it('gives up waiting for another save when stopped', async () => {
-    vi.stubGlobal('navigator', { locks: fakeLocks() });
+  it('gives up waiting for another save when stopped, without waiting for that save to finish', async () => {
+    const locks = fakeLocks();
+    vi.stubGlobal('navigator', { locks });
     try {
-      const first = saveIndex('w7', big());
+      // Another tab holds the lock until it's told to let go.
+      let release!: () => void;
+      const holder = locks.request('edgechat-index:w7', {}, () => new Promise<void>((r) => (release = r)));
       const ctrl = new AbortController();
-      const second = saveIndex('w7', big(), { signal: ctrl.signal });
+      const waiting = saveIndex('w7', big(), { signal: ctrl.signal });
       ctrl.abort();
-      await expect(second).rejects.toThrow();
-      await first;
-      expect((await readMeta('w7'))?.terms).toBe(5000);
+      // Rejects while the holder still has the lock: without the signal on the lock request it would wait for ever.
+      await expect(waiting).rejects.toThrow();
+      release();
+      await holder;
+      expect(await readMeta('w7')).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -215,6 +227,15 @@ describe('offline search with an index', () => {
     expect(found.passages[0]?.title).toBe('中华人民共和国');
   });
 
+  it('keeps an exact title first when the question repeats its word', async () => {
+    const a = await archive();
+    const built = await buildIndex(a);
+    const target: SearchTarget = { id: 'w1', title: 'Tiny Wikipedia', archive: a };
+    const ranked = (_t: SearchTarget, q: string, limit: number) => searchIndex(async (t) => built.postings.get(t), built.articles, q, limit);
+    const found = await searchCollections([target], 'Desert Desert Desert Desert', { ranked, limit: 2 });
+    expect(found.passages[0]?.title).toBe('Desert');
+  });
+
   it("still searches by title when the index can't be read", async () => {
     const a = await archive();
     const target: SearchTarget = { id: 'w1', title: 'Tiny Wikipedia', archive: a };
@@ -238,5 +259,39 @@ describe('offline search with an index', () => {
     // A title that matches still comes first, and the index isn't needed.
     const named = await searchCollections([target], 'telephone', { ranked: async () => [999] });
     expect(named.passages.map((p) => p.title)).toEqual(['Telephone']);
+  });
+});
+
+describe('updating the index database alongside other tabs', () => {
+  const open = (version: number, upgrade?: (d: IDBDatabase) => void) =>
+    new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('edgechat-fulltext', version);
+      req.onupgradeneeded = () => upgrade?.(req.result);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  const drop = () =>
+    new Promise<void>((resolve, reject) => {
+      const req = indexedDB.deleteDatabase('edgechat-fulltext');
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+
+  it('lets a newer version upgrade, and gives up on an older tab that holds the database', async () => {
+    await readMeta('w1'); // This tab has the database open.
+    // A newer version in another tab upgrades: this tab lets go instead of blocking it.
+    const newer = await open(3);
+    newer.close();
+    await drop();
+    // An older tab holds version 1 and ignores requests to let go.
+    const older = await open(1, (d) => {
+      d.createObjectStore('postings');
+      d.createObjectStore('meta');
+    });
+    older.onversionchange = null;
+    await expect(saveIndex('w1', { postings: new Map([['desert', [2]]]), articles: 1 })).rejects.toThrow(UPGRADE_BLOCKED);
+    older.close();
+    // Once it's gone, the next use opens and upgrades.
+    expect((await saveIndex('w1', { postings: new Map([['desert', [2]]]), articles: 1 })).terms).toBe(1);
   });
 });
