@@ -174,6 +174,9 @@ describe('pins and folders', () => {
     expect(c).toMatchObject({ pinnedAt: 7, folderAt: 8 });
     const [d] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinned: 'yes', folder: 3, pinnedAt: 'x', folderAt: null }] });
     expect(d).toEqual({ ...base });
+    // Times of zero or less, or too large to add 1 to, mean nothing.
+    const [z] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinnedAt: 0, folderAt: Number.MAX_SAFE_INTEGER + 1 }] });
+    expect(z).toEqual({ ...base });
     // A cleared pin or folder keeps its time, so a restore still outranks an older choice.
     const [e] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinnedAt: 20, folderAt: 21 }] });
     expect(e).toEqual({ ...base, pinnedAt: 20, folderAt: 21 });

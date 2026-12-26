@@ -170,7 +170,7 @@ describe('several tabs', () => {
       conversations: [convo([msg('u1', 'user', 1)], { pinned: true, pinnedAt: huge, folder: 'Work', folderAt: huge })],
     });
     if (!restored) throw new Error('backup not parsed');
-    expect(restored.pinnedAt).toBeLessThanOrEqual(Date.now());
+    expect(restored.pinnedAt).toBeUndefined();
     await store.importConversations([restored]);
     const session = await import('../src/chat/session');
     await session.loadConversations();
@@ -178,6 +178,23 @@ describe('several tabs', () => {
     await vi.waitFor(async () => expect((await store.getConversation('c1'))?.pinned).toBeUndefined());
     // Another tab that still holds the restored copy saves it.
     await store.saveConversation(restored);
+    expect(await store.getConversation('c1')).not.toHaveProperty('pinned');
+    expect(await store.getConversation('c1')).not.toHaveProperty('folder');
+  });
+
+  it('keeps a choice made here when the same backup, dated ahead, is imported again', async () => {
+    const store = await import('../src/chat/store');
+    const file = JSON.stringify({
+      app: 'edgechat',
+      conversations: [convo([msg('u1', 'user', 1)], { pinned: true, pinnedAt: Date.now() + 60_000, folder: 'Work', folderAt: Date.now() + 60_000 })],
+    });
+    await store.importConversations(store.parseExport(JSON.parse(file)));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    session.organize('c1', { pinned: false, folder: null });
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.pinned).toBeUndefined());
+    // The same file, parsed afresh: nothing in it is newer than the choice made here.
+    expect(await store.importConversations(store.parseExport(JSON.parse(file)))).toBe(0);
     expect(await store.getConversation('c1')).not.toHaveProperty('pinned');
     expect(await store.getConversation('c1')).not.toHaveProperty('folder');
   });

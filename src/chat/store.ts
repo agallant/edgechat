@@ -234,6 +234,10 @@ export async function exportAll(): Promise<ExportFile> {
 
 const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** Latest pin or folder time kept from a backup: the year 3000, far below where adding 1 stops counting. */
+const MAX_CHOICE_TIME = Date.UTC(3000, 0, 1);
+const choiceTime = (v: unknown): v is number => num(v) && v > 0 && v <= MAX_CHOICE_TIME;
 const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'numbers', 'text', 'stats', 'money', 'colors', 'reference', 'elements', 'dev', 'equations', 'sky', 'codes', 'timer', 'weather', 'currency', 'dictionary', 'holidays', 'facts', 'quakes', 'books', 'crypto', 'wikipedia', 'knowledge', 'notes']);
 
 /** A web link, or an in-app one: the Notes screen, or an article in an offline collection. */
@@ -330,12 +334,12 @@ export function parseExport(json: unknown): Conversation[] {
       const name = cleanFolder(folder);
       if (pinned === true) out.pinned = true;
       if (name) out.folder = name;
-      // A time is kept without its setting too: it records that the pin or folder was cleared. One
-      // ahead of this clock (a device set wrong, or a crafted file) counts as now: no choice was
-      // made in the future, and a time this device can't pass would fix the choice in place.
-      const now = Date.now();
-      if (num(pinnedAt)) out.pinnedAt = Math.min(pinnedAt, now);
-      if (num(folderAt)) out.folderAt = Math.min(folderAt, now);
+      // A time is kept without its setting too: it records that the pin or folder was cleared. It is
+      // kept as it is, so importing the same file again changes nothing; a choice made here is
+      // stamped later than the stored one anyway (saveConversation). One that is zero or less, or
+      // too large to add 1 to, means nothing and is dropped.
+      if (choiceTime(pinnedAt)) out.pinnedAt = pinnedAt;
+      if (choiceTime(folderAt)) out.folderAt = folderAt;
       return out;
     });
 }
