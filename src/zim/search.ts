@@ -209,7 +209,8 @@ export async function searchCollections(
     const byTitleFrom = from.splice(0);
     for (const target of healthy()) {
       if (full()) break;
-      const found = await attempt(target, () => ranked(target, query, limit));
+      // The index is optional: one that can't be read leaves the collection to title search.
+      const found = await ranked(target, query, limit).catch(() => null);
       for (const i of found ?? []) {
         if (full()) break;
         const e = await attempt(target, () => target.archive.entry(i));

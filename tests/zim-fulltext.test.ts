@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { memorySource, ZimArchive } from '../src/zim/archive';
-import { buildIndex, searchIndex, stem, tokenize } from '../src/zim/fulltext';
+import { buildIndex, searchIndex, stem, tokenize, type BuiltIndex } from '../src/zim/fulltext';
 import { deleteIndex, lookup, readMeta, saveIndex } from '../src/zim/fulltext-store';
 import { searchCollections, type SearchTarget } from '../src/zim/search';
 import { buildZim, html, type Item } from './zim-fixture';
@@ -26,6 +26,13 @@ describe('words', () => {
     expect(stem('glass')).toBe('glass');
     expect(stem('virus')).toBe('virus');
     expect(stem('volcanoes')).toBe('volcano');
+  });
+
+  it('splits scripts written without spaces into words, in articles and questions alike', () => {
+    const words = tokenize('长城是中国古代的军事防御工程');
+    expect(words).toContain('长城');
+    expect(words).toContain('军事');
+    expect(tokenize('长城在哪里')).toContain('长城');
   });
 });
 
@@ -78,7 +85,53 @@ describe('the index on the device', () => {
   });
 });
 
+describe('saving alongside other tabs', () => {
+  /** A stand-in for Web Locks: one holder per name at a time, in request order. */
+  function fakeLocks() {
+    const tails = new Map<string, Promise<unknown>>();
+    return {
+      request: (name: string, fn: () => Promise<unknown>) => {
+        const run = (tails.get(name) ?? Promise.resolve()).then(fn);
+        tails.set(name, run.catch(() => undefined));
+        return run;
+      },
+    };
+  }
+  const big = (): BuiltIndex => ({ postings: new Map(Array.from({ length: 5000 }, (_, i) => [`w${i}`, [i * 2]])), articles: 5000 });
+
+  it('deletes an index only after a save of it has finished, so the save leaves nothing behind', async () => {
+    vi.stubGlobal('navigator', { locks: fakeLocks() });
+    try {
+      const saving = saveIndex('w3', big());
+      // Removed while the save is still writing its batches.
+      await deleteIndex('w3');
+      await saving;
+      expect(await readMeta('w3')).toBeNull();
+      expect(await lookup('w3', 'w4999')).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('stops part way when asked, and takes back what it wrote', async () => {
+    const ctrl = new AbortController();
+    const saving = saveIndex('w4', big(), { signal: ctrl.signal, onProgress: () => ctrl.abort() });
+    await expect(saving).rejects.toThrow();
+    expect(await readMeta('w4')).toBeNull();
+    expect(await lookup('w4', 'w0')).toBeUndefined();
+  });
+});
+
 describe('offline search with an index', () => {
+  it("still searches by title when the index can't be read", async () => {
+    const a = await archive();
+    const target: SearchTarget = { id: 'w1', title: 'Tiny Wikipedia', archive: a };
+    const ranked = () => Promise.reject(new Error('IndexedDB is unavailable'));
+    const found = await searchCollections([target], 'Antarc', { ranked });
+    expect(found.passages.map((p) => p.title)).toEqual(['Antarctica']);
+    expect(found.skipped).toEqual([]);
+  });
+
   it('answers from the index when no title matches, after titles', async () => {
     const a = await archive();
     const built = await buildIndex(a);

@@ -15,6 +15,8 @@ const running = new Map<string, AbortController>();
 const post = (e: IndexEvent) => self.postMessage(e);
 
 self.addEventListener('message', (e: MessageEvent<IndexRequest>) => {
+  // Only this page can reach a dedicated worker; the check keeps that explicit, as in the other workers.
+  if (e.origin && e.origin !== self.location.origin) return;
   const req = e.data;
   if (req.type === 'cancel') {
     running.get(req.id)?.abort();
@@ -35,7 +37,10 @@ async function build(id: string, name: string): Promise<void> {
       onProgress: ({ done, total }) => post({ type: 'progress', id, phase: 'reading', done, total }),
     });
     if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
-    const meta = await saveIndex(id, built, (done, total) => post({ type: 'progress', id, phase: 'saving', done, total }));
+    const meta = await saveIndex(id, built, {
+      signal: ctrl.signal,
+      onProgress: (done, total) => post({ type: 'progress', id, phase: 'saving', done, total }),
+    });
     post({ type: 'done', id, meta });
   } catch (err) {
     const cancelled = ctrl.signal.aborted;

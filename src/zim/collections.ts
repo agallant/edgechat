@@ -469,6 +469,7 @@ export async function removeCollection(id: string): Promise<void> {
     }
     archives.delete(id);
     if (indexing.value?.id === id) cancelSearchIndex();
+    // Waits for a save of this index, here or in another tab, to stop first, so none outlives it.
     await deleteIndex(id).catch(() => undefined);
     indexes.value = { ...indexes.value, [id]: null };
     await (await opfs())?.removeEntry(c.file).catch(() => undefined);
@@ -505,19 +506,31 @@ export function buildSearchIndex(c: Collection): void {
     w.removeEventListener('message', onMessage);
     w.removeEventListener('error', onError);
   };
+  /** Show what's stored after a build that didn't finish: the old index, or none if it was replaced. */
+  const reread = () =>
+    void readMeta(c.id)
+      .catch(() => null)
+      .then((meta) => {
+        if (collections.value.some((x) => x.id === c.id)) indexes.value = { ...indexes.value, [c.id]: meta };
+      });
   const onMessage = (e: MessageEvent<IndexEvent>) => {
     const ev = e.data;
     if (ev.id !== c.id) return;
     if (ev.type === 'progress') indexing.value = { id: c.id, phase: ev.phase, done: ev.done, total: ev.total };
     else if (ev.type === 'done') {
-      indexes.value = { ...indexes.value, [c.id]: ev.meta };
+      // A collection removed meanwhile has had its index deleted after this save: don't show it.
+      if (collections.value.some((x) => x.id === c.id)) indexes.value = { ...indexes.value, [c.id]: ev.meta };
       stop('');
-    } else stop(ev.cancelled ? '' : ev.message);
+    } else {
+      stop(ev.cancelled ? '' : ev.message);
+      reread();
+    }
   };
   const onError = () => {
     // The worker died (most likely out of memory): a fresh one next time.
     indexWorker = null;
     stop('Building the index stopped. The device may be short of memory.');
+    reread();
   };
   w.addEventListener('message', onMessage);
   w.addEventListener('error', onError);
@@ -530,6 +543,7 @@ export function cancelSearchIndex(): void {
 }
 
 export async function removeSearchIndex(id: string): Promise<void> {
+  // Waits for a build of it in another tab to finish saving, then removes that too.
   await deleteIndex(id);
   indexes.value = { ...indexes.value, [id]: null };
 }

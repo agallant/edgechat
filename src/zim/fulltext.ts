@@ -11,7 +11,7 @@ import type { ZimArchive } from './archive';
 import { articleText } from './text';
 
 /** Bumped when the format or the words kept change, so old indexes are built again. */
-export const INDEX_VERSION = 1;
+export const INDEX_VERSION = 2;
 /** How much of each article is indexed, after its title. */
 export const OPENING_CHARS = 400;
 /** Larger collections would take too long and too much memory to index in a browser tab. */
@@ -27,17 +27,37 @@ const STOP = new Set(
   ).split(' '),
 );
 
-/** Folded, split into words, stop words out, and plurals cut to a stem ("volcanoes" → "volcano"). */
+/** Scripts written without spaces between words: Chinese, Japanese, Thai, Lao, Khmer, Myanmar. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+let segmenter: Intl.Segmenter | null | undefined;
+/** The browser's word splitter, where it has one (Safari 14.1+, every current browser). */
+function words(run: string): string[] {
+  segmenter ??= typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null;
+  if (!segmenter) return [run];
+  const out: string[] = [];
+  for (const s of segmenter.segment(run)) if (s.isWordLike) out.push(s.segment);
+  return out;
+}
+
+/**
+ * Folded, split into words, stop words out, and plurals cut to a stem ("volcanoes" → "volcano").
+ * A run in a script written without spaces ("长城是中国古代的军事防御工程") is split into its words
+ * first, the same way for an article and a question, so "长城" finds it.
+ */
 export function tokenize(text: string): string[] {
-  const words = text
+  const runs = text
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .split(/[^\p{L}\p{N}]+/u);
+    // NFD splits some kana and Hangul; put them back together before splitting into words.
+    .normalize('NFC')
+    .split(/[^\p{L}\p{N}\p{M}]+/u);
   const out: string[] = [];
-  for (const w of words) {
-    if (w.length < 2 || w.length > 40 || STOP.has(w)) continue;
-    out.push(stem(w));
+  for (const run of runs) {
+    for (const w of UNSPACED.test(run) ? words(run) : [run]) {
+      if (w.length < 2 || w.length > 40 || STOP.has(w)) continue;
+      out.push(stem(w));
+    }
   }
   return out;
 }
@@ -120,11 +140,17 @@ export async function searchIndex(
   if (!terms.length || !articles) return [];
   const lists = await Promise.all(terms.map(async (t) => ({ t, list: (await lookup(t)) ?? [] })));
   const scores = new Map<number, { score: number; hits: number }>();
+  // This runs on the page: let it draw between slices of a long posting list.
+  let sinceYield = 0;
   for (const { list } of lists) {
     if (!list.length) continue;
     // Words in most articles say little ("century", "known").
     const idf = Math.log(1 + articles / list.length);
     for (let k = 0; k < list.length; k++) {
+      if (++sinceYield >= YIELD_EVERY) {
+        sinceYield = 0;
+        await new Promise((r) => setTimeout(r, 0));
+      }
       const v = list[k]!;
       const entry = v >> 1;
       const s = scores.get(entry) ?? { score: 0, hits: 0 };
@@ -134,9 +160,20 @@ export async function searchIndex(
     }
   }
   const need = Math.max(1, Math.ceil(terms.length / 2));
-  return [...scores]
-    .filter(([, s]) => s.hits >= need)
-    .sort((a, b) => b[1].score - a[1].score || a[0] - b[0])
-    .slice(0, limit)
-    .map(([entry]) => entry);
+  // Keep only the best `limit` while walking the scores, rather than sorting every match.
+  const best: [number, number][] = [];
+  const better = (a: [number, number], b: [number, number]) => a[1] > b[1] || (a[1] === b[1] && a[0] < b[0]);
+  for (const [entry, s] of scores) {
+    if (s.hits < need) continue;
+    const c: [number, number] = [entry, s.score];
+    if (best.length === limit && !better(c, best[limit - 1]!)) continue;
+    let at = best.length;
+    while (at > 0 && better(c, best[at - 1]!)) at--;
+    best.splice(at, 0, c);
+    if (best.length > limit) best.pop();
+  }
+  return best.map(([entry]) => entry);
 }
+
+/** Postings scored between pauses, so ranking a common word doesn't hold the page up. */
+const YIELD_EVERY = 50_000;
