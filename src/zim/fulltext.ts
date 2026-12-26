@@ -153,6 +153,7 @@ export async function searchIndex(
 ): Promise<number[]> {
   const terms = queryTerms(query);
   if (!terms.length || !articles) return [];
+  if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
   const lists = await Promise.all(terms.map(async (t) => ({ t, list: (await lookup(t)) ?? [] })));
   const scores = new Map<number, { score: number; hits: number }>();
   // This runs on the page: let it draw between slices of work, and stop when the search does.

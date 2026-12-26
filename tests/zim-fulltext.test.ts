@@ -190,7 +190,10 @@ describe('offline search with an index', () => {
     await expect(ranking).rejects.toThrow(/Stopped/);
     const stopped = new AbortController();
     stopped.abort();
-    await expect(searchIndex(async () => [2], 10, 'desert', 3, stopped.signal)).rejects.toThrow(/Stopped/);
+    // An already-stopped search doesn't even read the index.
+    const read = vi.fn(async () => [2]);
+    await expect(searchIndex(read, 10, 'desert', 3, stopped.signal)).rejects.toThrow(/Stopped/);
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('finds an article by a word inside an unspaced opening', async () => {
