@@ -199,10 +199,11 @@ export async function searchCollections(
     for (const target of healthy()) {
       if (full()) break;
       const e = await attempt(target, () => findArticle(target.archive, phrase));
-      if (e && (await take(target, e, true)) && !best) {
-        best = words(phrase);
+      if (e && (await take(target, e, true))) {
+        best ||= words(phrase);
+        // The title that covers most of the question decides whether the index is needed.
         const inTitle = new Set(tokenize(phrase));
-        covered = queryTerms(query).filter((t) => inTitle.has(t)).length;
+        covered = Math.max(covered, queryTerms(query).filter((t) => inTitle.has(t)).length);
       }
     }
   }

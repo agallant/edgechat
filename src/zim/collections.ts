@@ -5,7 +5,7 @@ import { checkedDownloadUrl, downloadUrl, entryKey, type CatalogEntry, type Live
 import { searchCollections, type SearchTarget } from './search';
 import { KNOWLEDGE_DIR, type FilesEvent, type FilesRequest } from './files-protocol';
 import { searchIndex } from './fulltext';
-import { deleteIndex, lookup, readMeta, type IndexMeta } from './fulltext-store';
+import { deleteIndex, lookup, pruneIndexes, readMeta, type IndexMeta } from './fulltext-store';
 import type { IndexEvent, IndexRequest } from './index-protocol';
 
 /**
@@ -470,6 +470,7 @@ export async function removeCollection(id: string): Promise<void> {
     archives.delete(id);
     if (indexing.value?.id === id) cancelSearchIndex();
     // Waits for a save of this index, here or in another tab, to stop first, so none outlives it.
+    // If this fails, the startup tidy removes the index of a collection no longer listed.
     await deleteIndex(id, { forGood: true }).catch(() => undefined);
     indexes.value = { ...indexes.value, [id]: null };
     await (await opfs())?.removeEntry(c.file).catch(() => undefined);
@@ -576,6 +577,8 @@ async function tidy(): Promise<void> {
   for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) files.add(name);
   // The lists as saved now, not as this tab loaded them: another tab may have added to them since.
   const saved = savedCollections();
+  // Indexes whose collection was removed but whose cleanup didn't finish.
+  await pruneIndexes(new Set(saved.map((c) => c.id))).catch(() => undefined);
   const listed = saved.filter((c) => files.has(c.file));
   if (listed.length !== saved.length) {
     try {

@@ -163,6 +163,20 @@ export function deleteIndex(id: string, { forGood = false } = {}): Promise<void>
   });
 }
 
+/**
+ * Remove the indexes of collections that are no longer listed: a removal whose cleanup failed
+ * (storage full, the tab closed) is finished here, at the next startup.
+ */
+export async function pruneIndexes(listed: ReadonlySet<string>): Promise<void> {
+  const d = await db();
+  const ids = new Set([...(await d.getAllKeys('meta')), ...(await d.getAllKeys('epochs'))]);
+  for (const id of ids) {
+    if (listed.has(id)) continue;
+    const left = (await d.get('meta', id)) !== undefined || (await d.count('postings', range(id))) > 0;
+    if (left) await deleteIndex(id, { forGood: true });
+  }
+}
+
 async function removeRecords(id: string): Promise<void> {
   const d = await db();
   const tx = d.transaction(['postings', 'meta'], 'readwrite');

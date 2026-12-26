@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import { memorySource, ZimArchive } from '../src/zim/archive';
 import { buildIndex, htmlCount, searchIndex, stem, tokenize, type BuiltIndex } from '../src/zim/fulltext';
-import { deleteIndex, indexEpoch, lookup, readMeta, saveIndex, UPGRADE_BLOCKED } from '../src/zim/fulltext-store';
+import { deleteIndex, indexEpoch, lookup, pruneIndexes, readMeta, saveIndex, UPGRADE_BLOCKED } from '../src/zim/fulltext-store';
 import { searchCollections, type SearchTarget } from '../src/zim/search';
 import { buildZim, html, type Item } from './zim-fixture';
 
@@ -172,6 +172,19 @@ describe('saving alongside other tabs', () => {
     }
   });
 
+  it('removes, at startup, the indexes of collections no longer listed', async () => {
+    const one = (): BuiltIndex => ({ postings: new Map([['desert', [2]]]), articles: 1 });
+    await saveIndex('p1', one());
+    await saveIndex('p2', one());
+    // p2's removal failed part way: its collection is gone from the list, its index isn't.
+    await pruneIndexes(new Set(['p1']));
+    expect(await readMeta('p1')).not.toBeNull();
+    expect(await readMeta('p2')).toBeNull();
+    expect(await lookup('p2', 'desert')).toBeUndefined();
+    // And no build still running elsewhere can bring it back.
+    await expect(saveIndex('p2', one())).rejects.toThrow(/removed/);
+  });
+
   it('stops part way when asked, and takes back what it wrote', async () => {
     const ctrl = new AbortController();
     const saving = saveIndex('w4', big(), { signal: ctrl.signal, onProgress: () => ctrl.abort() });
@@ -228,6 +241,27 @@ describe('offline search with an index', () => {
     const ranked = (_t: SearchTarget, q: string, limit: number) => searchIndex(async (t) => built.postings.get(t), built.articles, q, limit);
     const found = await searchCollections([target], '中华人民共和国', { ranked, limit: 2 });
     expect(found.passages[0]?.title).toBe('中华人民共和国');
+  });
+
+  it('lets any title that covers the question keep its place, not only the first found', async () => {
+    const a = await ZimArchive.open(
+      memorySource(
+        buildZim([
+          { ns: 'C', path: '北京', title: '北京', mime: 'text/html', content: html('北京', '<p>北京是首都。</p>') },
+          { ns: 'C', path: '中华人民共和国', title: '中华人民共和国', mime: 'text/html', content: html('中华人民共和国', '<p>中华人民共和国位于东亚。</p>') },
+          { ns: 'C', path: '东京', title: '东京', mime: 'text/html', content: html('东京', '<p>东京是首都，位于东亚。</p>') },
+          { ns: 'C', path: '首尔', title: '首尔', mime: 'text/html', content: html('首尔', '<p>首尔是首都，位于东亚。</p>') },
+          { ns: 'M', path: 'Title', mime: 'text/plain', content: 'Tiny' },
+        ]),
+      ),
+    );
+    const target: SearchTarget = { id: 'zh2', title: 'Tiny', archive: a };
+    // An index that would answer with the other capitals.
+    const others = [(await a.findByPath('东京'))!.index, (await a.findByPath('首尔'))!.index];
+    const ranked = async () => others;
+    // 北京 covers one of the question's words; 中华人民共和国, found after it, covers three of six.
+    const found = await searchCollections([target], '北京 中华人民共和国 首都 东亚', { ranked, limit: 2 });
+    expect(found.passages.map((p) => p.title).sort()).toEqual(['中华人民共和国', '北京'].sort());
   });
 
   it('keeps an exact title first when the question repeats its word', async () => {
