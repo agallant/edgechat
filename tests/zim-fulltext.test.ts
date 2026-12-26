@@ -170,6 +170,22 @@ describe('saving alongside other tabs', () => {
 });
 
 describe('offline search with an index', () => {
+  it('finds an article by a word inside an unspaced opening', async () => {
+    const a = await ZimArchive.open(
+      memorySource(
+        buildZim([
+          { ns: 'C', path: '防御工程', title: '防御工程', mime: 'text/html', content: html('防御工程', '<p>长城是中国古代的军事防御工程。</p>') },
+          { ns: 'C', path: '北京', title: '北京', mime: 'text/html', content: html('北京', '<p>北京是首都。</p>') },
+          { ns: 'M', path: 'Title', mime: 'text/plain', content: 'Tiny' },
+        ]),
+      ),
+    );
+    const built = await buildIndex(a);
+    const found = await searchIndex(async (t) => built.postings.get(t), built.articles, '长城在哪里');
+    expect(found).toHaveLength(1);
+    expect((await a.entry(found[0]!)).title).toBe('防御工程');
+  });
+
   it('keeps a title that covers the whole question first, counting words as the index does', async () => {
     const zh = ZimArchive.open(
       memorySource(
