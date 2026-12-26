@@ -577,8 +577,6 @@ async function tidy(): Promise<void> {
   for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) files.add(name);
   // The lists as saved now, not as this tab loaded them: another tab may have added to them since.
   const saved = savedCollections();
-  // Indexes whose collection was removed but whose cleanup didn't finish.
-  await pruneIndexes(new Set(saved.map((c) => c.id))).catch(() => undefined);
   const listed = saved.filter((c) => files.has(c.file));
   if (listed.length !== saved.length) {
     try {
@@ -587,6 +585,8 @@ async function tidy(): Promise<void> {
       collections.value = listed;
     }
   }
+  // Indexes whose collection was removed (or whose file is gone) but whose cleanup didn't finish.
+  await pruneIndexes(new Set(listed.map((c) => c.id))).catch(() => undefined);
   // How far each unfinished download got (it may have been cut off without a pause); one whose
   // file is gone starts again from nothing.
   const pending = savedDownloads();

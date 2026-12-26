@@ -185,6 +185,16 @@ describe('saving alongside other tabs', () => {
     await expect(saveIndex('p2', one())).rejects.toThrow(/removed/);
   });
 
+  it('marks a collection removed at startup even when its index is already empty', async () => {
+    // An earlier index-only removal left just an epoch; a build in another tab began after it.
+    await deleteIndex('p5');
+    const epoch = await indexEpoch('p5');
+    // The collection was then removed, but the tab closed before its index cleanup ran.
+    await pruneIndexes(new Set());
+    await expect(saveIndex('p5', { postings: new Map([['desert', [2]]]), articles: 1 }, { epoch })).rejects.toThrow(/removed/);
+    expect(await readMeta('p5')).toBeNull();
+  });
+
   it('also finds, at startup, postings a closed tab left without any record of them', async () => {
     // A save cut off after a batch, before its meta, epoch or any marker was written.
     const raw = await new Promise<IDBDatabase>((resolve, reject) => {

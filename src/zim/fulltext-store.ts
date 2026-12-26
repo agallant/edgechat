@@ -181,8 +181,11 @@ export async function pruneIndexes(listed: ReadonlySet<string>): Promise<void> {
   }
   for (const id of ids) {
     if (listed.has(id)) continue;
+    // Marked removed already and nothing left: done on an earlier startup. Otherwise mark it now,
+    // even with no records left, so a build still running elsewhere can't save it back.
+    const marked = (await d.get('removed', id)) !== undefined;
     const left = (await d.get('meta', id)) !== undefined || (await d.count('postings', range(id))) > 0;
-    if (left) await deleteIndex(id, { forGood: true });
+    if (left || !marked) await deleteIndex(id, { forGood: true });
   }
 }
 
