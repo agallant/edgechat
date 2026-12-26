@@ -141,7 +141,7 @@ export function KnowledgeView() {
                   <span class="note-title">{c.title}</span>
                   <span class="note-meta">{[formatBytes(c.size), c.date, c.language].filter(Boolean).join(' · ')}</span>
                   {c.description && <span class="note-meta">{c.description}</span>}
-                  <SearchIndex c={c} />
+                  {supported && <SearchIndex c={c} />}
                 </div>
                 <button
                   type="button"

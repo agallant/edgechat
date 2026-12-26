@@ -496,7 +496,8 @@ let indexWorker: Worker | null = null;
 
 /** Build (or rebuild) a collection's word index in a worker. */
 export function buildSearchIndex(c: Collection): void {
-  if (indexing.value) return;
+  // Saves are kept from cutting through each other across tabs by Web Locks, which collections need anyway.
+  if (indexing.value || !canStoreCollections()) return;
   indexErrors.value = { ...indexErrors.value, [c.id]: '' };
   indexing.value = { id: c.id, phase: 'reading', done: 0, total: 0 };
   const w = (indexWorker ??= new Worker(new URL('./index.worker.ts', import.meta.url), { type: 'module', name: 'edgechat-index' }));
