@@ -137,7 +137,7 @@ export async function searchCollections(
     chars?: number;
     signal?: AbortSignal;
     /** Entry numbers of the articles a collection's word index ranks best for the query, if it has one. */
-    ranked?: (target: SearchTarget, query: string, limit: number) => Promise<number[]>;
+    ranked?: (target: SearchTarget, query: string, limit: number, signal?: AbortSignal) => Promise<number[]>;
   } = {},
 ): Promise<RetrievedContext & { from: string[]; skipped: string[] }> {
   // A collection that can't be read (damaged, or cut short) is left out, and the others still
@@ -215,7 +215,7 @@ export async function searchCollections(
     for (const target of healthy()) {
       if (full()) break;
       // The index is optional: one that can't be read leaves the collection to title search.
-      const found = await ranked(target, query, limit).catch(() => null);
+      const found = await ranked(target, query, limit, signal).catch(() => null);
       for (const i of found ?? []) {
         if (full()) break;
         const e = await attempt(target, () => target.archive.entry(i));

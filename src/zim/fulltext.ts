@@ -144,22 +144,27 @@ export async function searchIndex(
   articles: number,
   query: string,
   limit = 3,
+  signal?: AbortSignal,
 ): Promise<number[]> {
   const terms = [...new Set(tokenize(query))].slice(0, 12);
   if (!terms.length || !articles) return [];
   const lists = await Promise.all(terms.map(async (t) => ({ t, list: (await lookup(t)) ?? [] })));
   const scores = new Map<number, { score: number; hits: number }>();
-  // This runs on the page: let it draw between slices of a long posting list.
+  // This runs on the page: let it draw between slices of work, and stop when the search does.
   let sinceYield = 0;
+  const pause = async () => {
+    if (++sinceYield < YIELD_EVERY) return;
+    sinceYield = 0;
+    await new Promise((r) => setTimeout(r, 0));
+    if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+  };
+  if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
   for (const { list } of lists) {
     if (!list.length) continue;
     // Words in most articles say little ("century", "known").
     const idf = Math.log(1 + articles / list.length);
     for (let k = 0; k < list.length; k++) {
-      if (++sinceYield >= YIELD_EVERY) {
-        sinceYield = 0;
-        await new Promise((r) => setTimeout(r, 0));
-      }
+      await pause();
       const v = list[k]!;
       const entry = v >> 1;
       const s = scores.get(entry) ?? { score: 0, hits: 0 };
@@ -173,6 +178,7 @@ export async function searchIndex(
   const best: [number, number][] = [];
   const better = (a: [number, number], b: [number, number]) => a[1] > b[1] || (a[1] === b[1] && a[0] < b[0]);
   for (const [entry, s] of scores) {
+    await pause();
     if (s.hits < need) continue;
     const c: [number, number] = [entry, s.score];
     if (best.length === limit && !better(c, best[limit - 1]!)) continue;

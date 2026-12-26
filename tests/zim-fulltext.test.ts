@@ -170,6 +170,17 @@ describe('saving alongside other tabs', () => {
 });
 
 describe('offline search with an index', () => {
+  it('stops ranking when the search is stopped', async () => {
+    const many = Array.from({ length: 120_000 }, (_, i) => i * 2);
+    const ctrl = new AbortController();
+    const ranking = searchIndex(async () => many, 200_000, 'desert', 3, ctrl.signal);
+    ctrl.abort();
+    await expect(ranking).rejects.toThrow(/Stopped/);
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(searchIndex(async () => [2], 10, 'desert', 3, stopped.signal)).rejects.toThrow(/Stopped/);
+  });
+
   it('finds an article by a word inside an unspaced opening', async () => {
     const a = await ZimArchive.open(
       memorySource(

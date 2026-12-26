@@ -549,10 +549,10 @@ export async function removeSearchIndex(id: string): Promise<void> {
 }
 
 /** The articles a collection's index ranks best for a query, when it has one. */
-async function rankedByIndex(target: SearchTarget, query: string, limit: number): Promise<number[]> {
+async function rankedByIndex(target: SearchTarget, query: string, limit: number, signal?: AbortSignal): Promise<number[]> {
   const meta = await readMeta(target.id);
   if (!meta) return [];
-  return searchIndex((term) => lookup(target.id, term), meta.articles, query, limit);
+  return searchIndex((term) => lookup(target.id, term), meta.articles, query, limit, signal);
 }
 
 /**
