@@ -184,6 +184,16 @@ describe('Excel files', () => {
     expect((await fromXlsx(bytes, { rows: 5, cols: 5 })).grid).toEqual([['hello', '2']]);
   });
 
+  it('keeps an empty shared string in its place, so later ones stay where they are', async () => {
+    const bytes = await deflatedZip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/sharedStrings.xml': '<sst><si><t>a</t></si><si/><si><t>b</t></si></sst>',
+      'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row></sheetData></worksheet>',
+    });
+    expect((await fromXlsx(bytes, { rows: 5, cols: 5 })).grid).toEqual([['a', '', 'b']]);
+  });
+
   it('counts the unpacking budget across parts, not for each', async () => {
     const bytes = await deflatedZip({ 'a.xml': 'a'.repeat(30_000), 'b.xml': 'b'.repeat(30_000) });
     expect((await unzip(bytes, () => true, 70_000)).size).toBe(2);

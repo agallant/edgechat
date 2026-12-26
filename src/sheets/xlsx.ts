@@ -295,7 +295,9 @@ export async function fromXlsx(bytes: Uint8Array, limits: { rows: number; cols: 
   await load([sheetPath, stringsPath]);
   const sheet = text(sheetPath);
   if (!sheet) throw new Error('This workbook’s first sheet couldn’t be read.');
-  const shared = [...(text(stringsPath) ?? '').matchAll(new RegExp(`${el('si')}(?:\\s[^>]*)?>([\\s\\S]*?)${close('si')}`, 'g'))].map((m) => runs(m[1]!));
+  // An empty item may be written <si/>; it still takes its place in the list.
+  const siRe = new RegExp(`${el('si')}\\b[^>]*?(?:/>|>([\\s\\S]*?)${close('si')})`, 'g');
+  const shared = [...(text(stringsPath) ?? '').matchAll(siRe)].map((m) => runs(m[1] ?? ''));
   /** Shared formulas by their `si`: the first cell's formula and where that cell is. */
   const sharedFormulas = new Map<string, { src: string; c: number; r: number }>();
   const grid: Grid = [];

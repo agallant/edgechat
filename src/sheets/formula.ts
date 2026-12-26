@@ -260,7 +260,9 @@ function compare(a: Value, b: Value): number {
 /** A SUMIF/COUNTIF criterion: ">5", "<>apple", "apple", 5. */
 function criterion(c: Value): (v: Value) => boolean {
   if (typeof c === 'number' || typeof c === 'boolean') return (v) => v !== null && compare(v, c) === 0;
-  const s = c === null || isErr(c) ? '' : c;
+  // An error as the criterion counts the cells holding that error, as in Excel.
+  if (isErr(c)) return (v) => isErr(v) && v.code === c.code;
+  const s = c === null ? '' : c;
   const m = /^(<=|>=|<>|<|>|=)?(.*)$/.exec(s)!;
   const op = m[1] ?? '=';
   const target = asValue(m[2]!);

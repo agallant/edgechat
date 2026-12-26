@@ -321,6 +321,11 @@ describe('formulas, at the edges', () => {
     expect(['B1', 'B2', 'B3', 'B4', 'B5'].map(v)).toEqual(['1', '#REF!', 'gone', 'na', '#REF!']);
   });
 
+  it('counts the cells holding an error given as the criterion, not blank ones', () => {
+    const v = calc({ A1: '=1/0', A4: '=1/0', A5: 'x', B1: '1', B2: '2', B4: '4', C1: '=COUNTIF(A1:A5,#DIV/0!)', C2: '=SUMIF(A1:A5,#DIV/0!,B1:B5)', C3: '=COUNTIF(A1:A5,A1)' });
+    expect(['C1', 'C2', 'C3'].map(v)).toEqual(['2', '5', '2']);
+  });
+
   it('keeps an apostrophe in a criterion, which only marks text when typed in a cell', () => {
     const v = calc({ A1: 'abc', A2: "''abc", A3: '5', B1: '=COUNTIF(A1,"\'abc")', B2: '=COUNTIF(A2,"\'abc")', B3: '=COUNTIF(A1,"abc")', B4: '=SUMIF(A1:A2,"\'abc",A3:A4)' });
     expect(['A2', 'B1', 'B2', 'B3', 'B4'].map(v)).toEqual(["'abc", '0', '1', '1', '0']);
