@@ -53,6 +53,13 @@ describe('fill down', () => {
     // More decimal places than toFixed takes (100) doesn't throw.
     const long = `0.2${'0'.repeat(100)}`;
     expect(fillDown(col('0.1', long), 0, 1).grid.map((r) => r[0])).toEqual(['0.1', long, '0.3', '0.4']);
+    // Whole numbers keep every digit, past the 15 a fraction is rounded to.
+    expect(fillDown(col('999999999999999', '1000000000000000'), 0, 1).grid.map((r) => r[0])).toEqual([
+      '999999999999999',
+      '1000000000000000',
+      '1000000000000001',
+      '1000000000000002',
+    ]);
   });
 
   it('fills one cell with nothing beside it, and nothing over data', () => {

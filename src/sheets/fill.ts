@@ -48,8 +48,11 @@ export function fillDown(grid: Grid, c: number, r: number): { grid: Grid; count:
   return { grid: next, count: n };
 }
 
-/** A worked-out number without binary noise (0.1 + 0.2 → 0.3), to 15 significant digits as a sheet shows. */
-const tidy = (n: number) => Number(n.toPrecision(15));
+/**
+ * A worked-out number without binary noise (0.1 + 0.2 → 0.3), to 15 significant digits as a sheet
+ * shows. A whole number within the exact range is kept as it is, all its digits counting.
+ */
+const tidy = (n: number) => (Number.isSafeInteger(n) ? n : Number(n.toPrecision(15)));
 
 /**
  * Where the word at the end of `text` starts (`text.length` when it ends in none). A word is a
