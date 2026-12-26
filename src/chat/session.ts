@@ -25,6 +25,7 @@ import {
   MAX_REMOVED,
   mergeConversations,
   sameOrganization,
+  type Chosen,
   saveConversation,
   titleFrom,
   withMessage,
@@ -229,17 +230,17 @@ function persist(id: string, op: Promise<void>, kind: Failure): Promise<void> {
 }
 
 /** Put a chat in memory (newest first) and save it. */
-export function upsert(c: Conversation): void {
-  save(c).catch(() => undefined);
+export function upsert(c: Conversation, chosen?: Chosen): void {
+  save(c, chosen).catch(() => undefined);
 }
 
 /**
  * Put a chat in memory and save it. The save merges with the stored copy, so messages another
  * tab added meanwhile are kept and, once it's stored, shown here too; then other tabs are told.
  */
-function save(c: Conversation): Promise<void> {
+function save(c: Conversation, chosen?: Chosen): Promise<void> {
   putInMemory(c);
-  const stored = saveConversation(c);
+  const stored = saveConversation(c, chosen);
   const done = persist(c.id, stored.then(() => undefined), 'save');
   const mine = opCount;
   stored.then(
@@ -342,8 +343,7 @@ let navigations = 0;
 export function organize(id: string, change: { pinned?: boolean; folder?: string | null }): void {
   const c = conversations.value.find((x) => x.id === id);
   if (!c) return;
-  // Later than the choice it replaces, even one stamped by a device whose clock ran ahead (a backup
-  // from it would otherwise keep winning until this clock caught up).
+  // Later than the choice it replaces here; the save stamps it later than the stored one too.
   const now = Date.now();
   const next: Conversation = { ...c };
   if (change.pinned !== undefined) {
@@ -357,7 +357,7 @@ export function organize(id: string, change: { pinned?: boolean; folder?: string
     if (name) next.folder = name;
     else delete next.folder;
   }
-  upsert(next);
+  upsert(next, { pinned: change.pinned !== undefined, folder: change.folder !== undefined });
 }
 
 /** Folder names in use, sorted. */

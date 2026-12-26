@@ -181,9 +181,20 @@ export function cleanFolder(v: unknown): string {
  * Save chat `c`, merged in one transaction with the stored copy, so a message another tab added
  * meanwhile isn't overwritten. Returns the chat as stored.
  */
-export async function saveConversation(c: Conversation): Promise<Conversation> {
+/** Which of a chat's pin and folder a save is a new choice of, to be stamped later than the stored one. */
+export interface Chosen {
+  pinned?: boolean;
+  folder?: boolean;
+}
+
+export async function saveConversation(c: Conversation, chosen: Chosen = {}): Promise<Conversation> {
   const tx = (await db()).transaction('conversations', 'readwrite');
-  const merged = mergeConversations(c, await tx.store.get(c.id));
+  const stored = await tx.store.get(c.id);
+  // A new choice outranks whatever is stored, read in this same transaction: another tab's choice
+  // made meanwhile, or one stamped while the clock was set later, still gives way to it.
+  if (stored && chosen.pinned) c = { ...c, pinnedAt: Math.max(c.pinnedAt ?? 0, (stored.pinnedAt ?? 0) + 1) };
+  if (stored && chosen.folder) c = { ...c, folderAt: Math.max(c.folderAt ?? 0, (stored.folderAt ?? 0) + 1) };
+  const merged = mergeConversations(c, stored);
   await tx.store.put(merged);
   await tx.done;
   return merged;

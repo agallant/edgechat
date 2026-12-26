@@ -182,6 +182,21 @@ describe('several tabs', () => {
     expect(await store.getConversation('c1')).not.toHaveProperty('folder');
   });
 
+  it('keeps the later of two choices made in stale tabs after the clock was set back', async () => {
+    const store = await import('../src/chat/store');
+    const ahead = Date.now() + 1e9; // stamped while the clock was set later
+    await store.saveConversation(convo([msg('u1', 'user', 1)], { folder: 'Old', folderAt: ahead }));
+    const session = await import('../src/chat/session');
+    await session.loadConversations();
+    // Another tab, holding the same copy, files it in Work first.
+    const stale = (await store.getConversation('c1'))!;
+    await store.saveConversation({ ...stale, folder: 'Work', folderAt: ahead + 1 }, { folder: true });
+    // This tab hasn't heard, and files it in Home: the later choice, which must win.
+    session.organize('c1', { folder: 'Home' });
+    await vi.waitFor(async () => expect((await store.getConversation('c1'))?.folder).toBe('Home'));
+    await vi.waitFor(() => expect(session.conversations.value[0]?.folder).toBe('Home'));
+  });
+
   it('pins, files and unfiles a chat without moving it in time', async () => {
     const store = await import('../src/chat/store');
     await store.saveConversation(convo([msg('u1', 'user', 1)], { updatedAt: 7 }));
