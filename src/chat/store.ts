@@ -189,6 +189,8 @@ export interface Chosen {
 
 export async function saveConversation(c: Conversation, chosen: Chosen = {}): Promise<Conversation> {
   const tx = (await db()).transaction('conversations', 'readwrite');
+  // A failed write rejects through the awaited request below; this only marks tx.done as handled.
+  tx.done.catch(() => undefined);
   const stored = await tx.store.get(c.id);
   // A new choice outranks whatever is stored, read in this same transaction: another tab's choice
   // made meanwhile, or one stamped while the clock was set later, still gives way to it.
@@ -235,9 +237,12 @@ export async function exportAll(): Promise<ExportFile> {
 const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** Latest pin or folder time kept from a backup: the year 3000, far below where adding 1 stops counting. */
-const MAX_CHOICE_TIME = Date.UTC(3000, 0, 1);
-const choiceTime = (v: unknown): v is number => num(v) && v > 0 && v <= MAX_CHOICE_TIME;
+/**
+ * A pin or folder time worth keeping from a backup: positive and a whole number below 2^53, where
+ * adding 1 still counts. Times this app stamps (now, or 1 past a kept time) stay in that range for
+ * any real clock, so they survive an export and a restore.
+ */
+const choiceTime = (v: unknown): v is number => num(v) && Number.isSafeInteger(v) && v > 0 && v < Number.MAX_SAFE_INTEGER;
 const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'numbers', 'text', 'stats', 'money', 'colors', 'reference', 'elements', 'dev', 'equations', 'sky', 'codes', 'timer', 'weather', 'currency', 'dictionary', 'holidays', 'facts', 'quakes', 'books', 'crypto', 'wikipedia', 'knowledge', 'notes']);
 
 /** A web link, or an in-app one: the Notes screen, or an article in an offline collection. */

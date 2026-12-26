@@ -177,6 +177,10 @@ describe('pins and folders', () => {
     // Times of zero or less, or too large to add 1 to, mean nothing.
     const [z] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinnedAt: 0, folderAt: Number.MAX_SAFE_INTEGER + 1 }] });
     expect(z).toEqual({ ...base });
+    // Far-future times this app could stamp (1 past a kept one) survive an export and a restore.
+    const year3000 = Date.UTC(3000, 0, 1);
+    const [far] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinnedAt: year3000 + 1, folderAt: year3000 + 1 }] });
+    expect(far).toEqual({ ...base, pinnedAt: year3000 + 1, folderAt: year3000 + 1 });
     // A cleared pin or folder keeps its time, so a restore still outranks an older choice.
     const [e] = parseExport({ app: 'edgechat', conversations: [{ ...base, pinnedAt: 20, folderAt: 21 }] });
     expect(e).toEqual({ ...base, pinnedAt: 20, folderAt: 21 });
