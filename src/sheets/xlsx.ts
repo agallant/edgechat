@@ -3,7 +3,7 @@
  * years out of date and carries known advisories, and newer builds come only from its own server.
  * An .xlsx is a zip of XML parts; one sheet of values and formulas needs only a few of them.
  */
-import { CellError, display, evaluateGrid, literal, type Value } from './formula';
+import { CellError, display, evaluateGrid, isErrorCode, literal, type Value } from './formula';
 import { parseRef, refName, shiftFormula, trimGrid, type Grid } from './grid';
 
 // ---- Zip ----
@@ -262,8 +262,6 @@ const runs = (s: string) =>
 /** Text from a text cell, as typed here: marked with an apostrophe where it would read as a number, TRUE/FALSE or a formula. */
 const asText = (s: string) => (s.startsWith('=') || literal(s) !== s ? `'${s}` : s);
 
-const ERROR_VALUE = /^#(?:REF!|DIV\/0!|VALUE!|NAME\?|N\/A|NUM!)$/i;
-
 /** A relationship's target, relative to the workbook in xl/, as a path inside the zip. */
 function partPath(target: string): string {
   const parts = target.startsWith('/') ? [] : ['xl'];
@@ -339,7 +337,7 @@ export async function fromXlsx(bytes: Uint8Array, limits: { rows: number; cols: 
     else if (type === 'str') raw = asText(v === undefined ? '' : unxml(v));
     else if (type === 'b') raw = v === '1' ? 'TRUE' : 'FALSE';
     // An error typed as a value stays an error, written as a formula the sheet reads.
-    else if (type === 'e' && v !== undefined && ERROR_VALUE.test(v)) raw = `=${v.toUpperCase()}`;
+    else if (type === 'e' && v !== undefined && isErrorCode(unxml(v))) raw = `=${unxml(v).toUpperCase()}`;
     else raw = v === undefined ? '' : unxml(v);
     if (raw === '' || raw === "'") continue;
     // Only a cell that holds something counts as left out; an empty styled one doesn't.

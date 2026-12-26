@@ -317,8 +317,10 @@ describe('formulas, at the edges', () => {
       B3: '=IFERROR(#ref!,"gone")',
       B4: '=IFERROR(#N/A,"na")',
       B5: '=SUM(#REF!)',
+      B6: '=#null!',
+      B7: '=IFERROR(B6,0)',
     });
-    expect(['B1', 'B2', 'B3', 'B4', 'B5'].map(v)).toEqual(['1', '#REF!', 'gone', 'na', '#REF!']);
+    expect(['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7'].map(v)).toEqual(['1', '#REF!', 'gone', 'na', '#REF!', '#NULL!', '0']);
   });
 
   it('counts the cells holding an error given as the criterion, not blank ones', () => {

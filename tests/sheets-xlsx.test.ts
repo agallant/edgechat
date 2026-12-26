@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CellError, evaluateGrid } from '../src/sheets/formula';
 import { crc32, fromXlsx, toXlsx, unzip, valuesGrid, zip } from '../src/sheets/xlsx';
 
 const enc = new TextEncoder();
@@ -200,10 +201,18 @@ describe('Excel files', () => {
       'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>',
       'xl/worksheets/sheet1.xml':
         '<worksheet><sheetData><row r="1"><c r="A1" t="e"><v>#N/A</v></c><c r="B1"><f>IFERROR(A1,0)</f><v>0</v></c><c r="Z1" s="1"/></row>' +
+        '<row r="2"><c r="A2" t="e"><v>#N&#x2F;A</v></c><c r="B2" t="e"><v>#null!</v></c></row>' +
         '<row r="99"><c r="A99" s="2"/></row></sheetData></worksheet>',
     });
     const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
-    expect(back.grid).toEqual([['=#N/A', '=IFERROR(A1,0)']]);
+    expect(back.grid).toEqual([
+      ['=#N/A', '=IFERROR(A1,0)'],
+      ['=#N/A', '=#NULL!'],
+    ]);
+    const values = evaluateGrid(back.grid);
+    expect(values[0]![0]).toEqual(new CellError('#N/A'));
+    expect(values[0]![1]).toBe(0);
+    expect(values[1]![1]).toEqual(new CellError('#NULL!'));
     expect(back.cut).toBe(false);
   });
 

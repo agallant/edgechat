@@ -7,7 +7,7 @@
 import { parseRef, refName, type Grid } from './grid';
 
 export class CellError {
-  constructor(readonly code: '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#N/A' | '#NUM!' | '#CYCLE!' | '#ERROR!') {}
+  constructor(readonly code: '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#N/A' | '#NUM!' | '#NULL!' | '#CYCLE!' | '#ERROR!') {}
   toString(): string {
     return this.code;
   }
@@ -31,7 +31,14 @@ type Node =
 type Token = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'id'; v: string } | { k: 'op'; v: string } | { k: 'err'; v: CellError['code'] };
 
 // Error values written into a formula, as moving one off the sheet writes #REF!.
-const ERROR_LITERAL = /^#(?:REF!|DIV\/0!|VALUE!|NAME\?|N\/A|NUM!)/i;
+const ERROR_CODES = 'REF!|DIV\\/0!|VALUE!|NAME\\?|N\\/A|NUM!|NULL!';
+const ERROR_LITERAL = new RegExp(`^#(?:${ERROR_CODES})`, 'i');
+const ERROR_ONLY = new RegExp(`^#(?:${ERROR_CODES})$`, 'i');
+
+/** Whether text is exactly one of the error values a formula can write, such as `#N/A`. */
+export function isErrorCode(s: string): boolean {
+  return ERROR_ONLY.test(s);
+}
 
 class ParseError extends Error {}
 
