@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import { memorySource, ZimArchive } from '../src/zim/archive';
 import { buildIndex, htmlCount, searchIndex, stem, tokenize, type BuiltIndex } from '../src/zim/fulltext';
-import { deleteIndex, lookup, readMeta, saveIndex } from '../src/zim/fulltext-store';
+import { deleteIndex, indexEpoch, lookup, readMeta, saveIndex } from '../src/zim/fulltext-store';
 import { searchCollections, type SearchTarget } from '../src/zim/search';
 import { buildZim, html, type Item } from './zim-fixture';
 
@@ -133,6 +133,16 @@ describe('saving alongside other tabs', () => {
     // Removing only the index leaves the collection free to build one again.
     await deleteIndex('w6');
     expect((await saveIndex('w6', big())).terms).toBe(5000);
+  });
+
+  it('refuses a build that began before its index was removed in another tab', async () => {
+    const epoch = await indexEpoch('w8');
+    // The build is still reading when another tab removes the index.
+    await deleteIndex('w8');
+    await expect(saveIndex('w8', big(), { epoch })).rejects.toThrow(/removed/);
+    expect(await readMeta('w8')).toBeNull();
+    // A build that begins after the removal saves.
+    expect((await saveIndex('w8', big(), { epoch: await indexEpoch('w8') })).terms).toBe(5000);
   });
 
   it('gives up waiting for another save when stopped', async () => {

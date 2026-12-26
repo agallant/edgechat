@@ -6,7 +6,7 @@
 import { blobSource, ZimArchive } from './archive';
 import { KNOWLEDGE_DIR } from './files-protocol';
 import { buildIndex } from './fulltext';
-import { saveIndex } from './fulltext-store';
+import { indexEpoch, saveIndex } from './fulltext-store';
 import type { IndexEvent, IndexRequest } from './index-protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -29,6 +29,8 @@ async function build(id: string, name: string): Promise<void> {
   const ctrl = new AbortController();
   running.set(id, ctrl);
   try {
+    // A removal of this index from now on, in any tab, voids this build's save.
+    const epoch = await indexEpoch(id);
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(KNOWLEDGE_DIR);
     const file = await (await dir.getFileHandle(name)).getFile();
     const archive = await ZimArchive.open(blobSource(file));
@@ -39,6 +41,7 @@ async function build(id: string, name: string): Promise<void> {
     if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
     const meta = await saveIndex(id, built, {
       signal: ctrl.signal,
+      epoch,
       onProgress: (done, total) => post({ type: 'progress', id, phase: 'saving', done, total }),
     });
     post({ type: 'done', id, meta });

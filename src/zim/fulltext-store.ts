@@ -19,6 +19,8 @@ interface FulltextDB extends DBSchema {
   meta: { key: string; value: IndexMeta };
   /** Collections removed for good, so a build still running in another tab can't save after. */
   removed: { key: string; value: number };
+  /** How many times each collection's index has been removed: a build saves only if it hasn't changed since it started. */
+  epochs: { key: string; value: number };
 }
 
 let dbPromise: Promise<IDBPDatabase<FulltextDB>> | null = null;
@@ -29,7 +31,10 @@ function db(): Promise<IDBPDatabase<FulltextDB>> {
         d.createObjectStore('postings');
         d.createObjectStore('meta');
       }
-      if (from < 2) d.createObjectStore('removed');
+      if (from < 2) {
+        d.createObjectStore('removed');
+        d.createObjectStore('epochs');
+      }
     },
   });
   return dbPromise;
@@ -52,11 +57,19 @@ export function withIndexLock<T>(id: string, fn: () => Promise<T>, signal?: Abor
   return locks ? locks.request(`edgechat-index:${id}`, signal ? { signal } : {}, fn) : fn();
 }
 
-/** The index of a collection removed for good can't be saved again (ids are never reused). */
+/**
+ * A save refused because the collection, or its index, was removed (in any tab) after the build
+ * began. Ids are never reused, so a collection removed for good refuses every later save.
+ */
 export class RemovedError extends Error {
-  constructor() {
-    super('This collection was removed.');
+  constructor(message = 'This collection was removed.') {
+    super(message);
   }
+}
+
+/** Read when a build starts, and passed to `saveIndex`: a removal of the index meanwhile voids the save. */
+export async function indexEpoch(id: string): Promise<number> {
+  return (await (await db()).get('epochs', id)) ?? 0;
 }
 
 /**
@@ -66,7 +79,7 @@ export class RemovedError extends Error {
 export function saveIndex(
   id: string,
   built: BuiltIndex,
-  { onProgress, signal }: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal } = {},
+  { onProgress, signal, epoch }: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal; epoch?: number } = {},
 ): Promise<IndexMeta> {
   return withIndexLock(id, async () => {
     const d = await db();
@@ -75,6 +88,9 @@ export function saveIndex(
     };
     stopped();
     if ((await d.get('removed', id)) !== undefined) throw new RemovedError();
+    if (epoch !== undefined && (await d.get('epochs', id)) !== (epoch || undefined)) {
+      throw new RemovedError('The index was removed while it was being built.');
+    }
     await removeRecords(id);
     const entries = [...built.postings];
     try {
@@ -113,7 +129,10 @@ export async function lookup(id: string, term: string): Promise<Uint32Array | un
  */
 export function deleteIndex(id: string, { forGood = false } = {}): Promise<void> {
   return withIndexLock(id, async () => {
-    if (forGood) await (await db()).put('removed', Date.now(), id);
+    const d = await db();
+    if (forGood) await d.put('removed', Date.now(), id);
+    // Any build already reading won't save over this removal.
+    await d.put('epochs', ((await d.get('epochs', id)) ?? 0) + 1, id);
     await removeRecords(id);
   });
 }
