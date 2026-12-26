@@ -197,6 +197,7 @@ describe('saving alongside other tabs', () => {
 
   it('also finds, at startup, postings a closed tab left without any record of them', async () => {
     // A save cut off after a batch, before its meta, epoch or any marker was written.
+    await indexEpoch('p3'); // Opens (and creates) the database without writing anything for p3.
     const raw = await new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open('edgechat-fulltext', 2);
       req.onsuccess = () => resolve(req.result);
