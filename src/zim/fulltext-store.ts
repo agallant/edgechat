@@ -17,14 +17,19 @@ interface FulltextDB extends DBSchema {
   /** `${collection id}\u0000${word}` → postings. */
   postings: { key: string; value: Uint32Array };
   meta: { key: string; value: IndexMeta };
+  /** Collections removed for good, so a build still running in another tab can't save after. */
+  removed: { key: string; value: number };
 }
 
 let dbPromise: Promise<IDBPDatabase<FulltextDB>> | null = null;
 function db(): Promise<IDBPDatabase<FulltextDB>> {
-  dbPromise ??= openDB<FulltextDB>('edgechat-fulltext', 1, {
-    upgrade(d) {
-      d.createObjectStore('postings');
-      d.createObjectStore('meta');
+  dbPromise ??= openDB<FulltextDB>('edgechat-fulltext', 2, {
+    upgrade(d, from) {
+      if (from < 1) {
+        d.createObjectStore('postings');
+        d.createObjectStore('meta');
+      }
+      if (from < 2) d.createObjectStore('removed');
     },
   });
   return dbPromise;
@@ -41,9 +46,17 @@ const BATCH = 2000;
  * can't be cut through by another's save or a removal. Without Web Locks (Safari before 15.4) it
  * just runs.
  */
-export function withIndexLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+export function withIndexLock<T>(id: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  return locks ? locks.request(`edgechat-index:${id}`, fn) : fn();
+  // With `signal`, a stop while waiting for another tab's save gives up the wait at once.
+  return locks ? locks.request(`edgechat-index:${id}`, signal ? { signal } : {}, fn) : fn();
+}
+
+/** The index of a collection removed for good can't be saved again (ids are never reused). */
+export class RemovedError extends Error {
+  constructor() {
+    super('This collection was removed.');
+  }
 }
 
 /**
@@ -61,6 +74,7 @@ export function saveIndex(
       if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
     };
     stopped();
+    if ((await d.get('removed', id)) !== undefined) throw new RemovedError();
     await removeRecords(id);
     const entries = [...built.postings];
     try {
@@ -79,7 +93,7 @@ export function saveIndex(
       await removeRecords(id).catch(() => undefined);
       throw err;
     }
-  });
+  }, signal);
 }
 
 /** A collection's index details, if it has a current one. */
@@ -93,9 +107,15 @@ export async function lookup(id: string, term: string): Promise<Uint32Array | un
   return (await db()).get('postings', key(id, term));
 }
 
-/** Delete a collection's index, after any save of it (in this tab or another) has stopped. */
-export function deleteIndex(id: string): Promise<void> {
-  return withIndexLock(id, () => removeRecords(id));
+/**
+ * Delete a collection's index, after any save of it (in this tab or another) has stopped. With
+ * `forGood`, when the collection itself is removed, no later save of it is accepted either.
+ */
+export function deleteIndex(id: string, { forGood = false } = {}): Promise<void> {
+  return withIndexLock(id, async () => {
+    if (forGood) await (await db()).put('removed', Date.now(), id);
+    await removeRecords(id);
+  });
 }
 
 async function removeRecords(id: string): Promise<void> {

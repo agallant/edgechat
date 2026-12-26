@@ -190,6 +190,8 @@ export async function searchCollections(
   const candidates = titleCandidates(query);
   const words = (s: string) => s.split(' ').length;
   let best = 0;
+  /** How many of the question's words the best title covers, counted as the index counts them. */
+  let covered = 0;
   for (const phrase of candidates) {
     // The longest runs that name articles are the answer; shorter ones are parts of them
     // ("Graham Bell" inside "Alexander Graham Bell").
@@ -197,14 +199,17 @@ export async function searchCollections(
     for (const target of healthy()) {
       if (full()) break;
       const e = await attempt(target, () => findArticle(target.archive, phrase));
-      if (e && (await take(target, e, true))) best ||= words(phrase);
+      if (e && (await take(target, e, true)) && !best) {
+        best = words(phrase);
+        covered = tokenize(phrase).length;
+      }
     }
   }
   // The word index, where one was built: when no article is named after the question's words, or
   // the best title covers less than half of them ("largest hot desert in the world" finds only
   // Desert by title; Sahara is the answer). Its articles then come before the titles'.
   const asked = tokenize(query).length;
-  if (ranked && (!passages.length || best * 2 < asked)) {
+  if (ranked && (!passages.length || covered * 2 < asked)) {
     const byTitle = passages.splice(0);
     const byTitleFrom = from.splice(0);
     for (const target of healthy()) {

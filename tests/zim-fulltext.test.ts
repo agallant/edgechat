@@ -99,8 +99,11 @@ describe('saving alongside other tabs', () => {
   function fakeLocks() {
     const tails = new Map<string, Promise<unknown>>();
     return {
-      request: (name: string, fn: () => Promise<unknown>) => {
-        const run = (tails.get(name) ?? Promise.resolve()).then(fn);
+      request: (name: string, opts: { signal?: AbortSignal }, fn: () => Promise<unknown>) => {
+        const run = (tails.get(name) ?? Promise.resolve()).then(() => {
+          if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          return fn();
+        });
         tails.set(name, run.catch(() => undefined));
         return run;
       },
@@ -122,6 +125,31 @@ describe('saving alongside other tabs', () => {
     }
   });
 
+  it('refuses a save that finishes after its collection was removed in another tab', async () => {
+    await deleteIndex('w5', { forGood: true });
+    await expect(saveIndex('w5', big())).rejects.toThrow(/removed/);
+    expect(await readMeta('w5')).toBeNull();
+    expect(await lookup('w5', 'w0')).toBeUndefined();
+    // Removing only the index leaves the collection free to build one again.
+    await deleteIndex('w6');
+    expect((await saveIndex('w6', big())).terms).toBe(5000);
+  });
+
+  it('gives up waiting for another save when stopped', async () => {
+    vi.stubGlobal('navigator', { locks: fakeLocks() });
+    try {
+      const first = saveIndex('w7', big());
+      const ctrl = new AbortController();
+      const second = saveIndex('w7', big(), { signal: ctrl.signal });
+      ctrl.abort();
+      await expect(second).rejects.toThrow();
+      await first;
+      expect((await readMeta('w7'))?.terms).toBe(5000);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('stops part way when asked, and takes back what it wrote', async () => {
     const ctrl = new AbortController();
     const saving = saveIndex('w4', big(), { signal: ctrl.signal, onProgress: () => ctrl.abort() });
@@ -132,6 +160,24 @@ describe('saving alongside other tabs', () => {
 });
 
 describe('offline search with an index', () => {
+  it('keeps a title that covers the whole question first, counting words as the index does', async () => {
+    const zh = ZimArchive.open(
+      memorySource(
+        buildZim([
+          { ns: 'C', path: '中华人民共和国', title: '中华人民共和国', mime: 'text/html', content: html('中华人民共和国', '<p>中华人民共和国位于东亚。</p>') },
+          { ns: 'C', path: '北京', title: '北京', mime: 'text/html', content: html('北京', '<p>北京是中华人民共和国的首都。</p>') },
+          { ns: 'M', path: 'Title', mime: 'text/plain', content: 'Tiny' },
+        ]),
+      ),
+    );
+    const a = await zh;
+    const built = await buildIndex(a);
+    const target: SearchTarget = { id: 'zh', title: 'Tiny', archive: a };
+    const ranked = (_t: SearchTarget, q: string, limit: number) => searchIndex(async (t) => built.postings.get(t), built.articles, q, limit);
+    const found = await searchCollections([target], '中华人民共和国', { ranked, limit: 2 });
+    expect(found.passages[0]?.title).toBe('中华人民共和国');
+  });
+
   it("still searches by title when the index can't be read", async () => {
     const a = await archive();
     const target: SearchTarget = { id: 'w1', title: 'Tiny Wikipedia', archive: a };

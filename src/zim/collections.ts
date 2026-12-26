@@ -470,7 +470,7 @@ export async function removeCollection(id: string): Promise<void> {
     archives.delete(id);
     if (indexing.value?.id === id) cancelSearchIndex();
     // Waits for a save of this index, here or in another tab, to stop first, so none outlives it.
-    await deleteIndex(id).catch(() => undefined);
+    await deleteIndex(id, { forGood: true }).catch(() => undefined);
     indexes.value = { ...indexes.value, [id]: null };
     await (await opfs())?.removeEntry(c.file).catch(() => undefined);
   });
