@@ -16,6 +16,7 @@ import { systemPromptFor, systemRoom } from './active-prompt';
 import { clearDraft, DraftWriter, draftIds, holdReplyLock, ifLeftBehind, readDraft, writeDraft } from './draft';
 import {
   appendMessage,
+  cleanFolder,
   clearConversations,
   deleteConversation,
   exportFile,
@@ -23,6 +24,8 @@ import {
   listConversations,
   MAX_REMOVED,
   mergeConversations,
+  sameOrganization,
+  type Chosen,
   saveConversation,
   titleFrom,
   withMessage,
@@ -227,17 +230,17 @@ function persist(id: string, op: Promise<void>, kind: Failure): Promise<void> {
 }
 
 /** Put a chat in memory (newest first) and save it. */
-export function upsert(c: Conversation): void {
-  save(c).catch(() => undefined);
+export function upsert(c: Conversation, chosen?: Chosen): void {
+  save(c, chosen).catch(() => undefined);
 }
 
 /**
  * Put a chat in memory and save it. The save merges with the stored copy, so messages another
  * tab added meanwhile are kept and, once it's stored, shown here too; then other tabs are told.
  */
-function save(c: Conversation): Promise<void> {
+function save(c: Conversation, chosen?: Chosen): Promise<void> {
   putInMemory(c);
-  const stored = saveConversation(c);
+  const stored = saveConversation(c, chosen);
   const done = persist(c.id, stored.then(() => undefined), 'save');
   const mine = opCount;
   stored.then(
@@ -263,6 +266,7 @@ function takeStored(stored: Conversation): void {
   const next = mergeConversations(current, stored);
   const same =
     next.updatedAt === current.updatedAt &&
+    sameOrganization(next, current) &&
     sameIds(next.messages.map((m) => m.id), current.messages.map((m) => m.id)) &&
     sameIds(next.removed ?? [], current.removed ?? []);
   if (!same) putInMemory(next);
@@ -334,6 +338,32 @@ export async function onTabMessage(m: TabMessage): Promise<void> {
 
 /** The person's own moves between chats since the app opened; recovery never overrides one. */
 let navigations = 0;
+
+/** Pin a chat or file it in a folder (null takes it out), without moving it in time. */
+export function organize(id: string, change: { pinned?: boolean; folder?: string | null }): void {
+  const c = conversations.value.find((x) => x.id === id);
+  if (!c) return;
+  // Later than the choice it replaces here; the save stamps it later than the stored one too.
+  const now = Date.now();
+  const next: Conversation = { ...c };
+  if (change.pinned !== undefined) {
+    next.pinnedAt = Math.max(now, (c.pinnedAt ?? 0) + 1);
+    if (change.pinned) next.pinned = true;
+    else delete next.pinned;
+  }
+  if (change.folder !== undefined) {
+    next.folderAt = Math.max(now, (c.folderAt ?? 0) + 1);
+    const name = cleanFolder(change.folder);
+    if (name) next.folder = name;
+    else delete next.folder;
+  }
+  upsert(next, { pinned: change.pinned !== undefined, folder: change.folder !== undefined });
+}
+
+/** Folder names in use, sorted. */
+export function folderNames(list: Conversation[] = conversations.value): string[] {
+  return [...new Set(list.map((c) => c.folder).filter((f): f is string => !!f))].sort((a, b) => a.localeCompare(b));
+}
 
 export function newChat(): void {
   navigations++;

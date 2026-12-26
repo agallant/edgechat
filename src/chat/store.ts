@@ -37,7 +37,18 @@ export interface Conversation {
    * copy from another tab that still has them doesn't bring them back.
    */
   removed?: string[];
+  /** Kept at the top of the chat list. */
+  pinned?: true;
+  /** The folder it's filed in, by name. */
+  folder?: string;
+  /** When `pinned` last changed (set or cleared), so the latest choice wins when copies are merged. */
+  pinnedAt?: number;
+  /** When `folder` last changed (set or cleared), likewise, apart from the pin. */
+  folderAt?: number;
 }
+
+/** Longest folder name kept. */
+export const MAX_FOLDER = 60;
 
 interface EdgeChatDB extends DBSchema {
   conversations: {
@@ -124,16 +135,68 @@ export function mergeConversations(mine: Conversation, other: Conversation | und
   };
   if (removed.length) merged.removed = removed;
   else delete merged.removed;
-  return merged;
+  // Pin and folder: whichever copy changed each last (another tab may have filed the chat meanwhile).
+  return withOrganization(merged, mine, other);
+}
+
+/**
+ * `into`, with its pin taken from whichever of `a` and `b` changed it last, and its folder
+ * likewise, each on its own: pinning in one tab doesn't undo a folder chosen in another. A tie
+ * goes by the value itself (pinned over not, the later folder name in sort order), so every tab
+ * settles on the same choice whichever copy it merges first.
+ */
+export function withOrganization(into: Conversation, a: Conversation, b: Conversation): Conversation {
+  const out: Conversation = { ...into };
+  delete out.pinned;
+  delete out.pinnedAt;
+  delete out.folder;
+  delete out.folderAt;
+  const pin = later(a.pinnedAt, b.pinnedAt, a.pinned ? 1 : 0, b.pinned ? 1 : 0) ? b : a;
+  if (pin.pinned) out.pinned = true;
+  if (pin.pinnedAt !== undefined) out.pinnedAt = pin.pinnedAt;
+  const filed = later(a.folderAt, b.folderAt, a.folder ?? '', b.folder ?? '') ? b : a;
+  if (filed.folder) out.folder = filed.folder;
+  if (filed.folderAt !== undefined) out.folderAt = filed.folderAt;
+  return out;
+}
+
+/** Whether `b`'s choice (time `bt`, value `bv`) beats `a`'s: later, or as late with the greater value. */
+function later<T extends number | string>(at: number | undefined, bt: number | undefined, av: T, bv: T): boolean {
+  const x = at ?? 0;
+  const y = bt ?? 0;
+  return y > x || (y === x && bv > av);
+}
+
+/** Whether two copies of a chat have the same pin and folder, with the same times. */
+export function sameOrganization(a: Conversation, b: Conversation): boolean {
+  return a.pinned === b.pinned && a.pinnedAt === b.pinnedAt && a.folder === b.folder && a.folderAt === b.folderAt;
+}
+
+/** A folder name as kept: one line, trimmed, at most MAX_FOLDER characters; empty for none. */
+export function cleanFolder(v: unknown): string {
+  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, MAX_FOLDER).trim() : '';
 }
 
 /**
  * Save chat `c`, merged in one transaction with the stored copy, so a message another tab added
  * meanwhile isn't overwritten. Returns the chat as stored.
  */
-export async function saveConversation(c: Conversation): Promise<Conversation> {
+/** Which of a chat's pin and folder a save is a new choice of, to be stamped later than the stored one. */
+export interface Chosen {
+  pinned?: boolean;
+  folder?: boolean;
+}
+
+export async function saveConversation(c: Conversation, chosen: Chosen = {}): Promise<Conversation> {
   const tx = (await db()).transaction('conversations', 'readwrite');
-  const merged = mergeConversations(c, await tx.store.get(c.id));
+  // A failed write rejects through the awaited request below; this only marks tx.done as handled.
+  tx.done.catch(() => undefined);
+  const stored = await tx.store.get(c.id);
+  // A new choice outranks whatever is stored, read in this same transaction: another tab's choice
+  // made meanwhile, or one stamped while the clock was set later, still gives way to it.
+  if (stored && chosen.pinned) c = { ...c, pinnedAt: Math.max(c.pinnedAt ?? 0, (stored.pinnedAt ?? 0) + 1) };
+  if (stored && chosen.folder) c = { ...c, folderAt: Math.max(c.folderAt ?? 0, (stored.folderAt ?? 0) + 1) };
+  const merged = mergeConversations(c, stored);
   await tx.store.put(merged);
   await tx.done;
   return merged;
@@ -173,6 +236,13 @@ export async function exportAll(): Promise<ExportFile> {
 
 const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * A pin or folder time worth keeping from a backup: positive and a whole number below 2^53, where
+ * adding 1 still counts. Times this app stamps (now, or 1 past a kept time) stay in that range for
+ * any real clock, so they survive an export and a restore.
+ */
+const choiceTime = (v: unknown): v is number => num(v) && Number.isSafeInteger(v) && v > 0 && v < Number.MAX_SAFE_INTEGER;
 const TOOL_IDS = new Set<string>(['calculator', 'units', 'datetime', 'random', 'numbers', 'text', 'stats', 'money', 'colors', 'reference', 'elements', 'dev', 'equations', 'sky', 'codes', 'timer', 'weather', 'currency', 'dictionary', 'holidays', 'facts', 'quakes', 'books', 'crypto', 'wikipedia', 'knowledge', 'notes']);
 
 /** A web link, or an in-app one: the Notes screen, or an article in an offline collection. */
@@ -256,27 +326,53 @@ export function parseExport(json: unknown): Conversation[] {
           (m) => !!m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
         ),
     )
-    .map(({ removed: _removed, ...c }) => ({
-      ...c,
-      messages: c.messages.map((m) => {
-        const meta = cleanMeta(m.meta);
-        const msg: ChatMessage = { id: m.id, role: m.role, content: m.content, createdAt: num(m.createdAt) ? m.createdAt : c.createdAt };
-        if (meta) msg.meta = meta;
-        return msg;
-      }),
-    }));
+    .map(({ removed: _removed, pinned, folder, pinnedAt, folderAt, ...c }) => {
+      const out: Conversation = {
+        ...c,
+        messages: c.messages.map((m) => {
+          const meta = cleanMeta(m.meta);
+          const msg: ChatMessage = { id: m.id, role: m.role, content: m.content, createdAt: num(m.createdAt) ? m.createdAt : c.createdAt };
+          if (meta) msg.meta = meta;
+          return msg;
+        }),
+      };
+      const name = cleanFolder(folder);
+      if (pinned === true) out.pinned = true;
+      if (name) out.folder = name;
+      // A time is kept without its setting too: it records that the pin or folder was cleared. It is
+      // kept as it is, so importing the same file again changes nothing; a choice made here is
+      // stamped later than the stored one anyway (saveConversation). One that is zero or less, or
+      // too large to add 1 to, means nothing and is dropped.
+      if (choiceTime(pinnedAt)) out.pinnedAt = pinnedAt;
+      if (choiceTime(folderAt)) out.folderAt = folderAt;
+      return out;
+    });
 }
 
-/** Add imported conversations, keeping the newer copy when an id already exists. */
+/**
+ * Add imported conversations, keeping the newer copy when an id already exists. Pin and folder
+ * go by their own times instead: the later choice of each wins, whichever copy's messages are kept.
+ */
 export async function importConversations(items: Conversation[]): Promise<number> {
   const d = await db();
   let added = 0;
   for (const c of items) {
-    const existing = await d.get('conversations', c.id);
-    if (!existing || existing.updatedAt < c.updatedAt) {
-      await d.put('conversations', c);
+    // Read, choose and write in one transaction, so a message another tab saves meanwhile isn't lost.
+    const tx = d.transaction('conversations', 'readwrite');
+    // A failed write rejects through the awaited request below; this only marks tx.done as handled.
+    tx.done.catch(() => {});
+    const existing = await tx.store.get(c.id);
+    let next: Conversation | undefined = c;
+    if (existing) {
+      const newer = existing.updatedAt < c.updatedAt;
+      next = withOrganization(newer ? c : existing, existing, c);
+      if (!newer && sameOrganization(next, existing)) next = undefined;
+    }
+    if (next) {
+      await tx.store.put(next);
       added++;
     }
+    await tx.done;
   }
   return added;
 }

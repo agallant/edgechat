@@ -106,3 +106,19 @@ export const SlidesIcon = icon(
     <path d="M12 16v4M8 20h8" />
   </>,
 );
+export const PinIcon = icon(
+  <>
+    <path d="M12 17v5" />
+    <path d="M9 10.76V6h6v4.76a2 2 0 0 0 1.11 1.79l1.78.9A2 2 0 0 1 19 15.24V17H5v-1.76a2 2 0 0 1 1.11-1.79l1.78-.9A2 2 0 0 0 9 10.76Z" />
+    <path d="M8 6h8" />
+    <path d="M9 2h6v4H9z" />
+  </>,
+);
+export const FolderIcon = icon(<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />);
+export const MoreIcon = icon(
+  <>
+    <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+  </>,
+);
