@@ -30,7 +30,8 @@ export function fillDown(grid: Grid, c: number, r: number): { grid: Grid; count:
   const here = literal(src);
   const above = r > 0 ? literal(grid[r - 1]?.[c] ?? '') : null;
   const step = typeof here === 'number' && typeof above === 'number' ? here - above : null;
-  const decimals = Math.max(places(src), places(grid[r - 1]?.[c] ?? ''));
+  // A series of percentages goes on as percentages (10%, 20% → 30%).
+  const percent = src.trim().endsWith('%') && (grid[r - 1]?.[c] ?? '').trim().endsWith('%');
   const next = grid.map((row) => [...row]);
   for (let k = 1; k <= n; k++) {
     const y = r + k;
@@ -39,13 +40,29 @@ export function fillDown(grid: Grid, c: number, r: number): { grid: Grid; count:
     row[c] = src.startsWith('=')
       ? shiftFormula(src, 0, k)
       : step !== null && typeof here === 'number'
-        ? String(Number((here + step * k).toFixed(decimals)))
+        ? percent
+          ? `${tidy((here + step * k) * 100)}%`
+          : String(tidy(here + step * k))
         : src;
   }
   return { grid: next, count: n };
 }
 
-const places = (s: string) => /\.(\d+)$/.exec(s.trim())?.[1]?.length ?? 0;
+/** A worked-out number without binary noise (0.1 + 0.2 → 0.3), to 15 significant digits as a sheet shows. */
+const tidy = (n: number) => Number(n.toPrecision(15));
+
+/**
+ * Where the word at the end of `text` starts (`text.length` when it ends in none). A word is a
+ * letter and then letters, digits or dots, as a function name is. Found by stepping back from the
+ * end, so a long cell costs no more than its last word.
+ */
+function wordStart(text: string): number {
+  let i = text.length;
+  while (i > 0 && /[A-Za-z0-9.]/.test(text[i - 1]!)) i--;
+  // The word must start with a letter: skip leading digits and dots ("1.5SU" isn't a name).
+  while (i < text.length && !/[A-Za-z]/.test(text[i]!)) i++;
+  return i;
+}
 
 /**
  * Functions to offer while a formula is typed: those whose names start with the word at the end
@@ -55,9 +72,10 @@ export function suggestFunctions(text: string, limit = 6): string[] {
   if (!text.startsWith('=')) return [];
   // Not inside a string.
   if ((text.match(/"/g)?.length ?? 0) % 2) return [];
-  const m = /(?:^=|[-+*/^&=<>(,:\s])([A-Za-z][A-Za-z0-9.]*)$/.exec(text);
-  const word = m?.[1]?.toUpperCase();
-  if (!word) return [];
+  const at = wordStart(text);
+  // Right after =, an operator, a bracket, a comma or a space: not the end of a reference or a number.
+  if (at === text.length || !/[-+*/^&=<>(,:\s]/.test(text[at - 1] ?? '')) return [];
+  const word = text.slice(at).toUpperCase();
   return functionNames()
     .filter((f) => f.startsWith(word) && f !== word)
     .slice(0, limit);
@@ -65,5 +83,5 @@ export function suggestFunctions(text: string, limit = 6): string[] {
 
 /** `text` with the word being typed replaced by `name(`. */
 export function acceptFunction(text: string, name: string): string {
-  return text.replace(/[A-Za-z][A-Za-z0-9.]*$/, `${name}(`);
+  return `${text.slice(0, wordStart(text))}${name}(`;
 }

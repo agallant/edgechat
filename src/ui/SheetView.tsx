@@ -126,6 +126,8 @@ export function SheetView({ id }: { id: string }) {
     if (draft === null) return;
     const text = acceptFunction(draft, name);
     setDraft(text);
+    // Also for a save that runs before the next render, which reads what was typed.
+    typed.current = text;
     const input = bar.current;
     if (input) {
       input.value = text;
@@ -225,6 +227,10 @@ export function SheetView({ id }: { id: string }) {
             if (e.key === 'Enter') {
               e.preventDefault();
               endEdit(true, 0, e.shiftKey ? -1 : 1);
+            } else if (e.key === 'Tab' && !e.shiftKey && functions[0]) {
+              // As in Excel: Tab takes the first function offered, and the edit goes on.
+              e.preventDefault();
+              pickFunction(functions[0]);
             } else if (e.key === 'Tab') {
               e.preventDefault();
               endEdit(true, e.shiftKey ? -1 : 1, 0);
@@ -247,22 +253,17 @@ export function SheetView({ id }: { id: string }) {
         </button>
       </div>
       {functions.length ? (
-        <div class="sheet-functions" role="group" aria-label="Functions">
+        <div class="sheet-functions" role="group" aria-label="Functions (Tab picks the first)">
           {functions.map((f) => (
             <button
               type="button"
               key={f}
-              // Down, not click: the bar keeps the focus (and the edit) while a function is picked.
-              onPointerDown={(e) => {
-                e.preventDefault();
+              // The bar keeps the focus (and the edit) when one is pressed.
+              onPointerDown={(e) => e.preventDefault()}
+              // Picked on click, so a swipe along the row scrolls it instead of picking one.
+              onClick={() => {
                 pickFunction(f);
-              }}
-              onClick={(e) => {
-                // Keyboard activation (no pointer down first).
-                if (e.detail === 0) {
-                  pickFunction(f);
-                  bar.current?.focus();
-                }
+                bar.current?.focus();
               }}
             >
               {f}
