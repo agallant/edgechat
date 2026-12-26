@@ -147,7 +147,7 @@ describe('artifact backup', () => {
       null,
       'nope',
       { ...good, id: '' },
-      { ...good, kind: 'sheet' },
+      { ...good, kind: 'hologram' },
       { ...good, content: 5 },
       { ...good, updatedAt: Number.NaN },
       { ...good, id: 'y'.repeat(101) },

@@ -1,0 +1,696 @@
+/**
+ * Formulas, written the way Excel and other spreadsheets write them, so a sheet keeps working when
+ * exported: `=SUM(A1:A5)*2`, `=IF(B2>10,"big","small")`, `=A1&" "&B1`. Precedence follows
+ * Excel's: comparison, then `&`, then `+ -`, then `* /`, then `^`, then a leading minus, then `%`
+ * (so `-2^2` is 4, as in Excel).
+ */
+import { parseRef, refName, type Grid } from './grid';
+
+export class CellError {
+  constructor(readonly code: '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#N/A' | '#NUM!' | '#CYCLE!' | '#ERROR!') {}
+  toString(): string {
+    return this.code;
+  }
+}
+
+/** What a cell holds once worked out. null is an empty cell. */
+export type Value = number | string | boolean | CellError | null;
+
+type Node =
+  | { t: 'num'; v: number }
+  | { t: 'str'; v: string }
+  | { t: 'bool'; v: boolean }
+  | { t: 'err'; code: CellError['code'] }
+  | { t: 'ref'; c: number; r: number }
+  | { t: 'range'; c1: number; r1: number; c2: number; r2: number }
+  | { t: 'neg'; x: Node }
+  | { t: 'pct'; x: Node }
+  | { t: 'bin'; op: string; a: Node; b: Node }
+  | { t: 'call'; name: string; args: Node[] };
+
+type Token = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'id'; v: string } | { k: 'op'; v: string } | { k: 'err'; v: CellError['code'] };
+
+// Error values written into a formula, as moving one off the sheet writes #REF!.
+const ERROR_LITERAL = /^#(?:REF!|DIV\/0!|VALUE!|NAME\?|N\/A|NUM!)/i;
+
+class ParseError extends Error {}
+
+function tokenize(src: string): Token[] {
+  const out: Token[] = [];
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i]!;
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    const num = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(src.slice(i));
+    if (num) {
+      out.push({ k: 'num', v: Number(num[0]) });
+      i += num[0].length;
+      continue;
+    }
+    if (ch === '"') {
+      let s = '';
+      i++;
+      for (;;) {
+        if (i >= src.length) throw new ParseError('Unclosed text');
+        if (src[i] === '"') {
+          if (src[i + 1] === '"') {
+            s += '"';
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        s += src[i++];
+      }
+      out.push({ k: 'str', v: s });
+      continue;
+    }
+    const err = ERROR_LITERAL.exec(src.slice(i));
+    if (err) {
+      out.push({ k: 'err', v: err[0].toUpperCase() as CellError['code'] });
+      i += err[0].length;
+      continue;
+    }
+    const id = /^\$?[A-Za-z_][A-Za-z0-9_.]*\$?\d*(?::\$?[A-Za-z]+\$?\d+)?/.exec(src.slice(i));
+    if (id) {
+      out.push({ k: 'id', v: id[0] });
+      i += id[0].length;
+      continue;
+    }
+    const op = /^(?:<>|<=|>=|[-+*/^&=<>(),;%:])/.exec(src.slice(i));
+    if (op) {
+      out.push({ k: 'op', v: op[0] });
+      i += op[0].length;
+      continue;
+    }
+    throw new ParseError(`Unexpected ${ch}`);
+  }
+  return out;
+}
+
+/** Parse a formula (without its leading "="). Throws on a mistake. */
+export function parseFormula(src: string): Node {
+  const toks = tokenize(src);
+  let p = 0;
+  const peek = () => toks[p];
+  const isOp = (v: string) => peek()?.k === 'op' && peek()!.v === v;
+  const expect = (v: string) => {
+    if (!isOp(v)) throw new ParseError(`Expected ${v}`);
+    p++;
+  };
+  const LEVELS: string[][] = [['=', '<>', '<', '>', '<=', '>='], ['&'], ['+', '-'], ['*', '/'], ['^']];
+  const binary = (level: number): Node => {
+    if (level === LEVELS.length) return unary();
+    let a = binary(level + 1);
+    for (;;) {
+      const t = peek();
+      if (t?.k !== 'op' || !LEVELS[level]!.includes(t.v)) return a;
+      p++;
+      a = { t: 'bin', op: t.v, a, b: binary(level + 1) };
+    }
+  };
+  const unary = (): Node => {
+    if (isOp('-')) {
+      p++;
+      return { t: 'neg', x: unary() };
+    }
+    if (isOp('+')) {
+      p++;
+      return unary();
+    }
+    let x = primary();
+    while (isOp('%')) {
+      p++;
+      x = { t: 'pct', x };
+    }
+    return x;
+  };
+  const primary = (): Node => {
+    const t = toks[p++];
+    if (!t) throw new ParseError('Formula ends too soon');
+    if (t.k === 'num') return { t: 'num', v: t.v };
+    if (t.k === 'str') return { t: 'str', v: t.v };
+    if (t.k === 'err') return { t: 'err', code: t.v };
+    if (t.k === 'op' && t.v === '(') {
+      const x = binary(0);
+      expect(')');
+      return x;
+    }
+    if (t.k === 'id') {
+      if (isOp('(')) {
+        p++;
+        const args: Node[] = [];
+        if (!isOp(')')) {
+          for (;;) {
+            args.push(binary(0));
+            if (isOp(',') || isOp(';')) p++;
+            else break;
+          }
+        }
+        expect(')');
+        return { t: 'call', name: t.v.toUpperCase(), args };
+      }
+      const [from, to] = t.v.split(':');
+      const a = parseRef(from!);
+      if (to !== undefined) {
+        const b = parseRef(to);
+        if (!a || !b) throw new ParseError(`Not a range: ${t.v}`);
+        return { t: 'range', c1: Math.min(a.c, b.c), r1: Math.min(a.r, b.r), c2: Math.max(a.c, b.c), r2: Math.max(a.r, b.r) };
+      }
+      if (a) return { t: 'ref', c: a.c, r: a.r };
+      const up = t.v.toUpperCase();
+      if (up === 'TRUE' || up === 'FALSE') return { t: 'bool', v: up === 'TRUE' };
+      return { t: 'call', name: `#NAME:${up}`, args: [] };
+    }
+    throw new ParseError(`Unexpected ${t.v}`);
+  };
+  const node = binary(0);
+  if (p < toks.length) throw new ParseError(`Unexpected ${toks[p]!.k === 'op' ? toks[p]!.v : 'text'}`);
+  return node;
+}
+
+/**
+ * What was typed in a cell, as a value: numbers (also "12%", "1,234.5"), TRUE/FALSE, or text. A
+ * leading apostrophe marks text, as in other spreadsheets: '=1+1, '00123 and 'TRUE stay text as
+ * written.
+ */
+export function literal(raw: string): Value {
+  return raw.startsWith("'") ? raw.slice(1) : asValue(raw);
+}
+
+/** Text read as a number or TRUE/FALSE where it is one. Unlike a cell, an apostrophe is kept. */
+function asValue(raw: string): Value {
+  const s = raw.trim();
+  if (s === '') return null;
+  if (/^[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?(?:[eE][-+]?\d+)?%?$/.test(s) && /\d/.test(s)) {
+    const pct = s.endsWith('%');
+    const n = Number(s.replace(/[,%]/g, ''));
+    if (Number.isFinite(n)) return pct ? n / 100 : n;
+  }
+  const up = s.toUpperCase();
+  if (up === 'TRUE' || up === 'FALSE') return up === 'TRUE';
+  return raw;
+}
+
+const isErr = (v: unknown): v is CellError => v instanceof CellError;
+
+function toNumber(v: Value): number | CellError {
+  if (isErr(v)) return v;
+  if (v === null || v === '') return 0;
+  if (typeof v === 'number') return v;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  const n = asValue(v);
+  return typeof n === 'number' ? n : new CellError('#VALUE!');
+}
+
+function toText(v: Value): string | CellError {
+  if (isErr(v)) return v;
+  if (v === null) return '';
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (typeof v === 'number') return formatNumber(v);
+  return v;
+}
+
+function toBool(v: Value): boolean | CellError {
+  if (isErr(v)) return v;
+  if (typeof v === 'boolean') return v;
+  if (v === null) return false;
+  if (typeof v === 'number') return v !== 0;
+  const up = v.toUpperCase();
+  if (up === 'TRUE' || up === 'FALSE') return up === 'TRUE';
+  return new CellError('#VALUE!');
+}
+
+/** A number as a cell shows it: up to 10 significant digits, no trailing zeros. */
+export function formatNumber(n: number): string {
+  if (Number.isInteger(n) && Math.abs(n) < 1e15) return String(n);
+  const s = Number(n.toPrecision(10));
+  return Math.abs(s) >= 1e15 || (s !== 0 && Math.abs(s) < 1e-9) ? s.toExponential(6).replace(/\.?0+e/, 'e') : String(s);
+}
+
+/** A value as a cell shows it. */
+export function display(v: Value): string {
+  if (v === null) return '';
+  const t = toText(v);
+  return isErr(t) ? t.code : t;
+}
+
+type Arg = Value | Value[];
+
+function compare(a: Value, b: Value): number {
+  // Excel orders numbers before text before booleans; text compares case-blind.
+  const rank = (v: Value) => (typeof v === 'number' || v === null ? 0 : typeof v === 'string' ? 1 : 2);
+  const ra = rank(a);
+  const rb = rank(b);
+  if (ra !== rb) {
+    // An empty cell compares as 0 with numbers and "" with text.
+    if (a === null && typeof b === 'string') return ''.localeCompare(b);
+    if (b === null && typeof a === 'string') return a.localeCompare('');
+    return ra - rb;
+  }
+  if (ra === 0) return (a === null ? 0 : (a as number)) - (b === null ? 0 : (b as number));
+  if (ra === 1) return (a as string).toLowerCase().localeCompare((b as string).toLowerCase());
+  return Number(a) - Number(b);
+}
+
+/** A SUMIF/COUNTIF criterion: ">5", "<>apple", "apple", 5. */
+function criterion(c: Value): (v: Value) => boolean {
+  if (typeof c === 'number' || typeof c === 'boolean') return (v) => v !== null && compare(v, c) === 0;
+  // An error as the criterion counts the cells holding that error, as in Excel.
+  if (isErr(c)) return (v) => isErr(v) && v.code === c.code;
+  const s = c === null ? '' : c;
+  const m = /^(<=|>=|<>|<|>|=)?(.*)$/.exec(s)!;
+  const op = m[1] ?? '=';
+  const target = asValue(m[2]!);
+  const pattern = typeof target === 'string' && /[*?~]/.test(target) ? globPattern(target) : null;
+  return (v) => {
+    if (pattern) {
+      const hit = typeof v === 'string' && globMatch(pattern, v.toLowerCase());
+      return op === '<>' ? !hit : hit;
+    }
+    if (target === null) return op === '<>' ? v !== null && v !== '' : v === null || v === '';
+    if (v === null || isErr(v)) return op === '<>';
+    if (typeof target === 'number' && typeof v !== 'number') return op === '<>';
+    const d = compare(v, target);
+    return op === '=' ? d === 0 : op === '<>' ? d !== 0 : op === '<' ? d < 0 : op === '>' ? d > 0 : op === '<=' ? d <= 0 : d >= 0;
+  };
+}
+
+type Glob = { ch: string; any: boolean }[];
+
+/** A criterion's pattern: `*` any run, `?` any one character, `~` before either (or ~) takes it as written. */
+function globPattern(s: string): Glob {
+  const out: Glob = [];
+  const chars = [...s.toLowerCase()];
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i]!;
+    if (ch === '~' && i + 1 < chars.length && '*?~'.includes(chars[i + 1]!)) out.push({ ch: chars[++i]!, any: false });
+    else out.push({ ch, any: ch === '*' || ch === '?' });
+  }
+  return out;
+}
+
+/**
+ * Whether `text` matches the whole pattern. The usual greedy walk that returns only to the last `*`,
+ * so the work stays within pattern length × text length, whatever the pattern (no regex backtracking).
+ */
+function globMatch(p: Glob, text: string): boolean {
+  const t = [...text];
+  let i = 0;
+  let j = 0;
+  let star = -1;
+  let mark = 0;
+  while (i < t.length) {
+    const q = p[j];
+    if (q && (q.any ? q.ch === '?' : q.ch === t[i])) {
+      i++;
+      j++;
+    } else if (q?.any && q.ch === '*') {
+      star = j++;
+      mark = i;
+    } else if (star >= 0) {
+      j = star + 1;
+      i = ++mark;
+    } else return false;
+  }
+  while (p[j]?.any && p[j]!.ch === '*') j++;
+  return j === p.length;
+}
+
+const flat = (args: Arg[]) => args.flatMap((a) => (Array.isArray(a) ? a : [a]));
+
+/** Numbers among the arguments: in ranges only real numbers count; given directly, text that reads as one too. */
+function numbers(args: Arg[]): number[] | CellError {
+  const out: number[] = [];
+  for (const a of args) {
+    if (Array.isArray(a)) {
+      for (const v of a) {
+        if (isErr(v)) return v;
+        if (typeof v === 'number') out.push(v);
+      }
+    } else if (a !== null) {
+      const n = toNumber(a);
+      if (isErr(n)) return n;
+      out.push(n);
+    }
+  }
+  return out;
+}
+
+const num = (f: (...n: number[]) => number) => (args: Arg[]) => {
+  const n: number[] = [];
+  for (const a of args) {
+    if (Array.isArray(a)) return new CellError('#VALUE!');
+    const v = toNumber(a);
+    if (isErr(v)) return v;
+    n.push(v);
+  }
+  const r = f(...n);
+  return Number.isFinite(r) ? r : new CellError('#NUM!');
+};
+
+const text = (f: (s: string, ...n: number[]) => Value) => (args: Arg[]) => {
+  const [first, ...rest] = args;
+  if (Array.isArray(first)) return new CellError('#VALUE!');
+  const s = toText(first ?? null);
+  if (isErr(s)) return s;
+  const n: number[] = [];
+  for (const a of rest) {
+    if (Array.isArray(a)) return new CellError('#VALUE!');
+    const v = toNumber(a);
+    if (isErr(v)) return v;
+    n.push(v);
+  }
+  return f(s, ...n);
+};
+
+const roundTo = (x: number, d: number, mode: 'round' | 'up' | 'down') => {
+  const f = 10 ** Math.trunc(d);
+  // To 15 significant digits first, so 1.005 rounds the way it's written rather than the way it's
+  // stored (100.49999…), while a value really off a whole number keeps its side of it.
+  const y = Number((Math.abs(x) * f).toPrecision(15));
+  const r = mode === 'round' ? Math.round(y) : mode === 'up' ? Math.ceil(y) : Math.floor(y);
+  return (Math.sign(x) * r) / f;
+};
+
+const FUNCTIONS: Record<string, { min: number; max: number; fn: (args: Arg[]) => Value }> = {
+  SUM: { min: 1, max: 255, fn: (a) => mapNums(a, (n) => n.reduce((x, y) => x + y, 0)) },
+  PRODUCT: { min: 1, max: 255, fn: (a) => mapNums(a, (n) => n.reduce((x, y) => x * y, 1)) },
+  AVERAGE: { min: 1, max: 255, fn: (a) => mapNums(a, (n) => (n.length ? n.reduce((x, y) => x + y, 0) / n.length : new CellError('#DIV/0!'))) },
+  MIN: { min: 1, max: 255, fn: (a) => mapNums(a, (n) => (n.length ? Math.min(...n) : 0)) },
+  MAX: { min: 1, max: 255, fn: (a) => mapNums(a, (n) => (n.length ? Math.max(...n) : 0)) },
+  MEDIAN: {
+    min: 1,
+    max: 255,
+    fn: (a) =>
+      mapNums(a, (n) => {
+        if (!n.length) return new CellError('#NUM!');
+        const s = [...n].sort((x, y) => x - y);
+        const m = s.length >> 1;
+        return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+      }),
+  },
+  COUNT: { min: 1, max: 255, fn: (a) => flat(a).filter((v) => typeof v === 'number').length },
+  COUNTA: { min: 1, max: 255, fn: (a) => flat(a).filter((v) => v !== null && v !== '').length },
+  COUNTBLANK: { min: 1, max: 1, fn: (a) => flat(a).filter((v) => v === null || v === '').length },
+  ROUND: { min: 1, max: 2, fn: num((x, d = 0) => roundTo(x, d, 'round')) },
+  ROUNDUP: { min: 1, max: 2, fn: num((x, d = 0) => roundTo(x, d, 'up')) },
+  ROUNDDOWN: { min: 1, max: 2, fn: num((x, d = 0) => roundTo(x, d, 'down')) },
+  INT: { min: 1, max: 1, fn: num(Math.floor) },
+  ABS: { min: 1, max: 1, fn: num(Math.abs) },
+  SQRT: { min: 1, max: 1, fn: num((x) => (x < 0 ? NaN : Math.sqrt(x))) },
+  POWER: { min: 2, max: 2, fn: num((x, y) => x ** y) },
+  MOD: { min: 2, max: 2, fn: (a) => (toNumber(a[1] as Value) === 0 ? new CellError('#DIV/0!') : num((x, y) => x - y * Math.floor(x / y))(a)) },
+  PI: { min: 0, max: 0, fn: () => Math.PI },
+  IF: {
+    min: 2,
+    max: 3,
+    fn: (a) => {
+      if (Array.isArray(a[0])) return new CellError('#VALUE!');
+      const c = toBool(a[0]!);
+      if (isErr(c)) return c;
+      const v = c ? a[1] : a.length > 2 ? a[2] : false;
+      return Array.isArray(v) ? new CellError('#VALUE!') : (v ?? 0);
+    },
+  },
+  AND: { min: 1, max: 255, fn: (a) => logic(a, (b) => b.every(Boolean)) },
+  OR: { min: 1, max: 255, fn: (a) => logic(a, (b) => b.some(Boolean)) },
+  NOT: {
+    min: 1,
+    max: 1,
+    fn: (a) => {
+      if (Array.isArray(a[0])) return new CellError('#VALUE!');
+      const b = toBool(a[0] ?? null);
+      return isErr(b) ? b : !b;
+    },
+  },
+  CONCAT: { min: 1, max: 255, fn: (a) => concat(flat(a)) },
+  CONCATENATE: { min: 1, max: 255, fn: (a) => concat(flat(a)) },
+  LEN: { min: 1, max: 1, fn: text((s) => [...s].length) },
+  UPPER: { min: 1, max: 1, fn: text((s) => s.toUpperCase()) },
+  LOWER: { min: 1, max: 1, fn: text((s) => s.toLowerCase()) },
+  TRIM: { min: 1, max: 1, fn: text((s) => s.trim().replace(/ {2,}/g, ' ')) },
+  LEFT: { min: 1, max: 2, fn: text((s, n = 1) => (n < 0 ? new CellError('#VALUE!') : [...s].slice(0, n).join(''))) },
+  RIGHT: { min: 1, max: 2, fn: text((s, n = 1) => (n < 0 ? new CellError('#VALUE!') : n === 0 ? '' : [...s].slice(-n).join(''))) },
+  MID: { min: 3, max: 3, fn: text((s, start, n) => (start! < 1 || n! < 0 ? new CellError('#VALUE!') : [...s].slice(start! - 1, start! - 1 + n!).join(''))) },
+  SUMIF: { min: 2, max: 3, fn: (a) => ifAggregate(a, 'sum') },
+  COUNTIF: { min: 2, max: 2, fn: (a) => ifAggregate(a, 'count') },
+  AVERAGEIF: { min: 2, max: 3, fn: (a) => ifAggregate(a, 'average') },
+};
+
+/** Arguments where a lone cell reference is taken as a range, as Excel's aggregates take it. */
+const AS_RANGE: Record<string, 'all' | number[]> = {
+  SUM: 'all',
+  PRODUCT: 'all',
+  AVERAGE: 'all',
+  MIN: 'all',
+  MAX: 'all',
+  MEDIAN: 'all',
+  AND: 'all',
+  OR: 'all',
+  SUMIF: [0, 2],
+  COUNTIF: [0],
+  AVERAGEIF: [0, 2],
+};
+
+function mapNums(a: Arg[], f: (n: number[]) => Value): Value {
+  const n = numbers(a);
+  return isErr(n) ? n : f(n);
+}
+
+/** AND and OR: in ranges, only numbers and booleans count; given directly, text must read as TRUE or FALSE. */
+function logic(a: Arg[], f: (b: boolean[]) => boolean): Value {
+  const out: boolean[] = [];
+  for (const x of a) {
+    if (Array.isArray(x)) {
+      for (const v of x) {
+        if (isErr(v)) return v;
+        if (typeof v === 'number' || typeof v === 'boolean') out.push(Boolean(v));
+      }
+    } else if (x !== null) {
+      const b = toBool(x);
+      if (isErr(b)) return b;
+      out.push(b);
+    }
+  }
+  return out.length ? f(out) : new CellError('#VALUE!');
+}
+
+function concat(values: Value[]): Value {
+  let s = '';
+  for (const v of values) {
+    const t = toText(v);
+    if (isErr(t)) return t;
+    s += t;
+  }
+  return s;
+}
+
+function ifAggregate(a: Arg[], kind: 'sum' | 'count' | 'average'): Value {
+  const [range, crit, sumRange] = a;
+  if (!Array.isArray(range) || Array.isArray(crit)) return new CellError('#VALUE!');
+  const test = criterion(crit ?? null);
+  const values = Array.isArray(sumRange) ? sumRange : range;
+  let total = 0;
+  let matched = 0;
+  let counted = 0;
+  for (let i = 0; i < range.length; i++) {
+    if (!test(range[i]!)) continue;
+    matched++;
+    if (kind === 'count') continue;
+    const x = values[i] ?? null;
+    // An error among the values picked shows, as in Excel; text and empty cells are skipped.
+    if (isErr(x)) return x;
+    if (typeof x === 'number') {
+      total += x;
+      counted++;
+    }
+  }
+  if (kind === 'count') return matched;
+  if (kind === 'sum') return total;
+  return counted ? total / counted : new CellError('#DIV/0!');
+}
+
+/**
+ * Work out every cell. Formulas are parsed once and evaluated on demand, each cell at most once;
+ * a formula that depends on itself, directly or not, shows #CYCLE!.
+ */
+export function evaluateGrid(grid: Grid): Value[][] {
+  const rows = grid.length;
+  const cols = grid[0]?.length ?? 0;
+  /** Every cell found in a cycle so far: each reads #CYCLE!, whatever IFERROR around it makes of that. */
+  const cyclic = new Set<number>();
+  for (;;) {
+    const known = cyclic.size;
+    const out = evaluatePass(grid, rows, cols, cyclic);
+    // A cycle found partway through may have been read already, as a value, by cells worked out
+    // before it was found; so go again with its cells fixed, until no new cycle turns up.
+    if (cyclic.size === known) return out;
+  }
+}
+
+function evaluatePass(grid: Grid, rows: number, cols: number, cyclic: Set<number>): Value[][] {
+  const out: (Value | undefined)[][] = grid.map((r) => Array<Value | undefined>(r.length).fill(undefined));
+  /** The formulas being worked out, innermost last. */
+  const stack: number[] = [];
+  const cell = (c: number, r: number): Value => {
+    if (r < 0 || c < 0 || r >= rows || c >= cols) return null;
+    const done = out[r]![c];
+    if (done !== undefined) return done;
+    const key = r * cols + c;
+    if (cyclic.has(key)) return (out[r]![c] = new CellError('#CYCLE!'));
+    const open = stack.indexOf(key);
+    if (open >= 0) {
+      // Every formula from here round to this one again is in the cycle.
+      for (const k of stack.slice(open)) cyclic.add(k);
+      return new CellError('#CYCLE!');
+    }
+    const raw = grid[r]![c] ?? '';
+    let v: Value;
+    if (raw.startsWith('=') && raw.length > 1) {
+      stack.push(key);
+      try {
+        v = evaluate(parseFormula(raw.slice(1)), cell);
+      } catch (e) {
+        v = e instanceof CellError ? e : new CellError('#ERROR!');
+      }
+      stack.pop();
+      if (cyclic.has(key)) v = new CellError('#CYCLE!');
+    } else v = literal(raw);
+    out[r]![c] = v;
+    return v;
+  };
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cell(c, r);
+  return out as Value[][];
+}
+
+/** A cell's value from the formula's point of view, read through `cell`. */
+function evaluate(node: Node, cell: (c: number, r: number) => Value): Value {
+  const ev = (n: Node): Arg => {
+    switch (n.t) {
+      case 'num':
+      case 'str':
+      case 'bool':
+        return n.v;
+      case 'err':
+        return new CellError(n.code);
+      case 'ref':
+        return cell(n.c, n.r);
+      case 'range': {
+        if ((n.c2 - n.c1 + 1) * (n.r2 - n.r1 + 1) > 200_000) return new CellError('#REF!');
+        const vs: Value[] = [];
+        for (let r = n.r1; r <= n.r2; r++) for (let c = n.c1; c <= n.c2; c++) vs.push(cell(c, r));
+        // Kept for VLOOKUP, which needs the rows back.
+        return Object.assign(vs, { width: n.c2 - n.c1 + 1 });
+      }
+      case 'neg': {
+        const x = scalar(ev(n.x));
+        const v = toNumber(x);
+        return isErr(v) ? v : -v;
+      }
+      case 'pct': {
+        const v = toNumber(scalar(ev(n.x)));
+        return isErr(v) ? v : v / 100;
+      }
+      case 'bin': {
+        const a = scalar(ev(n.a));
+        const b = scalar(ev(n.b));
+        if (isErr(a)) return a;
+        if (isErr(b)) return b;
+        if (n.op === '&') return concat([a, b]);
+        if (['=', '<>', '<', '>', '<=', '>='].includes(n.op)) {
+          const d = compare(a, b);
+          return n.op === '=' ? d === 0 : n.op === '<>' ? d !== 0 : n.op === '<' ? d < 0 : n.op === '>' ? d > 0 : n.op === '<=' ? d <= 0 : d >= 0;
+        }
+        const x = toNumber(a);
+        const y = toNumber(b);
+        if (isErr(x)) return x;
+        if (isErr(y)) return y;
+        if (n.op === '/' && y === 0) return new CellError('#DIV/0!');
+        const r = n.op === '+' ? x + y : n.op === '-' ? x - y : n.op === '*' ? x * y : n.op === '/' ? x / y : x ** y;
+        return Number.isFinite(r) ? r : new CellError('#NUM!');
+      }
+      case 'call': {
+        if (n.name.startsWith('#NAME:')) return new CellError('#NAME?');
+        if (n.name === 'IFERROR') {
+          if (n.args.length !== 2) return new CellError('#ERROR!');
+          const v = scalar(ev(n.args[0]!));
+          return isErr(v) ? scalar(ev(n.args[1]!)) : v;
+        }
+        if (n.name === 'IF' && n.args.length >= 2) {
+          // Only the branch taken is worked out, as in Excel: the other may divide by zero.
+          const c = toBool(scalar(ev(n.args[0]!)));
+          if (isErr(c)) return c;
+          if (c) return scalar(ev(n.args[1]!));
+          return n.args[2] ? scalar(ev(n.args[2])) : false;
+        }
+        if (n.name === 'VLOOKUP') return vlookup(n.args.map(ev));
+        const f = FUNCTIONS[n.name];
+        if (!f) return new CellError('#NAME?');
+        if (n.args.length < f.min || n.args.length > f.max) return new CellError('#ERROR!');
+        // A cell given on its own counts as a one-cell range here, as in Excel: SUM(A1) skips text in
+        // A1 the way SUM(A1:A1) does, while SUM("2") still reads the text as a number.
+        const ranged = AS_RANGE[n.name];
+        if (ranged) return f.fn(n.args.map((a, i) => (a.t === 'ref' && (ranged === 'all' || ranged.includes(i)) ? Object.assign([cell(a.c, a.r)], { width: 1 }) : ev(a))));
+        return f.fn(n.args.map(ev));
+      }
+    }
+  };
+  const scalar = (a: Arg): Value => (Array.isArray(a) ? (a.length === 1 ? a[0]! : new CellError('#VALUE!')) : a);
+  return scalar(ev(node));
+}
+
+/**
+ * VLOOKUP(value, range, column, [sorted]): the first column is searched, exactly when `sorted` is
+ * FALSE, otherwise for the last value not above it in a sorted column (Excel's default).
+ */
+function vlookup(args: Arg[]): Value {
+  const [needle, table, colArg, approx] = args;
+  if (!Array.isArray(table) || Array.isArray(needle) || Array.isArray(colArg)) return new CellError('#VALUE!');
+  const shape = (table as Value[] & { width?: number }).width;
+  const width = shape ?? 1;
+  const colNum = toNumber(colArg ?? null);
+  if (isErr(colNum)) return colNum;
+  // Excel drops the fraction of a column number.
+  const col = Math.trunc(colNum);
+  if (col < 1 || col > width) return new CellError('#REF!');
+  const exact = approx === false || approx === 0;
+  const rows = table.length / width;
+  let hit = -1;
+  for (let r = 0; r < rows; r++) {
+    const v = table[r * width]!;
+    if (v === null) continue;
+    const d = compare(v, needle ?? null);
+    if (d === 0) {
+      hit = r;
+      break;
+    }
+    if (!exact && d < 0) hit = r;
+    if (!exact && d > 0) break;
+  }
+  return hit < 0 ? new CellError('#N/A') : (table[hit * width + col - 1] ?? null);
+}
+
+/** Cells a formula reads, as names ("A1", "B2:B9"), for showing what a cell depends on. */
+export function references(src: string): string[] {
+  try {
+    const out: string[] = [];
+    const walk = (n: Node) => {
+      if (n.t === 'ref') out.push(refName(n.c, n.r));
+      else if (n.t === 'range') out.push(`${refName(n.c1, n.r1)}:${refName(n.c2, n.r2)}`);
+      else if (n.t === 'neg' || n.t === 'pct') walk(n.x);
+      else if (n.t === 'bin') {
+        walk(n.a);
+        walk(n.b);
+      } else if (n.t === 'call') n.args.forEach(walk);
+    };
+    walk(parseFormula(src.replace(/^=/, '')));
+    return out;
+  } catch {
+    return [];
+  }
+}
