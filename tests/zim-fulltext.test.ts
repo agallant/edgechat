@@ -185,6 +185,28 @@ describe('saving alongside other tabs', () => {
     await expect(saveIndex('p2', one())).rejects.toThrow(/removed/);
   });
 
+  it('also finds, at startup, postings a closed tab left without any record of them', async () => {
+    // A save cut off after a batch, before its meta, epoch or any marker was written.
+    const raw = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('edgechat-fulltext', 2);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = raw.transaction('postings', 'readwrite');
+      tx.objectStore('postings').put(Uint32Array.from([2]), 'p3\u0000desert');
+      tx.objectStore('postings').put(Uint32Array.from([4]), 'p3\u0000sahara');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    raw.close();
+    await saveIndex('p4', { postings: new Map([['desert', [2]]]), articles: 1 });
+    await pruneIndexes(new Set(['p4']));
+    expect(await lookup('p3', 'desert')).toBeUndefined();
+    expect(await lookup('p3', 'sahara')).toBeUndefined();
+    expect(await lookup('p4', 'desert')).toBeDefined();
+  });
+
   it('stops part way when asked, and takes back what it wrote', async () => {
     const ctrl = new AbortController();
     const saving = saveIndex('w4', big(), { signal: ctrl.signal, onProgress: () => ctrl.abort() });

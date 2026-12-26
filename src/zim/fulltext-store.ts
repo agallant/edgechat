@@ -170,6 +170,15 @@ export function deleteIndex(id: string, { forGood = false } = {}): Promise<void>
 export async function pruneIndexes(listed: ReadonlySet<string>): Promise<void> {
   const d = await db();
   const ids = new Set([...(await d.getAllKeys('meta')), ...(await d.getAllKeys('epochs'))]);
+  // And collections with postings but no record of them (a save cut off before its meta): one
+  // step per collection, skipping straight past each one's words.
+  let cursor = await d.transaction('postings').store.openKeyCursor();
+  while (cursor) {
+    const k = cursor.key;
+    const id = k.slice(0, k.indexOf('\u0000'));
+    ids.add(id);
+    cursor = await cursor.continue(`${id}\u0001`);
+  }
   for (const id of ids) {
     if (listed.has(id)) continue;
     const left = (await d.get('meta', id)) !== undefined || (await d.count('postings', range(id))) > 0;
