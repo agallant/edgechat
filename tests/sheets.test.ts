@@ -223,6 +223,8 @@ describe('formulas', () => {
 
 describe('formulas, at the edges', () => {
   it('matches wildcards in steps bounded by the lengths, ~ taking * and ? as written', () => {
+    // calc works the sheet out at once, so the time is taken around it.
+    const start = performance.now();
     const v = calc({
       A1: 'a'.repeat(34),
       A2: 'what?',
@@ -233,9 +235,9 @@ describe('formulas, at the edges', () => {
       B4: '=COUNTIF(A1:A3,"WHAT?")',
       B5: `=COUNTIF(A1,"${'a*'.repeat(12)}")`,
     });
-    const start = performance.now();
+    const took = performance.now() - start;
     expect(['B1', 'B2', 'B3', 'B4', 'B5'].map(v)).toEqual(['0', '2', '1', '2', '1']);
-    expect(performance.now() - start).toBeLessThan(200);
+    expect(took).toBeLessThan(200);
   });
 
   it('skips text and booleans in a cell given alone to SUM, as in a range, but reads text typed in', () => {
