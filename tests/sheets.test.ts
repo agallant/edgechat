@@ -262,6 +262,17 @@ describe('formulas, at the edges', () => {
     expect(['A1', 'A2', 'A3', 'A4', 'A5'].map(v)).toEqual(['1', '0', '1.01', '-2', '2.67']);
   });
 
+  it('rounds at 15 significant digits first, as Excel does, so float noise from arithmetic does not tip it', () => {
+    const v = calc({
+      A1: '=ROUNDUP(1.1*1.1,2)',
+      A2: '=ROUNDUP(0.1+0.2,1)',
+      A3: '=ROUNDDOWN(0.3*3,1)',
+      A4: '=ROUNDUP(1+1E-14,0)',
+      A5: '=ROUNDDOWN(1-1E-14,0)',
+    });
+    expect(['A1', 'A2', 'A3', 'A4', 'A5'].map(v)).toEqual(['1.21', '0.3', '0.9', '2', '0']);
+  });
+
   it('averages only the numbers picked, and shows an error among them', () => {
     const v = calc({ A1: 'x', A2: 'x', A3: 'y', B1: '10', B2: '', B3: '=1/0', C1: '=AVERAGEIF(A1:A2,"x",B1:B2)', C2: '=SUMIF(A1:A3,"x",B1:B3)', C3: '=SUMIF(A1:A3,"y",B1:B3)', C4: '=AVERAGEIF(A1:A2,"z",B1:B2)' });
     expect(['C1', 'C2', 'C3', 'C4'].map(v)).toEqual(['10', '10', '#DIV/0!', '#DIV/0!']);

@@ -188,6 +188,10 @@ describe('Excel files', () => {
     const bytes = await deflatedZip({ 'a.xml': 'a'.repeat(30_000), 'b.xml': 'b'.repeat(30_000) });
     expect((await unzip(bytes, () => true, 70_000)).size).toBe(2);
     await expect(unzip(bytes, () => true, 50_000)).rejects.toThrow(/too large/);
+    // Stored (not compressed) parts count too.
+    const stored = zip([{ name: 'a.xml', data: enc.encode('a'.repeat(30_000)) }, { name: 'b.xml', data: enc.encode('b'.repeat(30_000)) }]);
+    expect((await unzip(stored, () => true, 70_000)).size).toBe(2);
+    await expect(unzip(stored, () => true, 50_000)).rejects.toThrow(/too large/);
   });
 
   it('exports values for CSV', () => {
