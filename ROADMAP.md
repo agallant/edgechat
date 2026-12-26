@@ -54,11 +54,10 @@ Steps, each its own PR:
    hosts.
 4. **Search quality**: title search now also tries singulars ("volcanoes" finds Volcano) and
    capitals for short words ("dna" finds DNA), and passes over disambiguation pages when a
-   real article matches. Still to do: full-text search, for questions that don't name their
-   subject. Kiwix files carry a Xapian full-text index, but reading Xapian's on-disk format in
-   the browser means porting a large part of it (or compiling libzim to WebAssembly, several
-   megabytes). A small index of titles and first sentences built on the device is the likely
-   next step.
+   real article matches. ~~Full-text search~~ (done), for questions that don't name their
+   subject: Kiwix files carry a Xapian index, but reading Xapian's on-disk format in the browser
+   means porting a large part of it, so a collection of up to 300,000 articles can instead build
+   its own word index of titles and opening lines, on the device, in a worker, kept in IndexedDB a word at a time.
 5. ~~Settings~~ (done): the Knowledge screen asks where to look things up: offline first, then
    Wikipedia; offline collections only; live Wikipedia only; or nowhere.
 

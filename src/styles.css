@@ -2384,3 +2384,27 @@ a {
     transition: transform 0.15s;
   }
 }
+
+.index-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.index-row progress {
+  width: 100%;
+  height: 8px;
+}
+
+.index-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.index-actions .btn,
+.index-row > .btn {
+  min-height: 44px;
+  align-self: flex-start;
+}

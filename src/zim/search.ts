@@ -1,5 +1,6 @@
 import type { RetrievedContext } from '../onebox/types';
 import type { DirEntry, ZimArchive } from './archive';
+import { queryTerms, tokenize } from './fulltext';
 import { articleText } from './text';
 
 /**
@@ -126,7 +127,18 @@ export function parseArticleHash(hash: string): ArticleRef | null {
 export async function searchCollections(
   targets: SearchTarget[],
   query: string,
-  { limit = 3, chars = 1200, signal }: { limit?: number; chars?: number; signal?: AbortSignal } = {},
+  {
+    limit = 3,
+    chars = 1200,
+    signal,
+    ranked,
+  }: {
+    limit?: number;
+    chars?: number;
+    signal?: AbortSignal;
+    /** Entry numbers of the articles a collection's word index ranks best for the query, if it has one. */
+    ranked?: (target: SearchTarget, query: string, limit: number, signal?: AbortSignal) => Promise<number[]>;
+  } = {},
 ): Promise<RetrievedContext & { from: string[]; skipped: string[] }> {
   // A collection that can't be read (damaged, or cut short) is left out, and the others still
   // answer. Only when every one fails, with nothing found, is that an error.
@@ -178,6 +190,8 @@ export async function searchCollections(
   const candidates = titleCandidates(query);
   const words = (s: string) => s.split(' ').length;
   let best = 0;
+  /** How many of the question's words the best title covers, counted as the index counts them. */
+  let covered = 0;
   for (const phrase of candidates) {
     // The longest runs that name articles are the answer; shorter ones are parts of them
     // ("Graham Bell" inside "Alexander Graham Bell").
@@ -185,8 +199,37 @@ export async function searchCollections(
     for (const target of healthy()) {
       if (full()) break;
       const e = await attempt(target, () => findArticle(target.archive, phrase));
-      if (e && (await take(target, e, true))) best ||= words(phrase);
+      if (e && (await take(target, e, true))) {
+        best ||= words(phrase);
+        // The title that covers most of the question decides whether the index is needed.
+        const inTitle = new Set(tokenize(phrase));
+        covered = Math.max(covered, queryTerms(query).filter((t) => inTitle.has(t)).length);
+      }
     }
+  }
+  // The word index, where one was built: when no article is named after the question's words, or
+  // the best title covers less than half of them ("largest hot desert in the world" finds only
+  // Desert by title; Sahara is the answer). Its articles then come before the titles'.
+  const asked = queryTerms(query).length;
+  if (ranked && (!passages.length || covered * 2 < asked)) {
+    const byTitle = passages.splice(0);
+    const byTitleFrom = from.splice(0);
+    for (const target of healthy()) {
+      if (full()) break;
+      // The index is optional: one that can't be read leaves the collection to title search.
+      const found = await ranked(target, query, limit, signal).catch(() => null);
+      for (const i of found ?? []) {
+        if (full()) break;
+        const e = await attempt(target, () => target.archive.entry(i));
+        if (e && e.mime === 'text/html') await take(target, e);
+      }
+    }
+    byTitle.forEach((p, i) => {
+      if (passages.length < limit) {
+        passages.push(p);
+        from.push(byTitleFrom[i]!);
+      }
+    });
   }
   if (!passages.length && candidates[0]) {
     for (const target of healthy()) {

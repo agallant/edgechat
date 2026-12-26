@@ -55,25 +55,26 @@ function fakeBrowser() {
       yield* [...files];
     },
   };
-  let queue: Promise<unknown> = Promise.resolve();
-  let locked = false;
+  // Web Locks, one queue per lock name as in the browser.
+  const queues = new Map<string, Promise<unknown>>();
+  const locked = new Set<string>();
   vi.stubGlobal('navigator', {
     storage: { getDirectory: async () => ({ getDirectoryHandle: async () => dir }), persisted: async () => true },
     locks: {
-      request: (_name: string, a: unknown, b?: unknown) => {
+      request: (name: string, a: unknown, b?: unknown) => {
         const opts = (b ? a : {}) as { ifAvailable?: boolean };
         const fn = (b ?? a) as (lock: object | null) => Promise<unknown>;
-        if (opts.ifAvailable && locked) return fn(null);
-        const run = queue.then(async () => {
-          locked = true;
+        if (opts.ifAvailable && locked.has(name)) return fn(null);
+        const run = (queues.get(name) ?? Promise.resolve()).then(async () => {
+          locked.add(name);
           try {
             if (held) await held;
             return await fn({});
           } finally {
-            locked = false;
+            locked.delete(name);
           }
         });
-        queue = run.catch(() => undefined);
+        queues.set(name, run.catch(() => undefined));
         return run;
       },
     },

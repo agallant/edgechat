@@ -1,7 +1,22 @@
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatBytes } from '../llm/cache';
 import { settings, updateSettings } from '../settings';
-import { adding, addFromFile, canStoreCollections, cancelAdd, collections, removeCollection } from '../zim/collections';
+import {
+  adding,
+  addFromFile,
+  buildSearchIndex,
+  cancelSearchIndex,
+  canStoreCollections,
+  cancelAdd,
+  collections,
+  indexErrors,
+  indexes,
+  indexing,
+  refreshIndexes,
+  removeCollection,
+  removeSearchIndex,
+  type Collection,
+} from '../zim/collections';
 import { lookupMode, MODE_CHOICES, modePatch } from '../zim/mode';
 import { TrashIcon, UploadIcon } from './icons';
 import { KnowledgeCatalog } from './KnowledgeCatalog';
@@ -14,6 +29,10 @@ export function KnowledgeView() {
   const fileInput = useRef<HTMLInputElement>(null);
   const supported = canStoreCollections();
   const busy = adding.value;
+  const count = collections.value.length;
+  useEffect(() => {
+    void refreshIndexes().catch(() => undefined);
+  }, [count]);
 
   const addFile = async (files: FileList | null) => {
     const file = files?.[0];
@@ -122,6 +141,7 @@ export function KnowledgeView() {
                   <span class="note-title">{c.title}</span>
                   <span class="note-meta">{[formatBytes(c.size), c.date, c.language].filter(Boolean).join(' · ')}</span>
                   {c.description && <span class="note-meta">{c.description}</span>}
+                  {supported && <SearchIndex c={c} />}
                 </div>
                 <button
                   type="button"
@@ -139,6 +159,55 @@ export function KnowledgeView() {
         )}
       </section>
     </Page>
+  );
+}
+
+/**
+ * A collection's word index: lets questions that don't name an article find one. Built on the
+ * device when asked, since reading every article takes a while.
+ */
+function SearchIndex({ c }: { c: Collection }) {
+  const meta = indexes.value[c.id];
+  const job = indexing.value;
+  const mine = job?.id === c.id;
+  const error = indexErrors.value[c.id];
+  if (mine) {
+    const pct = job.total ? Math.floor((job.done / job.total) * 100) : 0;
+    return (
+      <div class="index-row" role="status">
+        <span class="note-meta">
+          {job.phase === 'reading' ? `Building the search index… ${pct}%` : `Saving the search index… ${pct}%`}
+        </span>
+        <progress max={100} value={pct} aria-label={`Search index for ${c.title}`} />
+        <button type="button" class="btn small" onClick={cancelSearchIndex}>
+          Stop
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div class="index-row">
+      <span class="note-meta">
+        {meta
+          ? `Search index: ${meta.articles.toLocaleString()} articles, ${meta.terms.toLocaleString()} words`
+          : 'Finds articles by title. A search index also finds answers in their opening lines, on the device.'}
+      </span>
+      {error && (
+        <span class="msg-error" role="alert">
+          {error}
+        </span>
+      )}
+      <div class="index-actions">
+        <button type="button" class="btn small" disabled={!!job} onClick={() => buildSearchIndex(c)}>
+          {meta ? 'Rebuild index' : 'Build search index'}
+        </button>
+        {meta && (
+          <button type="button" class="btn small" disabled={!!job} onClick={() => void removeSearchIndex(c.id)}>
+            Remove index
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 

@@ -67,6 +67,11 @@ on it runs on your own device, even offline. Your chats never leave it.
   The Knowledge screen also says where to look things up: offline first, then live Wikipedia
   (the default); offline only, where factual questions never fall back to Wikipedia (other tools,
   such as weather, still go online when they're on); Wikipedia only; or nowhere.
+  Collections are searched by article title. **Build search index** on a collection reads every
+  article once, on the device, and indexes its title and opening lines, so questions that don't
+  name their subject ("largest hot desert in the world") find the articles that answer them.
+  Collections of up to 300,000 articles can be indexed (the larger Wikipedia files are still
+  searched by title).
 - **Documents**: write Markdown documents under Artifacts, in a formatted editor (bold, headings,
   lists, links, tables, code) or as plain Markdown, switching any time. Each saves as you type.
   Export one as Markdown, as a standalone web page, or as a PDF through the print dialog.
