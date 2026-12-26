@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import { memorySource, ZimArchive } from '../src/zim/archive';
-import { buildIndex, searchIndex, stem, tokenize, type BuiltIndex } from '../src/zim/fulltext';
+import { buildIndex, htmlCount, searchIndex, stem, tokenize, type BuiltIndex } from '../src/zim/fulltext';
 import { deleteIndex, lookup, readMeta, saveIndex } from '../src/zim/fulltext-store';
 import { searchCollections, type SearchTarget } from '../src/zim/search';
 import { buildZim, html, type Item } from './zim-fixture';
@@ -62,6 +62,15 @@ describe('building and searching an index', () => {
     expect(await find('largest hot desert in the world')).toEqual(['Sahara', 'Antarctica']);
     expect((await find('highest mountain on earth'))[0]).toBe('Mount Everest');
     expect(await find('quantum chromodynamics')).toEqual([]);
+  });
+
+  it('judges size by the article count a file gives, not its entries', async () => {
+    expect(htmlCount('text/html=250000;image/webp=1100000')).toBe(250000);
+    expect(htmlCount('image/png=3')).toBeNull();
+    expect(htmlCount(null)).toBeNull();
+    const counted = (n: number) => ZimArchive.open(memorySource(buildZim([...items, { ns: 'M', path: 'Counter', mime: 'text/plain', content: `text/html=${n};image/png=1` }])));
+    await expect(buildIndex(await counted(400_000))).rejects.toThrow(/too large/);
+    expect((await buildIndex(await counted(5))).articles).toBe(5);
   });
 
   it('stops when asked', async () => {

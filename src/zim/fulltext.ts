@@ -90,8 +90,11 @@ export async function buildIndex(
   { onProgress, signal, openingChars = OPENING_CHARS }: { onProgress?: (p: BuildProgress) => void; signal?: AbortSignal; openingChars?: number } = {},
 ): Promise<BuiltIndex> {
   const total = archive.header.entryCount;
-  // Entries include redirects and images, often more than the articles: refuse only what can't fit.
-  if (total > MAX_INDEXED_ARTICLES * 4) throw new Error(TOO_LARGE);
+  // Refuse a collection that's too large before reading it. Kiwix files count their articles in
+  // M/Counter ("text/html=12345;image/webp=…"); without that, only the entry count is known, and
+  // entries include redirects and images, so it refuses only what can't fit.
+  const html = htmlCount(await archive.metadata('Counter').catch(() => null));
+  if (html !== null ? html > MAX_INDEXED_ARTICLES : total > MAX_INDEXED_ARTICLES * 4) throw new Error(TOO_LARGE);
   const ns = archive.contentNamespace;
   const postings = new Map<string, number[]>();
   let articles = 0;
@@ -123,6 +126,12 @@ export async function buildIndex(
   }
   onProgress?.({ done: total, total });
   return { postings, articles };
+}
+
+/** The article count in a ZIM `Counter` value, or null when it has none. */
+export function htmlCount(counter: string | null): number | null {
+  const m = counter?.match(/(?:^|;)text\/html=(\d+)/);
+  return m ? Number(m[1]) : null;
 }
 
 /**
