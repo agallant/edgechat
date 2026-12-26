@@ -194,6 +194,27 @@ describe('Excel files', () => {
     expect((await fromXlsx(bytes, { rows: 5, cols: 5 })).grid).toEqual([['a', '', 'b']]);
   });
 
+  it('keeps Excel error values as errors, and reports cut only for cells that hold something', async () => {
+    const bytes = await deflatedZip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/worksheets/sheet1.xml':
+        '<worksheet><sheetData><row r="1"><c r="A1" t="e"><v>#N/A</v></c><c r="B1"><f>IFERROR(A1,0)</f><v>0</v></c><c r="Z1" s="1"/></row>' +
+        '<row r="99"><c r="A99" s="2"/></row></sheetData></worksheet>',
+    });
+    const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
+    expect(back.grid).toEqual([['=#N/A', '=IFERROR(A1,0)']]);
+    expect(back.cut).toBe(false);
+  });
+
+  it('turns away a file with the same part twice', async () => {
+    const bytes = zip([
+      { name: 'xl/workbook.xml', data: enc.encode('<workbook/>') },
+      { name: 'xl/workbook.xml', data: enc.encode('<workbook/>') },
+    ]);
+    await expect(unzip(bytes)).rejects.toThrow(/damaged/);
+  });
+
   it('counts the unpacking budget across parts, not for each', async () => {
     const bytes = await deflatedZip({ 'a.xml': 'a'.repeat(30_000), 'b.xml': 'b'.repeat(30_000) });
     expect((await unzip(bytes, () => true, 70_000)).size).toBe(2);

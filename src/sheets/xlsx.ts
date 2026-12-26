@@ -101,6 +101,7 @@ export async function unzip(bytes: Uint8Array, want: (name: string) => boolean =
   const out = new Map<string, Uint8Array>();
   const dec = new TextDecoder();
   let left = maxBytes;
+  const seen = new Set<string>();
   for (let i = 0; i < count; i++) {
     if (p + 46 > bytes.length || v.getUint32(p, true) !== 0x02014b50) throw new Error('This Excel file is damaged.');
     const method = v.getUint16(p + 10, true);
@@ -112,6 +113,9 @@ export async function unzip(bytes: Uint8Array, want: (name: string) => boolean =
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
     p += 46 + nameLen + extraLen + commentLen;
     if (!want(name)) continue;
+    // A name twice would be unpacked twice but kept once, outside the budget's count.
+    if (seen.has(name)) throw new Error('This Excel file is damaged.');
+    seen.add(name);
     if (local + 30 > bytes.length) throw new Error('This Excel file is damaged.');
     const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
     const data = bytes.subarray(start, start + csize);
@@ -258,6 +262,8 @@ const runs = (s: string) =>
 /** Text from a text cell, as typed here: marked with an apostrophe where it would read as a number, TRUE/FALSE or a formula. */
 const asText = (s: string) => (s.startsWith('=') || literal(s) !== s ? `'${s}` : s);
 
+const ERROR_VALUE = /^#(?:REF!|DIV\/0!|VALUE!|NAME\?|N\/A|NUM!)$/i;
+
 /** A relationship's target, relative to the workbook in xl/, as a path inside the zip. */
 function partPath(target: string): string {
   const parts = target.startsWith('/') ? [] : ['xl'];
@@ -325,10 +331,6 @@ export async function fromXlsx(bytes: Uint8Array, limits: { rows: number; cols: 
       if (formula) sharedFormulas.set(si, { src: formula, c: p.c, r: p.r });
       else if (def) formula = shiftFormula(`=${def.src}`, p.c - def.c, p.r - def.r).slice(1);
     }
-    if (p.r >= limits.rows || p.c >= limits.cols) {
-      cut = true;
-      continue;
-    }
     const v = vRe.exec(body)?.[1];
     let raw: string;
     if (formula) raw = `=${formula}`;
@@ -336,8 +338,15 @@ export async function fromXlsx(bytes: Uint8Array, limits: { rows: number; cols: 
     else if (type === 'inlineStr') raw = asText(runs(body));
     else if (type === 'str') raw = asText(v === undefined ? '' : unxml(v));
     else if (type === 'b') raw = v === '1' ? 'TRUE' : 'FALSE';
+    // An error typed as a value stays an error, written as a formula the sheet reads.
+    else if (type === 'e' && v !== undefined && ERROR_VALUE.test(v)) raw = `=${v.toUpperCase()}`;
     else raw = v === undefined ? '' : unxml(v);
     if (raw === '' || raw === "'") continue;
+    // Only a cell that holds something counts as left out; an empty styled one doesn't.
+    if (p.r >= limits.rows || p.c >= limits.cols) {
+      cut = true;
+      continue;
+    }
     while (grid.length <= p.r) grid.push([]);
     grid[p.r]![p.c] = raw;
   }
