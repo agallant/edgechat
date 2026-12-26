@@ -202,6 +202,17 @@ describe('Excel files', () => {
     const stored = zip([{ name: 'a.xml', data: enc.encode('a'.repeat(30_000)) }, { name: 'b.xml', data: enc.encode('b'.repeat(30_000)) }]);
     expect((await unzip(stored, () => true, 70_000)).size).toBe(2);
     await expect(unzip(stored, () => true, 50_000)).rejects.toThrow(/too large/);
+    // And an import's two steps share one budget: a 30 KB workbook and a 30 KB sheet don't fit in 50 KB.
+    const pad = `<!--${'p'.repeat(30_000)}-->`;
+    const book = zip(
+      Object.entries({
+        'xl/workbook.xml': `<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>${pad}`,
+        'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>',
+        'xl/worksheets/sheet1.xml': `<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>${pad}`,
+      }).map(([name, t]) => ({ name, data: enc.encode(t) })),
+    );
+    expect((await fromXlsx(book, { rows: 5, cols: 5 }, 70_000)).grid).toEqual([['1']]);
+    await expect(fromXlsx(book, { rows: 5, cols: 5 }, 50_000)).rejects.toThrow(/too large/);
   });
 
   it('exports values for CSV', () => {

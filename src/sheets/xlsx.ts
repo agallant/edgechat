@@ -269,13 +269,18 @@ function partPath(target: string): string {
 }
 
 /** The first sheet of an .xlsx file as a grid of what was typed: formulas as "=…", values as text. */
-export async function fromXlsx(bytes: Uint8Array, limits: { rows: number; cols: number }): Promise<{ grid: Grid; name: string; cut: boolean }> {
+export async function fromXlsx(bytes: Uint8Array, limits: { rows: number; cols: number }, maxBytes = MAX_PART_BYTES): Promise<{ grid: Grid; name: string; cut: boolean }> {
   // First the workbook and its relationships, which say where the first sheet and the shared
   // strings are; then only those. Nothing else in the file (pictures, other sheets) is unpacked.
   const dec = new TextDecoder();
   const files = new Map<string, Uint8Array>();
+  // One budget for everything unpacked, across both steps.
+  let left = maxBytes;
   const load = async (names: string[]) => {
-    for (const [n, f] of await unzip(bytes, (n) => names.includes(n.replace(/^\//, '')))) files.set(n.replace(/^\//, ''), f);
+    for (const [n, f] of await unzip(bytes, (n) => names.includes(n.replace(/^\//, '')), left)) {
+      files.set(n.replace(/^\//, ''), f);
+      left -= f.length;
+    }
   };
   const text = (n: string) => {
     const f = files.get(n);
