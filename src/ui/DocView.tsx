@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { createDoc } from '../artifacts/artifacts';
-import { downloadText, fileName, htmlPage, safeHref } from '../artifacts/export';
+import { downloadText, fileName, htmlPage, printHtml, safeHref } from '../artifacts/export';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
@@ -284,24 +284,4 @@ interface RawAnchor {
   value: string;
   from: number;
   to: number;
-}
-
-/** Print the document on its own; "Save as PDF" in the print dialog makes the PDF. */
-function printHtml(title: string, bodyHtml: string): void {
-  document.querySelector('.print-doc')?.remove();
-  const div = document.createElement('div');
-  div.className = 'print-doc md';
-  div.innerHTML = bodyHtml;
-  document.body.append(div);
-  document.body.classList.add('printing');
-  const before = document.title;
-  document.title = title;
-  const done = () => {
-    window.removeEventListener('afterprint', done);
-    document.body.classList.remove('printing');
-    document.title = before;
-    div.remove();
-  };
-  window.addEventListener('afterprint', done);
-  window.print();
 }

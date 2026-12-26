@@ -5,15 +5,15 @@ import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from '
  * on the device in their own IndexedDB database, apart from the chats.
  */
 
-export type ArtifactKind = 'doc' | 'slides';
+export type ArtifactKind = 'doc' | 'slides' | 'sheet';
 
-const KINDS: readonly ArtifactKind[] = ['doc', 'slides'];
+const KINDS: readonly ArtifactKind[] = ['doc', 'slides', 'sheet'];
 
 export interface Artifact {
   id: string;
   kind: ArtifactKind;
   title: string;
-  /** Markdown: a document, or a Marp deck for slides. */
+  /** Markdown for a document, a Marp deck for slides, CSV of what was typed (formulas too) for a sheet. */
   content: string;
   createdAt: number;
   updatedAt: number;
