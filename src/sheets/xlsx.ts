@@ -83,8 +83,8 @@ export const MAX_PART_BYTES = 64 * 1024 * 1024;
 
 /**
  * The files in a zip, compressed (deflate) or stored, read from its central directory. Only the
- * names `want` accepts are unpacked, and each stops at `maxBytes` with an error, so a small file
- * that unpacks to gigabytes can't use up a phone's memory.
+ * names `want` accepts are unpacked, and together they stop at `maxBytes` with an error, so a small
+ * file that unpacks to gigabytes can't use up a phone's memory.
  */
 export async function unzip(bytes: Uint8Array, want: (name: string) => boolean = () => true, maxBytes = MAX_PART_BYTES): Promise<Map<string, Uint8Array>> {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -100,6 +100,7 @@ export async function unzip(bytes: Uint8Array, want: (name: string) => boolean =
   let p = v.getUint32(end + 16, true);
   const out = new Map<string, Uint8Array>();
   const dec = new TextDecoder();
+  let left = maxBytes;
   for (let i = 0; i < count; i++) {
     if (p + 46 > bytes.length || v.getUint32(p, true) !== 0x02014b50) throw new Error('This Excel file is damaged.');
     const method = v.getUint16(p + 10, true);
@@ -114,8 +115,13 @@ export async function unzip(bytes: Uint8Array, want: (name: string) => boolean =
     if (local + 30 > bytes.length) throw new Error('This Excel file is damaged.');
     const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
     const data = bytes.subarray(start, start + csize);
-    if (method === 0) out.set(name, data);
-    else if (method === 8) out.set(name, await inflate(data, maxBytes));
+    let part: Uint8Array | undefined;
+    if (method === 0) part = data;
+    else if (method === 8) part = await inflate(data, left);
+    if (!part) continue;
+    left -= part.length;
+    if (left < 0) throw new Error(TOO_BIG);
+    out.set(name, part);
   }
   return out;
 }
@@ -252,28 +258,44 @@ const runs = (s: string) =>
 /** Text from a text cell, as typed here: marked with an apostrophe where it would read as a number, TRUE/FALSE or a formula. */
 const asText = (s: string) => (s.startsWith('=') || literal(s) !== s ? `'${s}` : s);
 
-/** Parts of the file the first sheet can need; nothing else is unpacked. */
-const NEEDED = /^(?:xl\/workbook\.xml|xl\/_rels\/workbook\.xml\.rels|xl\/sharedStrings\.xml|xl\/worksheets\/[^/]+\.xml)$/;
+/** A relationship's target, relative to the workbook in xl/, as a path inside the zip. */
+function partPath(target: string): string {
+  const parts = target.startsWith('/') ? [] : ['xl'];
+  for (const seg of target.split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg && seg !== '.') parts.push(seg);
+  }
+  return parts.join('/');
+}
 
 /** The first sheet of an .xlsx file as a grid of what was typed: formulas as "=…", values as text. */
 export async function fromXlsx(bytes: Uint8Array, limits: { rows: number; cols: number }): Promise<{ grid: Grid; name: string; cut: boolean }> {
-  const files = await unzip(bytes, (n) => NEEDED.test(n.replace(/^\//, '')));
+  // First the workbook and its relationships, which say where the first sheet and the shared
+  // strings are; then only those. Nothing else in the file (pictures, other sheets) is unpacked.
   const dec = new TextDecoder();
+  const files = new Map<string, Uint8Array>();
+  const load = async (names: string[]) => {
+    for (const [n, f] of await unzip(bytes, (n) => names.includes(n.replace(/^\//, '')))) files.set(n.replace(/^\//, ''), f);
+  };
   const text = (n: string) => {
     const f = files.get(n);
     return f ? dec.decode(f) : null;
   };
+  await load(['xl/workbook.xml', 'xl/_rels/workbook.xml.rels']);
   const book = text('xl/workbook.xml');
   if (!book) throw new Error('This isn’t an Excel workbook.');
   const first = /<(?:[\w.-]+:)?sheet\b([^>]*)>/.exec(book)?.[1] ?? '';
   const name = attr(first, 'name') ?? 'Sheet1';
   const rid = attr(first, '[\\w.-]+:id');
-  const rels = text('xl/_rels/workbook.xml.rels') ?? '';
-  const target = rid ? [...rels.matchAll(/<(?:[\w.-]+:)?Relationship\b([^>]*)>/g)].map((m) => m[1]!).find((a) => attr(a, 'Id') === rid) : undefined;
-  const path = (target && attr(target, 'Target')) ?? 'worksheets/sheet1.xml';
-  const sheet = text(path.startsWith('/') ? path.slice(1) : `xl/${path}`);
+  const rels = [...(text('xl/_rels/workbook.xml.rels') ?? '').matchAll(/<(?:[\w.-]+:)?Relationship\b([^>]*)>/g)].map((m) => m[1]!);
+  const target = rid ? rels.find((a) => attr(a, 'Id') === rid) : undefined;
+  const sheetPath = partPath((target && attr(target, 'Target')) ?? 'worksheets/sheet1.xml');
+  const stringsRel = rels.find((a) => /\/sharedStrings$/.test(attr(a, 'Type') ?? ''));
+  const stringsPath = partPath((stringsRel && attr(stringsRel, 'Target')) ?? 'sharedStrings.xml');
+  await load([sheetPath, stringsPath]);
+  const sheet = text(sheetPath);
   if (!sheet) throw new Error('This workbook’s first sheet couldn’t be read.');
-  const shared = [...(text('xl/sharedStrings.xml') ?? '').matchAll(new RegExp(`${el('si')}(?:\\s[^>]*)?>([\\s\\S]*?)${close('si')}`, 'g'))].map((m) => runs(m[1]!));
+  const shared = [...(text(stringsPath) ?? '').matchAll(new RegExp(`${el('si')}(?:\\s[^>]*)?>([\\s\\S]*?)${close('si')}`, 'g'))].map((m) => runs(m[1]!));
   /** Shared formulas by their `si`: the first cell's formula and where that cell is. */
   const sharedFormulas = new Map<string, { src: string; c: number; r: number }>();
   const grid: Grid = [];

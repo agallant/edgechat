@@ -46,6 +46,12 @@ describe('the grid', () => {
       ['x;y;z', 'b'],
       ['1', '2'],
     ]);
+    // A quote inside a cell is text, as readCsv reads it, so it doesn't hide what follows.
+    expect(read('Width 5";Height\n1;2')).toEqual([
+      ['Width 5"', 'Height'],
+      ['1', '2'],
+    ]);
+    expect(detectSeparator('\uFEFF"x;y;z",b')).toBe(',');
   });
 
   it('reopens a saved sheet with the same cells, whatever separators its text holds', () => {
@@ -284,5 +290,28 @@ describe('formulas, at the edges', () => {
   it('moves a formula as a copy does, $ parts staying', () => {
     expect(shiftFormula('=A1*2+$B$1+B$2+"A1"', 1, 2)).toBe('=B3*2+$B$1+C$2+"A1"');
     expect(shiftFormula('=A1', -1, 0)).toBe('=#REF!');
+  });
+
+  it('loses a moved range whole when an end goes off the sheet', () => {
+    expect(shiftFormula('=SUM(A2:A3)', 0, -1)).toBe('=SUM(A1:A2)');
+    expect(shiftFormula('=SUM(A1:A3)+1', 0, -1)).toBe('=SUM(#REF!)+1');
+    expect(shiftFormula('=SUM(B1:A1)', -1, 0)).toBe('=SUM(#REF!)');
+    expect(shiftFormula('=SUM(A999:A1000)', 0, 1)).toBe('=SUM(#REF!)');
+  });
+
+  it('reads an error written in a formula, only where it is worked out', () => {
+    const v = calc({
+      B1: shiftFormula('=IF(TRUE,1,A1)', 0, -1),
+      B2: '=IF(FALSE,1,#REF!)',
+      B3: '=IFERROR(#ref!,"gone")',
+      B4: '=IFERROR(#N/A,"na")',
+      B5: '=SUM(#REF!)',
+    });
+    expect(['B1', 'B2', 'B3', 'B4', 'B5'].map(v)).toEqual(['1', '#REF!', 'gone', 'na', '#REF!']);
+  });
+
+  it('keeps an apostrophe in a criterion, which only marks text when typed in a cell', () => {
+    const v = calc({ A1: 'abc', A2: "''abc", A3: '5', B1: '=COUNTIF(A1,"\'abc")', B2: '=COUNTIF(A2,"\'abc")', B3: '=COUNTIF(A1,"abc")', B4: '=SUMIF(A1:A2,"\'abc",A3:A4)' });
+    expect(['A2', 'B1', 'B2', 'B3', 'B4'].map(v)).toEqual(["'abc", '0', '1', '1', '0']);
   });
 });

@@ -20,6 +20,7 @@ type Node =
   | { t: 'num'; v: number }
   | { t: 'str'; v: string }
   | { t: 'bool'; v: boolean }
+  | { t: 'err'; code: CellError['code'] }
   | { t: 'ref'; c: number; r: number }
   | { t: 'range'; c1: number; r1: number; c2: number; r2: number }
   | { t: 'neg'; x: Node }
@@ -27,7 +28,10 @@ type Node =
   | { t: 'bin'; op: string; a: Node; b: Node }
   | { t: 'call'; name: string; args: Node[] };
 
-type Token = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'id'; v: string } | { k: 'op'; v: string };
+type Token = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'id'; v: string } | { k: 'op'; v: string } | { k: 'err'; v: CellError['code'] };
+
+// Error values written into a formula, as moving one off the sheet writes #REF!.
+const ERROR_LITERAL = /^#(?:REF!|DIV\/0!|VALUE!|NAME\?|N\/A|NUM!)/i;
 
 class ParseError extends Error {}
 
@@ -63,6 +67,12 @@ function tokenize(src: string): Token[] {
         s += src[i++];
       }
       out.push({ k: 'str', v: s });
+      continue;
+    }
+    const err = ERROR_LITERAL.exec(src.slice(i));
+    if (err) {
+      out.push({ k: 'err', v: err[0].toUpperCase() as CellError['code'] });
+      i += err[0].length;
       continue;
     }
     const id = /^\$?[A-Za-z_][A-Za-z0-9_.]*\$?\d*(?::\$?[A-Za-z]+\$?\d+)?/.exec(src.slice(i));
@@ -124,6 +134,7 @@ export function parseFormula(src: string): Node {
     if (!t) throw new ParseError('Formula ends too soon');
     if (t.k === 'num') return { t: 'num', v: t.v };
     if (t.k === 'str') return { t: 'str', v: t.v };
+    if (t.k === 'err') return { t: 'err', code: t.v };
     if (t.k === 'op' && t.v === '(') {
       const x = binary(0);
       expect(')');
@@ -163,11 +174,16 @@ export function parseFormula(src: string): Node {
 }
 
 /**
- * What was typed, as a value: numbers (also "12%", "1,234.5"), TRUE/FALSE, or text. A leading
- * apostrophe marks text, as in other spreadsheets: '=1+1, '00123 and 'TRUE stay text as written.
+ * What was typed in a cell, as a value: numbers (also "12%", "1,234.5"), TRUE/FALSE, or text. A
+ * leading apostrophe marks text, as in other spreadsheets: '=1+1, '00123 and 'TRUE stay text as
+ * written.
  */
 export function literal(raw: string): Value {
-  if (raw.startsWith("'")) return raw.slice(1);
+  return raw.startsWith("'") ? raw.slice(1) : asValue(raw);
+}
+
+/** Text read as a number or TRUE/FALSE where it is one. Unlike a cell, an apostrophe is kept. */
+function asValue(raw: string): Value {
   const s = raw.trim();
   if (s === '') return null;
   if (/^[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?(?:[eE][-+]?\d+)?%?$/.test(s) && /\d/.test(s)) {
@@ -187,7 +203,7 @@ function toNumber(v: Value): number | CellError {
   if (v === null || v === '') return 0;
   if (typeof v === 'number') return v;
   if (typeof v === 'boolean') return v ? 1 : 0;
-  const n = literal(v);
+  const n = asValue(v);
   return typeof n === 'number' ? n : new CellError('#VALUE!');
 }
 
@@ -247,7 +263,7 @@ function criterion(c: Value): (v: Value) => boolean {
   const s = c === null || isErr(c) ? '' : c;
   const m = /^(<=|>=|<>|<|>|=)?(.*)$/.exec(s)!;
   const op = m[1] ?? '=';
-  const target = literal(m[2]!);
+  const target = asValue(m[2]!);
   const pattern = typeof target === 'string' && /[*?~]/.test(target) ? globPattern(target) : null;
   return (v) => {
     if (pattern) {
@@ -558,6 +574,8 @@ function evaluate(node: Node, cell: (c: number, r: number) => Value): Value {
       case 'str':
       case 'bool':
         return n.v;
+      case 'err':
+        return new CellError(n.code);
       case 'ref':
         return cell(n.c, n.r);
       case 'range': {

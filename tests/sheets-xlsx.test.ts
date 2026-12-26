@@ -171,6 +171,25 @@ describe('Excel files', () => {
     expect((await fromXlsx(bytes, { rows: 5, cols: 5 })).grid).toEqual([['1']]);
   });
 
+  it('finds the sheet and shared strings where the relationships say, wherever they are', async () => {
+    const bytes = await deflatedZip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId2"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':
+        '<Relationships><Relationship Id="rId2" Type="x/worksheet" Target="sheet1.xml"/>' +
+        '<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="../strings/s.xml"/></Relationships>',
+      'strings/s.xml': '<sst><si><t>hello</t></si></sst>',
+      'xl/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>',
+      'xl/worksheets/sheet2.xml': '<worksheet><sheetData><row r="1"><c r="A1"><v>9</v></c></row></sheetData></worksheet>',
+    });
+    expect((await fromXlsx(bytes, { rows: 5, cols: 5 })).grid).toEqual([['hello', '2']]);
+  });
+
+  it('counts the unpacking budget across parts, not for each', async () => {
+    const bytes = await deflatedZip({ 'a.xml': 'a'.repeat(30_000), 'b.xml': 'b'.repeat(30_000) });
+    expect((await unzip(bytes, () => true, 70_000)).size).toBe(2);
+    await expect(unzip(bytes, () => true, 50_000)).rejects.toThrow(/too large/);
+  });
+
   it('exports values for CSV', () => {
     expect(valuesGrid(grid)[3]).toEqual(['', '', 'Sum', '16']);
   });

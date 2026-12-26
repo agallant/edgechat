@@ -34,6 +34,8 @@ export function SheetView({ id }: { id: string }) {
   const table = useRef<HTMLTableElement>(null);
   /** The draft as last typed, read by a save that runs before the next render (Back, leaving the app). */
   const typed = useRef<string | null>(null);
+  /** The cell as it was before this edit, put back by Escape even if a save took the draft meanwhile. */
+  const original = useRef<string | null>(null);
   /** Set while Enter, Tab or Escape ends an edit, so the bar losing focus doesn't save it a second time. */
   const ending = useRef(false);
 
@@ -90,6 +92,7 @@ export function SheetView({ id }: { id: string }) {
   const startEdit = (text = raw) => {
     setDraft(text);
     typed.current = text;
+    original.current = raw;
     const input = bar.current;
     if (!input) return;
     input.value = text;
@@ -101,8 +104,10 @@ export function SheetView({ id }: { id: string }) {
     const next = { c: Math.min(cols - 1, Math.max(0, at.c + dc)), r: Math.min(rows - 1, Math.max(0, at.r + dr)) };
     ending.current = true;
     if (save && draft !== null) setCell(at.c, at.r, draft);
+    else if (!save && original.current !== null) setCell(at.c, at.r, original.current);
     setDraft(null);
     typed.current = null;
+    original.current = null;
     setAt(next);
     // At once, so keys typed straight after land on the next cell, not in the bar.
     focusCell(next.c, next.r);
@@ -183,6 +188,7 @@ export function SheetView({ id }: { id: string }) {
           onFocus={() => {
             setDraft((d) => d ?? raw);
             typed.current ??= raw;
+            original.current ??= raw;
           }}
           onInput={(e) => {
             setDraft(e.currentTarget.value);
@@ -193,6 +199,7 @@ export function SheetView({ id }: { id: string }) {
               setCell(at.c, at.r, draft);
               setDraft(null);
               typed.current = null;
+              original.current = null;
             }
           }}
           onKeyDown={(e) => {

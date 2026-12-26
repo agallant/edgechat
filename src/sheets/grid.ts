@@ -56,11 +56,23 @@ export function parseCsv(text: string): Grid {
 export function detectSeparator(text: string): string {
   const counts: Record<string, number> = { ',': 0, ';': 0, '\t': 0 };
   let quoted = false;
-  for (let i = 0; i < text.length; i++) {
+  // As in readCsv, a quote opens a quoted field only at the start of a cell; elsewhere it's text.
+  let cellStart = true;
+  for (let i = text.startsWith('\uFEFF') ? 1 : 0; i < text.length; i++) {
     const ch = text[i]!;
-    if (ch === '"') quoted = !quoted;
-    else if (!quoted && (ch === '\n' || ch === '\r')) break;
-    else if (!quoted && ch in counts) counts[ch]!++;
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') i++;
+        else quoted = false;
+      }
+    } else if (ch === '"' && cellStart) quoted = true;
+    else if (ch === '\n' || ch === '\r') break;
+    else if (ch in counts) {
+      counts[ch]!++;
+      cellStart = true;
+      continue;
+    }
+    cellStart = false;
   }
   const tab = counts['\t']!;
   const semi = counts[';']!;
@@ -180,8 +192,16 @@ export function shiftFormula(src: string, dc: number, dr: number): string {
         let r = Number(row) - 1;
         if (!cAbs) c += dc;
         if (!rAbs) r += dr;
-        out += c < 0 || r < 0 || c >= MAX_COLS || r >= MAX_ROWS ? '#REF!' : `${cAbs}${colName(c)}${rAbs}${r + 1}`;
         i = REF.lastIndex;
+        if (c < 0 || r < 0 || c >= MAX_COLS || r >= MAX_ROWS) {
+          // A range with an end off the sheet is lost whole, as in Excel: A2:#REF! wouldn't parse.
+          out = out.replace(/\$?[A-Za-z]+\$?\d+:$/, '');
+          if (src[i] === ':') {
+            REF.lastIndex = i + 1;
+            if (REF.exec(src)) i = REF.lastIndex;
+          }
+          out += '#REF!';
+        } else out += `${cAbs}${colName(c)}${rAbs}${r + 1}`;
         continue;
       }
       // A word that isn't a reference (a function name such as LOG10): copy it whole.
