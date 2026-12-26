@@ -90,11 +90,11 @@ export async function buildIndex(
   { onProgress, signal, openingChars = OPENING_CHARS }: { onProgress?: (p: BuildProgress) => void; signal?: AbortSignal; openingChars?: number } = {},
 ): Promise<BuiltIndex> {
   const total = archive.header.entryCount;
-  // Refuse a collection that's too large before reading it. Kiwix files count their articles in
-  // M/Counter ("text/html=12345;image/webp=…"); without that, only the entry count is known, and
-  // entries include redirects and images, so it refuses only what can't fit.
+  // Refuse a collection that's too large before reading it, where the file says how many articles
+  // it has (Kiwix files do, in M/Counter: "text/html=12345;image/webp=…"). Without that count, the
+  // build stops instead once it has read more articles than fit.
   const html = htmlCount(await archive.metadata('Counter').catch(() => null));
-  if (html !== null ? html > MAX_INDEXED_ARTICLES : total > MAX_INDEXED_ARTICLES * 4) throw new Error(TOO_LARGE);
+  if (html !== null && html > MAX_INDEXED_ARTICLES) throw new Error(TOO_LARGE);
   const ns = archive.contentNamespace;
   const postings = new Map<string, number[]>();
   let articles = 0;
