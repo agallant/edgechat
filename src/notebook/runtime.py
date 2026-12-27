@@ -70,6 +70,35 @@ def _own_decls(scope, kind):
     return found
 
 
+def _walk_scope(stmts):
+    """Every node in these statements, not going into nested functions or classes."""
+    todo = list(stmts)
+    while todo:
+        node = todo.pop()
+        yield node
+        if not isinstance(node, _SCOPES):
+            todo.extend(ast.iter_child_nodes(node))
+
+
+def _deleted(stmts):
+    """Names that `del` may remove anywhere in these statements."""
+    return {n for node in _walk_scope(stmts) if isinstance(node, ast.Delete) for t in node.targets for n in _bound_names(t)}
+
+
+def _breaks(stmts):
+    """Whether these loop-body statements can break out of their own loop (not an inner one)."""
+    todo = list(stmts)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Break):
+            return True
+        if not isinstance(node, _SCOPES + (ast.For, ast.AsyncFor, ast.While)):
+            todo.extend(ast.iter_child_nodes(node))
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            todo.extend(node.orelse)  # a break in an inner loop's else leaves the outer loop
+    return False
+
+
 def _class_body(stmts, bound, globals_, nonlocals, out):
     """Walk a class body in order. `x += 1` reads the global x when the class hasn't certainly
     bound x yet (Python then falls back to the global), unless the class declares x `nonlocal`.
@@ -86,12 +115,18 @@ def _class_body(stmts, bound, globals_, nonlocals, out):
             other = _class_body(stmt.orelse, set(bound), globals_, nonlocals, out)
             bound = then & other
         elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
-            # The body may not run at all, or may run and break past the else: only what both the
-            # body and the else leave bound is certain afterwards.
-            inner = set(bound) | (_bound_names(stmt.target) if not isinstance(stmt, ast.While) else set())
-            ran = _class_body(stmt.body, inner, globals_, nonlocals, out)
-            skipped = _class_body(stmt.orelse, set(bound), globals_, nonlocals, out)
-            bound = ran & skipped
+            # Each pass starts from what is bound before the loop and after the pass before; the
+            # else runs when the loop ends without a break (after no passes, or after the last);
+            # a break leaves from partway through a pass.
+            target = _bound_names(stmt.target) if not isinstance(stmt, ast.While) else set()
+            entry = set(bound)
+            while True:
+                ran = _class_body(stmt.body, entry | target, globals_, nonlocals, out)
+                if entry <= ran:
+                    break
+                entry &= ran
+            ended = _class_body(stmt.orelse, entry & ran, globals_, nonlocals, out)
+            bound = ended & (entry - _deleted(stmt.body)) if _breaks(stmt.body) else ended
         elif isinstance(stmt, (ast.With, ast.AsyncWith)):
             for item in stmt.items:
                 if item.optional_vars is not None:
@@ -106,7 +141,11 @@ def _class_body(stmts, bound, globals_, nonlocals, out):
                 handled = _class_body(h.body, set(bound) | ({h.name} if h.name else set()), globals_, nonlocals, out)
                 handled.discard(h.name)
                 paths.append(handled)
-            bound = _class_body(stmt.finalbody, set.intersection(*paths), globals_, nonlocals, out)
+            # finally also runs when an exception leaves the body or a handler partway, before
+            # their bindings and after any of their deletions.
+            partway = set(bound) - _deleted(stmt.body + stmt.orelse + [n for h in stmt.handlers for n in h.body])
+            partway -= {h.name for h in stmt.handlers if h.name}
+            bound = _class_body(stmt.finalbody, set.intersection(partway, *paths), globals_, nonlocals, out)
         elif isinstance(stmt, ast.Match):
             # A case's pattern binds its captures; no case may match, so nothing is certain after.
             paths = [set(bound)]

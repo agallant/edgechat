@@ -54,6 +54,18 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(analyze('class C:\n    x = 1\n    for i in range(2):\n        del x\n    x += 1').refs).toEqual(['range', 'x']);
   });
 
+  it('follows finally, loop else and break, and later passes of a loop in a class body', () => {
+    // finally may run before the body binds anything, and after it deletes.
+    expect(analyze('class C:\n    try:\n        x = 1 / 0\n    finally:\n        x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 1\n    try:\n        del x\n    finally:\n        x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 1\n    try:\n        y = 1\n    finally:\n        x += 1').refs).toEqual([]);
+    // The else runs after the last pass; a break skips it.
+    expect(analyze('class C:\n    x = 1\n    for i in [1]:\n        del x\n    else:\n        x = 2\n    x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    x = 1\n    for i in [1]:\n        del x\n        break\n    else:\n        x = 2\n    x += 1').refs).toEqual(['x']);
+    // A second pass starts from what the first left.
+    expect(analyze('class C:\n    x = 1\n    for i in [1, 2]:\n        x += 1\n        del x').refs).toEqual(['x']);
+  });
+
   it('leaves out a class name declared nonlocal, which is the enclosing function’s', () => {
     expect(analyze('def f(x):\n    class C:\n        nonlocal x\n        x += 1\n    return x').refs).toEqual([]);
   });

@@ -136,8 +136,11 @@ export function NotebookView({ id }: { id: string }) {
       const order = ids === 'all' ? graph.order : affected(graph, ids.filter((x) => !why[x]));
       // A cell that can't run shows why, never an output from before, whichever cells were asked for:
       // cleared in one update, and the reasons shown now, so a Stop partway still leaves them.
-      if (current.current.cells.some((c) => why[c.id] && c.result)) {
-        const next = { cells: current.current.cells.map((c) => (why[c.id] && c.result ? { ...c, result: undefined } : c)) };
+      // Cells about to run lose theirs too: a Stop partway restarts Python, and their outputs
+      // would no longer match it.
+      const stale = new Set([...order, ...Object.keys(why)]);
+      if (current.current.cells.some((c) => stale.has(c.id) && c.result)) {
+        const next = { cells: current.current.cells.map((c) => (stale.has(c.id) && c.result ? { ...c, result: undefined } : c)) };
         current.current = next;
         commit(next);
       }
