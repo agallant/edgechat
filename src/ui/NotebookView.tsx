@@ -42,8 +42,9 @@ export function NotebookView({ id }: { id: string }) {
   const published = useRef(new Map<string, string[]>());
   /** Cells whose last run failed or didn't happen, so the cells reading them wait, run to run. */
   const failing = useRef(new Set<string>());
-  /** The names a cell gave Python before its code stopped parsing, so cells reading them wait. */
-  const broken = useRef(new Map<string, string[]>());
+  /** The names each cell defined when its code last parsed, kept while it doesn't, so the cells
+   * reading them wait until it parses again or is deleted. */
+  const lastDefs = useRef(new Map<string, string[]>());
   const busy = useRef(false);
   /** The latest notebook, so results arriving one by one don't overwrite each other. */
   const current = useRef<Notebook>({ cells: [] });
@@ -111,9 +112,7 @@ export function NotebookView({ id }: { id: string }) {
         const now = new Set(a.error ? [] : a.defs);
         forgetNames(before.filter((d) => !now.has(d)));
         published.current.set(a.id, before.filter((d) => now.has(d)));
-        // A cell that doesn't parse still owns what it defined, until it parses or is deleted.
-        if (a.error) broken.current.set(a.id, [...new Set([...(broken.current.get(a.id) ?? []), ...before])]);
-        else broken.current.delete(a.id);
+        if (!a.error) lastDefs.current.set(a.id, a.defs.filter((d) => !d.startsWith('_')));
       }
       const graph = buildGraph(analysis.filter((a) => !a.error));
       const why: Blocked = {};
@@ -123,11 +122,21 @@ export function NotebookView({ id }: { id: string }) {
       for (const c of cells) if (!why[c.id] && !graph.order.includes(c.id)) why[c.id] = 'Didn’t run: a cell it reads from has an error.';
       // So do cells reading a name that only a cell which doesn't parse defined.
       const definedNow = new Set(analysis.flatMap((a) => (a.error ? [] : a.defs)));
-      const heldBack = new Set([...broken.current.values()].flat().filter((d) => !definedNow.has(d)));
+      const heldBack = new Set(analysis.flatMap((a) => (a.error ? (lastDefs.current.get(a.id) ?? []) : [])).filter((d) => !definedNow.has(d)));
       for (const a of analysis) if (!why[a.id] && !a.error && a.refs.some((r) => heldBack.has(r))) why[a.id] = 'Didn’t run: a cell it reads from has an error.';
+      // And everything downstream of a cell that can't run.
+      const todo = Object.keys(why);
+      while (todo.length) {
+        for (const ch of graph.children.get(todo.pop()!) ?? []) {
+          if (why[ch]) continue;
+          why[ch] = 'Didn’t run: a cell it reads from has an error.';
+          todo.push(ch);
+        }
+      }
       const order = ids === 'all' ? graph.order : affected(graph, ids.filter((x) => !why[x]));
       // A requested cell that can't run shows why; so do the cells downstream of it.
-      for (const cid of ids === 'all' ? cells.map((c) => c.id) : ids) if (why[cid]) patchCell(cid, { result: undefined });
+      // A cell that can't run shows why, never an output from before, whichever cells were asked for.
+      for (const c of cells) if (why[c.id] && c.result) patchCell(c.id, { result: undefined });
       for (const cid of Object.keys(why)) failing.current.add(cid);
       for (const cid of order) {
         const a = names.current.get(cid)!;
@@ -183,7 +192,7 @@ export function NotebookView({ id }: { id: string }) {
     forgetNames(published.current.get(cellId) ?? []);
     published.current.delete(cellId);
     failing.current.delete(cellId);
-    broken.current.delete(cellId);
+    lastDefs.current.delete(cellId);
     names.current.delete(cellId);
     commit(cells.length ? { cells } : emptyNotebook());
   };

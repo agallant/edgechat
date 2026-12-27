@@ -33,6 +33,21 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(analyze('class E:\n    def m(self):\n        q += 1').refs).toEqual([]);
   });
 
+  it('follows what a class body has certainly bound, through ifs, loops and annotations', () => {
+    // Bound in both branches: k is the class's own; in one branch only, it may be the global.
+    expect(analyze('class C:\n    if c:\n        k = 1\n    else:\n        k = 2\n    k += 1').refs).toEqual(['c']);
+    expect(analyze('class C:\n    if c:\n        k = 1\n    k += 1').refs).toEqual(['c', 'k']);
+    expect(analyze('class C:\n    if True:\n        x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 1\n    if True:\n        x += 1').refs).toEqual([]);
+    // `x: int` and `x[0] = 1` don't bind the name x.
+    expect(analyze('class C:\n    x: int\n    x += 1').refs).toEqual(['int', 'x']);
+    expect(analyze('class C:\n    x[0] = 1\n    x += 1').refs).toEqual(['x']);
+  });
+
+  it('leaves out a class name declared nonlocal, which is the enclosing function’s', () => {
+    expect(analyze('def f(x):\n    class C:\n        nonlocal x\n        x += 1\n    return x').refs).toEqual([]);
+  });
+
   it('keeps builtin names, so a cell that defines `sum` is the one the others read', () => {
     expect(analyze('sum + 1').refs).toEqual(['sum']);
     expect(analyze('sum = 7').defs).toEqual(['sum']);
@@ -50,6 +65,13 @@ describe('notebook runtime: reading a marimo file', () => {
   it('keeps statements that share a line with the closing return', () => {
     expect(marimo(cell('    value = 1; return (value,)'))).toEqual(['value = 1']);
     expect(marimo(cell('    a = 1\n    b = 2; c = 3; return (a,)'))).toEqual(['a = 1\nb = 2; c = 3']);
+  });
+
+  it('reads a cell written on the `def` line, and counts columns in bytes', () => {
+    const one = (body: string) => `import marimo\napp = marimo.App()\n\n@app.cell\n${body}\n`;
+    expect(marimo(one('def _(): return'))).toEqual(['']);
+    expect(marimo(one('def _(): value = 1; return (value,)'))).toEqual(['value = 1']);
+    expect(marimo(cell('    value = "é"; return (value,)'))).toEqual(['value = "é"']);
   });
 
   it('keeps the comments of a cell that is only `pass`', () => {

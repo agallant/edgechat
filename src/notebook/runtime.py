@@ -28,46 +28,97 @@ def _walk_free(table, local, out):
         _walk_free(child, local, out)
 
 
+def _bound_names(target):
+    """The names an assignment target binds: `x`, and the names in `a, (b, *c)`; not `x[0]` or `x.a`."""
+    if isinstance(target, ast.Name):
+        return {target.id}
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return {n for elt in target.elts for n in _bound_names(elt)}
+    if isinstance(target, ast.Starred):
+        return _bound_names(target.value)
+    return set()
+
+
 def _assigned(node):
-    """The names a statement in a class body binds in the class's namespace."""
+    """The names a simple statement in a class body binds in the class's namespace."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return {node.name}
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return {(a.asname or a.name).split(".")[0] for a in node.names}
-    targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
-    return {n.id for t in targets if t is not None for n in ast.walk(t) if isinstance(n, ast.Name)}
+    if isinstance(node, ast.Assign):
+        return {n for t in node.targets for n in _bound_names(t)}
+    if isinstance(node, ast.AnnAssign):
+        # `x: int` alone binds nothing.
+        return _bound_names(node.target) if node.value is not None else set()
+    return set()
 
 
-def _own_globals(scope):
-    """The names a function declares `global` in its own body, not in functions nested in it."""
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def _own_decls(scope, kind):
+    """The names a function or class declares `global` (or `nonlocal`) in its own body, not in
+    the scopes nested in it."""
     found, todo = set(), list(ast.iter_child_nodes(scope))
     while todo:
         node = todo.pop()
-        if isinstance(node, ast.Global):
+        if isinstance(node, kind):
             found.update(node.names)
-        elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+        elif not isinstance(node, _SCOPES):
             todo.extend(ast.iter_child_nodes(node))
     return found
 
 
+def _class_body(stmts, bound, globals_, nonlocals, out):
+    """Walk a class body in order. `x += 1` reads the global x when the class hasn't certainly
+    bound x yet (Python then falls back to the global), unless the class declares x `nonlocal`.
+    Returns the names certainly bound once `stmts` have run."""
+    for stmt in stmts:
+        if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
+            name = stmt.target.id
+            if name in globals_ or (name not in nonlocals and name not in bound):
+                out.add(name)
+            bound.add(name)
+        elif isinstance(stmt, ast.If):
+            # A name is certainly bound after an if only when both branches bind it.
+            then = _class_body(stmt.body, set(bound), globals_, nonlocals, out)
+            other = _class_body(stmt.orelse, set(bound), globals_, nonlocals, out)
+            bound |= then & other
+        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+            # A loop's body may not run at all, so nothing in it is certain afterwards.
+            inner = set(bound) | (_bound_names(stmt.target) if not isinstance(stmt, ast.While) else set())
+            _class_body(stmt.body, inner, globals_, nonlocals, out)
+            _class_body(stmt.orelse, set(bound), globals_, nonlocals, out)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for item in stmt.items:
+                if item.optional_vars is not None:
+                    bound |= _bound_names(item.optional_vars)
+            bound = _class_body(stmt.body, bound, globals_, nonlocals, out)
+        elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+            _class_body(stmt.body, set(bound), globals_, nonlocals, out)
+            for h in stmt.handlers:
+                _class_body(h.body, set(bound) | ({h.name} if h.name else set()), globals_, nonlocals, out)
+            _class_body(stmt.orelse, set(bound), globals_, nonlocals, out)
+            bound = _class_body(stmt.finalbody, bound, globals_, nonlocals, out)
+        elif isinstance(stmt, ast.Match):
+            for case in stmt.cases:
+                _class_body(case.body, set(bound), globals_, nonlocals, out)
+        else:
+            _aug_targets([stmt], out, set())
+            bound |= _assigned(stmt)
+    return bound
+
+
 def _aug_targets(nodes, out, declared=None):
     """Names that `x += 1` reads as globals: at the top level of a cell; in a function, those it
-    declares `global`; in a class body, those the class hasn't bound yet (Python then reads the
-    global). Anywhere else the name is the function's own."""
+    declares `global`; in a class body, those the class hasn't bound yet. Anywhere else the name
+    is the function's own."""
     for node in nodes:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            inner = _own_globals(node)
-            _aug_targets(ast.iter_child_nodes(node), out, inner)
+            _aug_targets(ast.iter_child_nodes(node), out, _own_decls(node, ast.Global))
             continue
         if isinstance(node, ast.ClassDef):
-            bound = set()
-            for stmt in node.body:
-                if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id not in bound:
-                    out.add(stmt.target.id)
-                    bound.add(stmt.target.id)
-                else:
-                    _aug_targets([stmt], out, set())
-                bound |= _assigned(stmt)
+            _class_body(node.body, set(), _own_decls(node, ast.Global), _own_decls(node, ast.Nonlocal), out)
             continue
         if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
             if declared is None or node.target.id in declared:
@@ -159,6 +210,14 @@ def _strip_indent(lines, width):
     return out
 
 
+def _cut(line, start, end, keep_indent=False):
+    """Part of a source line between two AST column offsets, which count UTF-8 bytes, not
+    characters; without a trailing `;` and spaces."""
+    raw = line.encode("utf-8")
+    text = raw[start:end].decode("utf-8").rstrip().rstrip(";").rstrip()
+    return text if keep_indent or not text else text.lstrip()
+
+
 def parse_marimo(source):
     """The cells of a marimo app, read with Python's own parser: each @app.cell function's body,
     without its closing return, as the code of one cell, comments kept."""
@@ -181,6 +240,12 @@ def parse_marimo(source):
         body = list(node.body)
         ret = body.pop() if body and isinstance(body[-1], ast.Return) else None
         first = (body or [ret])[0]
+        if first.lineno == node.lineno:
+            # The whole suite is on the `def` line (`def _(): x = 1; return (x,)`): keep only what
+            # comes after the header and before the return.
+            text = _cut(lines[node.lineno - 1], first.col_offset, ret.col_offset if ret is not None and ret is not first else None)
+            cells.append("" if ret is first else text)
+            continue
         # The suite starts at the first statement, or its first decorator, and the comments and
         # blank lines above it, up to the `def` line.
         start = min([first.lineno] + [d.lineno for d in getattr(first, "decorator_list", [])]) - 1
@@ -190,8 +255,8 @@ def parse_marimo(source):
         # A return sharing a line with statements before it (`x = 1; return (x,)`) is cut off alone.
         end = ret.lineno - 1 if ret is not None else node.end_lineno
         tail = []
-        if ret is not None and lines[ret.lineno - 1][: ret.col_offset].strip():
-            tail = [lines[ret.lineno - 1][: ret.col_offset].rstrip().rstrip(";").rstrip()]
+        if ret is not None and _cut(lines[ret.lineno - 1], 0, ret.col_offset):
+            tail = [_cut(lines[ret.lineno - 1], 0, ret.col_offset, keep_indent=True)]
         width = first.col_offset
         kept = list(range(start, end))
         # A lone `pass` only fills an empty cell: drop it, and keep any comments.
