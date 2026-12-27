@@ -119,6 +119,13 @@ class _TooBig(Exception):
     pass
 
 
+def _irrefutable(p):
+    """Whether a match pattern matches anything: a bare capture or \`_\`, or an or-pattern with one."""
+    if isinstance(p, ast.MatchAs):
+        return p.pattern is None or _irrefutable(p.pattern)
+    return isinstance(p, ast.MatchOr) and any(_irrefutable(q) for q in p.patterns)
+
+
 def _may_raise(stmts):
     """Whether running these statements can raise: anything but pass, break and continue can."""
     return any(not isinstance(n, (ast.Pass, ast.Break, ast.Continue)) for n in stmts)
@@ -132,15 +139,22 @@ class _ClassWalk:
     is read the safe way: every \`x += 1\` in it may read the global."""
 
     LIMIT = 20000
+    # Names the memo may hold across all its entries, so a long generated body can't make it grow
+    # quadratically before the step budget runs out.
+    KEEP = 200000
 
     def __init__(self, globals_, nonlocals, out):
         self.globals, self.nonlocals, self.out = globals_, nonlocals, out
-        self.memo, self.steps = {}, 0
+        self.memo, self.steps, self.kept = {}, 0, 0
 
     def block(self, stmts, bound):
         key = (id(stmts), frozenset(bound))
         if key not in self.memo:
-            self.memo[key] = self._block(stmts, set(bound))
+            flow = self._block(stmts, set(bound))
+            self.kept += len(bound) + len(flow.normal or ()) + sum(map(len, flow.breaks + flow.continues))
+            if self.kept > self.KEEP:
+                raise _TooBig()
+            self.memo[key] = flow
         return self.memo[key].copy()
 
     def _block(self, stmts, state):
@@ -194,18 +208,27 @@ class _ClassWalk:
                 ended = None if forever else take(self.block(stmt.orelse, head))
                 state = _join(ended, *inner.breaks)
             elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                entry = set(state)
                 for item in stmt.items:
                     if item.optional_vars is not None:
                         state |= _bound_names(item.optional_vars)
                 # A context manager can swallow an exception raised anywhere in the body, as a
-                # handler can, and go on after the with. A break or continue it can't stop.
-                swallowed = state - _deleted(stmt.body) if _may_raise(list(_walk_scope(stmt.body))) else None
+                # handler can, and go on after the with. A break or continue it can't stop, but
+                # with several managers an inner one's exit (or enter, before later \`as\` names are
+                # bound) can raise for an outer one to swallow, whatever the body does.
+                several = len(stmt.items) > 1
+                if several or _may_raise(list(_walk_scope(stmt.body))):
+                    swallowed = (entry if several else state) - _deleted(stmt.body)
+                else:
+                    swallowed = None
                 state = _join(take(self.block(stmt.body, state)), swallowed)
             elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
                 state = self._try(stmt, state, take, breaks, continues)
             elif isinstance(stmt, ast.Match):
-                # A case's pattern binds its captures; no case may match.
-                paths = [set(state)]
+                # A case's pattern binds its captures. No case may match, unless the last one takes
+                # anything (Python allows that only last) and has no guard.
+                last = stmt.cases[-1] if stmt.cases else None
+                paths = [] if last and last.guard is None and _irrefutable(last.pattern) else [set(state)]
                 for case in stmt.cases:
                     captures = {n for p in ast.walk(case.pattern) for n in (getattr(p, "name", None), getattr(p, "rest", None)) if n}
                     paths.append(take(self.block(case.body, state | captures)))
