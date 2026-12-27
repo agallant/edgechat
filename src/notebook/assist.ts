@@ -74,7 +74,18 @@ export function cleanCode(raw: string): string {
   let t = raw.replace(/\r\n?/g, '\n').replace(/^\s*<think>[\s\S]*?(?:<\/think>|$)/, '');
   // The first fenced block, when there is one: models often explain around it. It closes on a
   // line of its own, of the same character and at least as long as the opening.
-  const fence = /(([`~])\2{2,})[ \t]*(?:python|py|python3)?[ \t]*\n([\s\S]*?)(?:\n\1\2*[ \t]*(?=\n|$)|$)/i.exec(t);
+  // A fence inside the code's own strings (an unfenced reply) isn't one.
+  const masked = maskStrings(t);
+  const opens = /(?:^|\n)(([`~])\2{2,})[ \t]*(?:python|py|python3)?[ \t]*\n([\s\S]*?)(?:\n\1\2*[ \t]*(?=\n|$)|$)/gi;
+  let fence: RegExpExecArray | null = null;
+  for (let m = opens.exec(t); m; m = opens.exec(t)) {
+    const at = m.index + (m[0].startsWith('\n') ? 1 : 0);
+    if (masked[at] === t[at]) {
+      fence = m;
+      break;
+    }
+    opens.lastIndex = at + 1;
+  }
   if (fence?.[3] !== undefined) t = fence[3];
   else t = t.trim().replace(/^(?:sure|certainly|of course|here(?:'s| is)|below is)[^\n]*:\s*\n+/i, '');
   return t.replace(/^\s*\n/, '').trimEnd();
@@ -104,7 +115,8 @@ export function mergeWithCell(cell: string, code: string): string {
     .split('\n')
     .filter((l) => /^\s*#/.test(l))
     .map((l) => l.trim());
-  const missing = comments.filter((c) => !code.includes(c));
+  const lines = new Set(code.split('\n').map((l) => l.trim()));
+  const missing = comments.filter((c) => !lines.has(c));
   return missing.length ? `${missing.join('\n')}\n${code}` : code;
 }
 
@@ -115,7 +127,8 @@ export function mergeWithCell(cell: string, code: string): string {
  */
 export function roughDefs(code: string): string[] {
   const out = new Set<string>();
-  for (const line of code.split('\n')) {
+  // Text inside strings isn't code: `report = """\nn = 20\n"""` defines only `report`.
+  for (const line of maskStrings(code).split('\n')) {
     if (/^\s/.test(line) || line.startsWith('#')) continue;
     let m = /^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/.exec(line);
     if (m) out.add(m[1]!);
@@ -126,7 +139,67 @@ export function roughDefs(code: string): string[] {
     m = /^for\s+(.+?)\s+in\s/.exec(line);
     if (m) for (const n of m[1]!.split(/[\s,()]+/)) if (n) out.add(n);
     m = /^((?:[A-Za-z_]\w*\s*,\s*)*[A-Za-z_]\w*)\s*(?:[-+*/%&|^@]|\/\/|\*\*|>>|<<)?=(?!=)/.exec(line);
-    if (m) for (const n of m[1]!.split(',')) out.add(n.trim());
+    if (m) {
+      for (const n of m[1]!.split(',')) out.add(n.trim());
+      // Chained: `a = b = 1` defines both.
+      let rest = line.slice(m[0].length);
+      for (let c = TARGET.exec(rest); c; c = TARGET.exec(rest)) {
+        for (const n of c[1]!.split(',')) out.add(n.trim());
+        rest = rest.slice(c[0].length);
+      }
+    }
+    // Annotated: `x: int = 1` (and `x: int`), but not `else:` and the like.
+    m = /^([A-Za-z_]\w*)\s*:(?!=)/.exec(line);
+    if (m && !KEYWORDS.has(m[1]!)) out.add(m[1]!);
   }
   return [...out].filter((n) => /^[A-Za-z_]\w*$/.test(n) && !n.startsWith('_'));
+}
+
+const TARGET = /^\s*((?:[A-Za-z_]\w*\s*,\s*)*[A-Za-z_]\w*)\s*=(?!=)/;
+const KEYWORDS = new Set(['else', 'try', 'finally', 'match', 'case', 'lambda', 'except', 'with', 'while', 'if', 'elif', 'for']);
+
+/**
+ * The code with what's inside its string literals blanked out (newlines kept, so lines still line
+ * up), and comments left alone. A close reading, not Python's tokenizer: enough to tell code from
+ * text that only looks like it.
+ */
+export function maskStrings(code: string): string {
+  let out = '';
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i]!;
+    if (ch === '#') {
+      const end = code.indexOf('\n', i);
+      const stop = end < 0 ? code.length : end;
+      out += code.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (ch !== '"' && ch !== "'") {
+      out += ch;
+      i++;
+      continue;
+    }
+    const triple = code.startsWith(ch.repeat(3), i);
+    const quote = triple ? ch.repeat(3) : ch;
+    out += quote;
+    i += quote.length;
+    while (i < code.length) {
+      if (code[i] === '\\') {
+        out += code[i + 1] === '\n' ? ' \n' : '  ';
+        i += 2;
+        continue;
+      }
+      if (code.startsWith(quote, i)) {
+        out += quote;
+        i += quote.length;
+        break;
+      }
+      // A one-line string ends at the line's end even when it isn't closed.
+      if (code[i] === '\n' && !triple) break;
+      out += code[i] === '\n' ? '\n' : ' ';
+      i++;
+    }
+  }
+  return out.slice(0, code.length);
 }

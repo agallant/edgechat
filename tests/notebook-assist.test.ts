@@ -30,6 +30,10 @@ describe('notebook help', () => {
     expect(cleanCode('html = "<think>literal</think>"\nhtml')).toBe('html = "<think>literal</think>"\nhtml');
     // A closing fence is a line of its own, at least as long as the opening one.
     expect(cleanCode('```python\ndoc = """\n```example\n"""\ndoc\n```')).toBe('doc = """\n```example\n"""\ndoc');
+    // A fence inside an unfenced reply's string is part of the code.
+    const doc = 'doc = """\n```python\nx = 1\n```\n"""\ndoc';
+    expect(cleanCode(doc)).toBe(doc);
+    expect(cleanCode("Here's the code:\n```python\nx = 1\n```")).toBe('x = 1');
     expect(cleanCode('````python\ns = """\n```\n"""\n````')).toBe('s = """\n```\n"""');
   });
 
@@ -48,9 +52,14 @@ describe('notebook help', () => {
     expect(mergeWithCell('# squares', '# squares\nsq = [1, 4]')).toBe('# squares\nsq = [1, 4]');
     expect(mergeWithCell('x = ', 'x = 1')).toBe('x = 1');
     expect(mergeWithCell('# first\n# second', '# first\nx = 1')).toBe('# second\n# first\nx = 1');
+    expect(mergeWithCell('# first', '# first example\nx = 1')).toBe('# first\n# first example\nx = 1');
   });
 
   it('reads the names a cell defines without Python', () => {
+    expect(roughDefs('report = """\nn = 20\n"""\nreport')).toEqual(['report']);
+    expect(roughDefs("s = 'y = 1'  # z = 2\nt = \"it's\"")).toEqual(['s', 't']);
+    expect(roughDefs('x: int = 1\na = b = 1\nc = d == 1\nif x:\n    pass\nelse:\n    pass')).toEqual(['x', 'a', 'b', 'c']);
+    expect(checkCode('b = 2', ['b'])).toEqual({ ok: false, reason: 'redefines b' });
     expect(
       roughDefs('import math, numpy as np\nfrom os import path, sep as s\nx, y = 1, 2\ntotal += 1\ndef f():\n    inner = 1\nclass C: pass\nfor i, j in z:\n    pass\n_private = 1\nif x == 1: pass'),
     ).toEqual(['math', 'np', 'path', 's', 'x', 'y', 'total', 'f', 'C', 'i', 'j']);
