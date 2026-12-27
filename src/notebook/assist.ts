@@ -130,7 +130,16 @@ export function roughDefs(code: string): string[] {
   // Text inside strings isn't code: `report = """\nn = 20\n"""` defines only `report`.
   // Blocks under `if`, `for`, `with` and `try` still bind module names; a def or class body doesn't.
   const scopes: number[] = [];
+  // A line inside open brackets, or after a trailing backslash, continues a statement: in
+  // `sorted(data,\n    reverse=True)` the second line binds nothing.
+  let depth = 0;
+  let joined = false;
   for (const raw of maskStrings(code).split('\n')) {
+    const continued = depth > 0 || joined;
+    const live = raw.split('#')[0]!;
+    for (const ch of live) depth = Math.max(0, depth + ('([{'.includes(ch) ? 1 : ')]}'.includes(ch) ? -1 : 0));
+    joined = /\\\s*$/.test(live);
+    if (continued) continue;
     const body = raw.trimStart();
     if (!body || body.startsWith('#')) continue;
     const indent = raw.length - body.length;
