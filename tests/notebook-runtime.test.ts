@@ -84,6 +84,7 @@ describe('notebook runtime: reading a marimo file', () => {
     expect(marimo(cell('    value = "é"; return (value,)'))).toEqual(['value = "é"']);
     // A statement that starts on the `def` line and goes on below it.
     expect(marimo(one('def _(): value = (\n  1\n); return (value,)'))).toEqual(['value = (\n  1\n)']);
+    expect(marimo(one('def _(): value = """hello; \nworld"""; return (value,)'))).toEqual(['value = """hello; \nworld"""']);
   });
 
   it('counts lines as Python does, not at the other breaks a string can hold', () => {

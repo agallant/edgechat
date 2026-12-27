@@ -266,7 +266,8 @@ def parse_marimo(source):
             if last == node.lineno:
                 cells.append(_cut(lines[node.lineno - 1], first.col_offset, stop))
                 continue
-            head = _cut(lines[node.lineno - 1] + " ", first.col_offset, None)
+            # The header line's rest goes on into the next line, maybe inside a string: keep it exactly.
+            head = lines[node.lineno - 1].encode("utf-8")[first.col_offset :].decode("utf-8")
             tail = _cut(lines[last - 1], 0, stop, keep_indent=True) if ret is not None else lines[last - 1].rstrip()
             cells.append("\n".join([head] + lines[node.lineno : last - 1] + ([tail] if tail else [])).strip("\n").rstrip())
             continue
