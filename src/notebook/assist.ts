@@ -107,7 +107,13 @@ export function checkCode(code: string, defined: string[], analysis?: { defs: st
   // Without Python's parser, at least catch a reply cut off inside brackets. An f-string (or
   // t-string) can hold code and nested quotes in its braces, which masking can't follow, so code
   // with one is left to Python's own check on Run rather than risk rejecting valid code.
-  if (!analysis && !FORMAT_STRING.test(code) && bracketDepth(maskStrings(code)) > 0) return fail('unclosed bracket');
+  // Prefixes are looked for in the masked code with comments cut, so `# f"hi"` or `"say f'x'"`
+  // doesn't count.
+  if (!analysis) {
+    const masked = maskStrings(code);
+    const live = masked.split('\n').map((l) => l.split('#')[0]!).join('\n');
+    if (!FORMAT_STRING.test(live) && bracketDepth(masked) > 0) return fail('unclosed bracket');
+  }
   const clash = (analysis?.defs ?? roughDefs(code)).filter((d) => defined.includes(d));
   if (clash.length) return fail(`redefines ${clash.join(', ')}`);
   return { ok: true, code };

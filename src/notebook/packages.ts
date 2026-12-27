@@ -27,8 +27,8 @@ export function packagesFailed(names: string[], errors: string[], online: boolea
 }
 
 /** A cell's result after its packages failed to download: the reason goes first if a module is missing. */
-export function withDownloadError<T extends { error: string | null }>(result: T, reason: string): T {
-  if (!result.error || !/\b(?:ModuleNotFoundError|ImportError)\b/.test(result.error)) return result;
+export function withDownloadError<T extends { error: string | null; importError?: boolean }>(result: T, reason: string): T {
+  if (!result.error || !result.importError) return result;
   return { ...result, error: `${reason}\n\n${result.error}` };
 }
 

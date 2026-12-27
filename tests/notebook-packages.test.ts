@@ -29,7 +29,10 @@ describe('notebook packages', () => {
     expect(withDownloadError(ok, 'offline')).toBe(ok);
     const other = { stdout: '', output: null, error: 'ZeroDivisionError: division by zero' };
     expect(withDownloadError(other, 'offline')).toBe(other);
-    const missing = { stdout: '', output: null, error: "ModuleNotFoundError: No module named 'numpy'" };
+    // Only the error's type counts, not words in its message.
+    const mentions = { stdout: '', output: null, error: 'ValueError: ImportError fallback is disabled' };
+    expect(withDownloadError(mentions, 'offline')).toBe(mentions);
+    const missing = { stdout: '', output: null, error: "ModuleNotFoundError: No module named 'numpy'", importError: true };
     expect(withDownloadError(missing, 'offline').error).toBe("offline\n\nModuleNotFoundError: No module named 'numpy'");
   });
 });

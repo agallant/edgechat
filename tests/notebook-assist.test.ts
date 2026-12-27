@@ -77,6 +77,9 @@ describe('notebook help', () => {
     expect(checkCode("x = rf'{a}('", []).ok).toBe(true);
     expect(checkCode('x = elf("(")\ny = 1', []).ok).toBe(true);
     expect(checkCode('x = elf("(")\ny = g(', [])).toEqual({ ok: false, reason: 'unclosed bracket' });
+    // An f in a comment or inside an ordinary string isn't an f-string.
+    expect(checkCode('x = foo(  # say f"hi"', [])).toEqual({ ok: false, reason: 'unclosed bracket' });
+    expect(checkCode('x = foo("say f\'hi\'",', [])).toEqual({ ok: false, reason: 'unclosed bracket' });
     expect(checkCode('a = \\\nb = 1', ['b'])).toEqual({ ok: false, reason: 'redefines b' });
     expect(checkCode('result = sorted(data,\n    reverse=True)\nresult', ['reverse'])).toEqual({ ok: true, code: 'result = sorted(data,\n    reverse=True)\nresult' });
     expect(

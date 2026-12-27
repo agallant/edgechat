@@ -4,6 +4,8 @@ export interface CellResult {
   stdout: string;
   output: { text: string } | null;
   error: string | null;
+  /** Set when the cell failed with ImportError (or ModuleNotFoundError, a kind of it). */
+  importError?: boolean;
 }
 
 export type PyRequest =
