@@ -60,6 +60,10 @@ describe('notebook help', () => {
     expect(roughDefs("s = 'y = 1'  # z = 2\nt = \"it's\"")).toEqual(['s', 't']);
     expect(roughDefs('x: int = 1\na = b = 1\nc = d == 1\nif x:\n    pass\nelse:\n    pass')).toEqual(['x', 'a', 'b', 'c']);
     expect(checkCode('b = 2', ['b'])).toEqual({ ok: false, reason: 'redefines b' });
+    // Module-level blocks bind names; function and class bodies don't.
+    expect(roughDefs('if x:\n    total = 1\n    for k in y:\n        seen = k\nelse:\n    pass')).toEqual(['total', 'k', 'seen']);
+    expect(roughDefs('if x:\n    def f():\n        inner = 1\n    after = 2\nclass C:\n    attr = 1\nlast = 3')).toEqual(['f', 'after', 'C', 'last']);
+    expect(roughDefs('match: int = 1\ncase = 2')).toEqual(['match', 'case']);
     expect(
       roughDefs('import math, numpy as np\nfrom os import path, sep as s\nx, y = 1, 2\ntotal += 1\ndef f():\n    inner = 1\nclass C: pass\nfor i, j in z:\n    pass\n_private = 1\nif x == 1: pass'),
     ).toEqual(['math', 'np', 'path', 's', 'x', 'y', 'total', 'f', 'C', 'i', 'j']);

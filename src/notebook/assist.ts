@@ -128,8 +128,16 @@ export function mergeWithCell(cell: string, code: string): string {
 export function roughDefs(code: string): string[] {
   const out = new Set<string>();
   // Text inside strings isn't code: `report = """\nn = 20\n"""` defines only `report`.
-  for (const line of maskStrings(code).split('\n')) {
-    if (/^\s/.test(line) || line.startsWith('#')) continue;
+  // Blocks under `if`, `for`, `with` and `try` still bind module names; a def or class body doesn't.
+  const scopes: number[] = [];
+  for (const raw of maskStrings(code).split('\n')) {
+    const body = raw.trimStart();
+    if (!body || body.startsWith('#')) continue;
+    const indent = raw.length - body.length;
+    while (scopes.length && indent <= scopes[scopes.length - 1]!) scopes.pop();
+    if (scopes.length) continue;
+    const line = body;
+    if (/^(?:async\s+)?(?:def|class)\b/.test(line)) scopes.push(indent);
     let m = /^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/.exec(line);
     if (m) out.add(m[1]!);
     m = /^import\s+(.+)$/.exec(line);
@@ -156,7 +164,8 @@ export function roughDefs(code: string): string[] {
 }
 
 const TARGET = /^\s*((?:[A-Za-z_]\w*\s*,\s*)*[A-Za-z_]\w*)\s*=(?!=)/;
-const KEYWORDS = new Set(['else', 'try', 'finally', 'match', 'case', 'lambda', 'except', 'with', 'while', 'if', 'elif', 'for']);
+// Hard keywords only: `match` and `case` are soft, so `match: int = 1` defines `match`.
+const KEYWORDS = new Set(['else', 'try', 'finally', 'lambda', 'except', 'with', 'while', 'if', 'elif', 'for']);
 
 /**
  * The code with what's inside its string literals blanked out (newlines kept, so lines still line
