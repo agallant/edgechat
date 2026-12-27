@@ -1,4 +1,4 @@
-function e(e){let t=/^Loading (.+)$/.exec(e.trim());return t?.[1]?t[1].split(/,\s*|\s+and\s+/).map(e=>e.trim()).filter(e=>/^[\w.-]+$/.test(e)):[]}function t(e,t,n){let r=e.length?e.join(`, `):`the packages this cell imports`;return n?`Couldn’t download ${r} from Pyodide’s package server. ${[...new Set(t.map(e=>e.trim()).filter(Boolean))].join(` `)}`.trim():`Couldn’t download ${r}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`}function n(e,t){return!e.error||!/\b(?:ModuleNotFoundError|ImportError)\b/.test(e.error)?e:{...e,error:`${t}\n\n${e.error}`}}const r=e=>self.postMessage(e);let i=null,a=null;async function o(e,t){try{let{loadPyodide:n}=await import(
+function e(e){let t=/^Loading (.+)$/.exec(e.trim());return t?.[1]?t[1].split(/,\s*|\s+and\s+/).map(e=>e.trim()).filter(e=>/^[\w.-]+$/.test(e)):[]}function t(e,t,n){let r=e.length?e.join(`, `):`the packages this cell imports`;return n?`Couldn’t download ${r} from Pyodide’s package server. ${[...new Set(t.map(e=>e.trim()).filter(Boolean))].join(` `)}`.trim():`Couldn’t download ${r}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`}function n(e,t){return!e.error||!e.importError?e:{...e,error:`${t}\n\n${e.error}`}}const r=e=>self.postMessage(e);let i=null,a=null;async function o(e,t){try{let{loadPyodide:n}=await import(
 /* @vite-ignore */
 `${e}pyodide.mjs`);i=await n({indexURL:e,packageBaseUrl:t,stdout:()=>void 0,stderr:()=>void 0}),i.runPython(`"""EdgeChat's notebook runtime, run inside Pyodide: marimo's rules, and running one cell.
 
@@ -363,6 +363,9 @@ def run_cell(code, refs_json, defs_json):
         # Only the frames in the cell itself.
         tb.stack = traceback.StackSummary.from_list([f for f in tb.stack if f.filename == "<cell>"])
         result["error"] = "".join(tb.format())
+        # Said apart from the text: an unrelated error may mention ImportError in its message.
+        if isinstance(e, ImportError):
+            result["importError"] = True
     for name in defs:
         if name in ns and not name.startswith("_"):
             GLOBALS[name] = ns[name]
