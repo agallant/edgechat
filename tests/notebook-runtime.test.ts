@@ -1,0 +1,161 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+// The notebook runtime is plain Python; the system's Python runs it here (Pyodide runs it in the app).
+const dir = fileURLToPath(new URL('../src/notebook/', import.meta.url));
+const py = (call: string): unknown =>
+  JSON.parse(
+    execFileSync('python3', ['-I', '-c', `import sys; sys.path.insert(0, sys.argv[1]); import runtime, json; print(${call})`, dir], {
+      encoding: 'utf8',
+    }),
+  );
+const analyze = (code: string) => py(`runtime.analyze(${JSON.stringify(code)})`) as { defs: string[]; refs: string[] };
+const marimo = (source: string) => (py(`runtime.parse_marimo(${JSON.stringify(source)})`) as { cells: string[] }).cells;
+
+describe('notebook runtime: the names a cell defines and reads', () => {
+  it('leaves out names an enclosing function binds', () => {
+    expect(analyze('def f(x):\n    def g():\n        return x\n    return g()')).toEqual({ defs: ['f'], refs: [] });
+    expect(analyze('def f(x):\n    x += 1\n    return x')).toEqual({ defs: ['f'], refs: [] });
+    // A `global` in a nested function is that function's, not the outer one's.
+    expect(analyze('def f(x):\n    x += 1\n    def g():\n        global x\n    return x')).toEqual({ defs: ['f'], refs: [] });
+  });
+
+  it('counts `x += 1` as a read at the top level, and in a function that declares x global', () => {
+    expect(analyze('x += 1').refs).toEqual(['x']);
+    expect(analyze('def h():\n    global z\n    z += 1').refs).toEqual(['z']);
+    expect(analyze('def h():\n    return y').refs).toEqual(['y']);
+  });
+
+  it('counts `x += 1` in a class body as a read of the global x, until the class binds x itself', () => {
+    expect(analyze('class C:\n    x += 1\nC.x').refs).toEqual(['x']);
+    expect(analyze('class D:\n    k = 1\n    k += 1').refs).toEqual([]);
+    expect(analyze('class E:\n    def m(self):\n        q += 1').refs).toEqual([]);
+  });
+
+  it('follows what a class body has certainly bound, through ifs, loops and annotations', () => {
+    // Bound in both branches: k is the class's own; in one branch only, it may be the global.
+    expect(analyze('class C:\n    if c:\n        k = 1\n    else:\n        k = 2\n    k += 1').refs).toEqual(['c']);
+    expect(analyze('class C:\n    if c:\n        k = 1\n    k += 1').refs).toEqual(['c', 'k']);
+    expect(analyze('class C:\n    if True:\n        x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 1\n    if True:\n        x += 1').refs).toEqual([]);
+    // `x: int` and `x[0] = 1` don't bind the name x.
+    expect(analyze('class C:\n    x: int\n    x += 1').refs).toEqual(['int', 'x']);
+    expect(analyze('class C:\n    x[0] = 1\n    x += 1').refs).toEqual(['x']);
+  });
+
+  it('follows try, except-as, match captures and del in a class body', () => {
+    // The else runs after the whole try body; an except's name is deleted when the handler ends.
+    expect(analyze('class C:\n    try:\n        x = 1\n    except Exception:\n        pass\n    else:\n        x += 1').refs).toEqual(['Exception']);
+    expect(analyze('class C:\n    x = 1\n    try:\n        1 / 0\n    except Exception as x:\n        pass\n    x += 1').refs).toEqual(['Exception', 'x']);
+    expect(analyze('class C:\n    match 1:\n        case x:\n            x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    match 1:\n        case 1:\n            x += 1').refs).toEqual(['x']);
+    // A last case that takes anything leaves no way past the match unmatched, unless it's guarded.
+    expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n        case _:\n            x = 2\n    x += 1').refs).toEqual(['v']);
+    expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n        case (2 as y) | y:\n            x = 2\n    x += 1').refs).toEqual(['v']);
+    expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n            y = 0\n        case (2 as y) | y:\n            x = 2\n    y += 1').refs).toEqual(['v']);
+    expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n        case _ if g:\n            x = 2\n    x += 1').refs).toEqual(['g', 'v', 'x']);
+    expect(analyze('class C:\n    x = 1\n    del x\n    x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 1\n    for i in range(2):\n        del x\n    x += 1').refs).toEqual(['range', 'x']);
+  });
+
+  it('follows finally, loop else and break, and later passes of a loop in a class body', () => {
+    // finally may run before the body binds anything, and after it deletes.
+    expect(analyze('class C:\n    try:\n        x = 1 / 0\n    finally:\n        x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 1\n    try:\n        del x\n    finally:\n        x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 1\n    try:\n        y = 1\n    finally:\n        x += 1').refs).toEqual([]);
+    // The else runs after the last pass; a break skips it.
+    expect(analyze('class C:\n    x = 1\n    for i in [1]:\n        del x\n    else:\n        x = 2\n    x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    x = 1\n    for i in [1]:\n        del x\n        break\n    else:\n        x = 2\n    x += 1').refs).toEqual(['x']);
+    // A second pass starts from what the first left.
+    expect(analyze('class C:\n    x = 1\n    for i in [1, 2]:\n        x += 1\n        del x').refs).toEqual(['x']);
+  });
+
+  it('follows break, continue and raise in a class body, and what reaches the end of a try', () => {
+    // A break leaves with the loop's target bound; code after continue or raise never runs.
+    expect(analyze('class C:\n    for x in [1]:\n        break\n    else:\n        x = 0\n    x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    x = 0\n    for i in [1, 2]:\n        x += 1\n        del x\n        continue\n        x = 0').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 0\n    for i in [1, 2]:\n        x += 1\n        del x\n        if i:\n            continue\n        x = 0').refs).toEqual(['x']);
+    expect(analyze('class C:\n    if c:\n        raise ValueError\n    else:\n        x = 1\n    x += 1').refs).toEqual(['ValueError', 'c']);
+    // After a try, what both the body and the handler bind; finally doesn't undo it.
+    expect(analyze('class C:\n    try:\n        x = 1\n    except:\n        x = 2\n    x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    try:\n        x = 1\n    finally:\n        pass\n    x += 1').refs).toEqual([]);
+    // finally runs on a break too, and a context manager can swallow a raise.
+    expect(analyze('class C:\n    x = 1\n    for i in [1]:\n        try:\n            break\n        finally:\n            del x\n    else:\n        x = 0\n    x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    for i in [1]:\n        try:\n            break\n        finally:\n            x = 1\n    else:\n        x = 0\n    x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    with suppress(ValueError):\n        raise ValueError()\n    x += 1').refs).toEqual(['ValueError', 'suppress', 'x']);
+    expect(analyze('class C:\n    with suppress(ValueError):\n        if c:\n            raise ValueError()\n        x = 1\n    x += 1').refs).toEqual(['ValueError', 'c', 'suppress', 'x']);
+    // A with can't swallow a break; finally's own raise doesn't undo what the try leaves bound;
+    // `while True` ends only by a break.
+    expect(analyze('class C:\n    for i in [1]:\n        with suppress(ValueError):\n            break\n        x += 1').refs).toEqual(['ValueError', 'suppress']);
+    // With several managers, an inner one's exit can raise as the break leaves, for an outer one to swallow.
+    expect(analyze('class C:\n    for i in [1]:\n        with suppress(ValueError), exit_error():\n            break\n        x += 1').refs).toEqual(['ValueError', 'exit_error', 'suppress', 'x']);
+    expect(analyze('class C:\n    try:\n        x = 1\n    finally:\n        if abort:\n            del x\n            raise ValueError()\n    x += 1').refs).toEqual(['ValueError', 'abort']);
+    expect(analyze('class C:\n    while True:\n        x = 1\n        break\n    else:\n        pass\n    x += 1').refs).toEqual([]);
+    // A class body too big to follow is read the safe way: every `x += 1` may read the global.
+    // (Built in Python: the source is too long for a command line.)
+    const big = py(`runtime.analyze("class C:\\n" + "    if c:\\n        y = 1\\n" * 12000 + "    x = 1\\n    x += 1\\n")`) as { refs: string[] };
+    expect(big.refs).toContain('x');
+    // So is one whose walk would keep too many names in its memo, though it takes few steps.
+    const wide = py(`runtime.analyze("class C:\\n" + "".join("    v%d = 0\\n    if flag:\\n        pass\\n" % i for i in range(6000)) + "    x = 1\\n    x += 1\\n")`) as { refs: string[] };
+    expect(wide.refs).toContain('x');
+    // Nested finally blocks are walked once each, not once per way in.
+    let deep = 'class C:\n';
+    for (let i = 0; i < 18; i++) {
+      const pad = '    '.repeat(i + 1);
+      deep += `${pad}try:\n${pad}    pass\n${pad}finally:\n`;
+    }
+    const started = Date.now();
+    expect(analyze(`${deep}${'    '.repeat(19)}x = 1\n`).defs).toEqual(['C']);
+    expect(Date.now() - started).toBeLessThan(1000);
+    // A nested handler's name is removed when it ends, so finally may find it unbound.
+    expect(analyze('class C:\n    x = 1\n    try:\n        try:\n            raise ValueError()\n        except ValueError as x:\n            raise RuntimeError()\n        x = 2\n    finally:\n        x += 1').refs).toEqual(['RuntimeError', 'ValueError', 'x']);
+  });
+
+  it('leaves out a class name declared nonlocal, which is the enclosing function’s', () => {
+    expect(analyze('def f(x):\n    class C:\n        nonlocal x\n        x += 1\n    return x').refs).toEqual([]);
+  });
+
+  it('keeps builtin names, so a cell that defines `sum` is the one the others read', () => {
+    expect(analyze('sum + 1').refs).toEqual(['sum']);
+    expect(analyze('sum = 7').defs).toEqual(['sum']);
+  });
+});
+
+describe('notebook runtime: reading a marimo file', () => {
+  const cell = (body: string) => `import marimo\napp = marimo.App()\n\n@app.cell\ndef _():\n${body}\n`;
+
+  it('keeps a decorator on the first statement, and comments anywhere in the cell', () => {
+    const src = cell('    # lead\n\n    @dataclass\n    class Point:\n        x: int\n    value = 1\n    # Explain the value.\n    return (value,)');
+    expect(marimo(src)).toEqual(['# lead\n\n@dataclass\nclass Point:\n    x: int\nvalue = 1\n# Explain the value.']);
+  });
+
+  it('keeps statements that share a line with the closing return', () => {
+    expect(marimo(cell('    value = 1; return (value,)'))).toEqual(['value = 1']);
+    expect(marimo(cell('    a = 1\n    b = 2; c = 3; return (a,)'))).toEqual(['a = 1\nb = 2; c = 3']);
+  });
+
+  it('reads a cell written on the `def` line, and counts columns in bytes', () => {
+    const one = (body: string) => `import marimo\napp = marimo.App()\n\n@app.cell\n${body}\n`;
+    expect(marimo(one('def _(): return'))).toEqual(['']);
+    expect(marimo(one('def _(): value = 1; return (value,)'))).toEqual(['value = 1']);
+    expect(marimo(cell('    value = "é"; return (value,)'))).toEqual(['value = "é"']);
+    // A statement that starts on the `def` line and goes on below it.
+    expect(marimo(one('def _(): value = (\n  1\n); return (value,)'))).toEqual(['value = (\n  1\n)']);
+    expect(marimo(one('def _(): value = """hello; \nworld"""; return (value,)'))).toEqual(['value = """hello; \nworld"""']);
+  });
+
+  it('counts lines as Python does, not at the other breaks a string can hold', () => {
+    expect(marimo(cell('    s = "a\u2028b"\n    y = 2\n    return (y,)'))).toEqual(['s = "a\u2028b"\ny = 2']);
+  });
+
+  it('keeps the comments of a cell that is only `pass`', () => {
+    expect(marimo(cell('    # only a comment\n    pass\n    return'))).toEqual(['# only a comment']);
+    expect(marimo(cell('    return'))).toEqual(['']);
+  });
+
+  it('takes off marimo’s indentation, and leaves a string’s text at column 0 as it is', () => {
+    const src = cell('    text = """hello\nworld\n"""\n    t2 = """a\n    b"""\n    return (text,)');
+    expect(marimo(src)).toEqual(['text = """hello\nworld\n"""\nt2 = """a\nb"""']);
+  });
+});

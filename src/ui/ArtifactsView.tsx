@@ -3,8 +3,10 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { artifacts, artifactsError, createDoc, getArtifact, loadArtifacts } from '../artifacts/artifacts';
 import { newSlidesContent, splitFrontMatter, stripComments } from '../artifacts/slides';
 import { excerpt, type Artifact, type ArtifactKind } from '../artifacts/store';
+import { parseNotebook } from '../notebook/format';
 import { DocView } from './DocView';
-import { DocIcon, PlusIcon, SheetIcon, SlidesIcon, UploadIcon } from './icons';
+import { DocIcon, NotebookIcon, PlusIcon, SheetIcon, SlidesIcon, UploadIcon } from './icons';
+import { notebookFromFile, NotebookView } from './NotebookView';
 import { SheetView, sheetFromFile } from './SheetView';
 import { SlidesView } from './SlidesView';
 import { openArtifact, openArtifactId, stillHere } from './nav';
@@ -48,12 +50,16 @@ function OpenArtifact({ id }: { id: string }) {
   const k = listed ?? kind;
   if (k === undefined) return <div class="page" />;
   // A missing artifact shows the document editor's "not found" page.
-  return k === 'slides' ? <SlidesView id={id} /> : k === 'sheet' ? <SheetView id={id} /> : <DocView id={id} />;
+  if (k === 'slides') return <SlidesView id={id} />;
+  if (k === 'sheet') return <SheetView id={id} />;
+  if (k === 'notebook') return <NotebookView id={id} />;
+  return <DocView id={id} />;
 }
 
 /** A line of the artifact for the list: the first text, without Markdown or Marp directives. */
 function preview(a: Artifact): string {
   if (a.kind === 'sheet') return excerpt(a.content.split('\n', 3).join(' · ').replace(/,+/g, ', '));
+  if (a.kind === 'notebook') return excerpt(parseNotebook(a.content).cells.map((c) => c.code.trim()).filter(Boolean).join(' · '));
   if (a.kind !== 'slides') return excerpt(a.content);
   return excerpt(stripComments(splitFrontMatter(a.content).body));
 }
@@ -65,7 +71,7 @@ function ArtifactList() {
     void loadArtifacts();
   }, []);
 
-  const importSheet = async (files: FileList | null) => {
+  const importFile = async (files: FileList | null) => {
     const file = files?.[0];
     if (picker.current) picker.current.value = '';
     if (!file) return;
@@ -73,6 +79,11 @@ function ArtifactList() {
     importNote.value = '';
     const here = stillHere();
     try {
+      if (/\.(?:py|ipynb)$/i.test(file.name)) {
+        const a = await createDoc(file.name.replace(/\.[^.]+$/, '') || 'Imported notebook', await notebookFromFile(file), 'notebook');
+        if (here()) openArtifact(a.id);
+        return;
+      }
       const { title, content, cut } = await sheetFromFile(file);
       const a = await createDoc(title, content, 'sheet');
       if (cut) importNote.value = `“${a.title}” was larger than a sheet here holds, so only its first part was imported.`;
@@ -91,7 +102,9 @@ function ArtifactList() {
           ? await createDoc('Untitled slides', newSlidesContent('Title'), 'slides')
           : kind === 'sheet'
             ? await createDoc('Untitled sheet', '', 'sheet')
-            : await createDoc();
+            : kind === 'notebook'
+              ? await createDoc('Untitled notebook', '', 'notebook')
+              : await createDoc();
       if (here()) openArtifact(a.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create it.');
@@ -102,8 +115,8 @@ function ArtifactList() {
   return (
     <Page title="Artifacts">
       <p class="hint">
-        Documents, slides and sheets you make here are saved on this device as you type, work offline, and export
-        (Markdown, Excel, CSV, HTML or PDF). They’re in the backup file from Settings too.
+        Documents, slides, sheets and notebooks you make here are saved on this device as you type, work offline, and export
+        (Markdown, Excel, CSV, marimo, Jupyter, HTML or PDF). They’re in the backup file from Settings too.
       </p>
       <div class="row-actions">
         <button type="button" class="btn primary" onClick={() => void create('doc')}>
@@ -115,15 +128,19 @@ function ArtifactList() {
         <button type="button" class="btn" onClick={() => void create('sheet')}>
           <PlusIcon size={18} /> New sheet
         </button>
+        <button type="button" class="btn" onClick={() => void create('notebook')}>
+          <PlusIcon size={18} /> New notebook
+        </button>
         <button type="button" class="btn" onClick={() => picker.current?.click()}>
-          <UploadIcon size={18} /> Open CSV or Excel
+          <UploadIcon size={18} /> Open a file
         </button>
         <input
           ref={picker}
           type="file"
-          accept=".csv,.tsv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          accept=".csv,.tsv,.txt,.xlsx,.py,.ipynb,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           hidden
-          onChange={(e) => void importSheet(e.currentTarget.files)}
+          aria-label="Open a CSV, Excel, marimo or Jupyter file"
+          onChange={(e) => void importFile(e.currentTarget.files)}
         />
       </div>
       {importNote.value && (
@@ -144,15 +161,23 @@ function ArtifactList() {
           Your artifacts <span class="count">{list.length || ''}</span>
         </h2>
         {list.length === 0 ? (
-          <p class="hint">Nothing yet. Start a document, slides or a sheet above.</p>
+          <p class="hint">Nothing yet. Start a document, slides, a sheet or a notebook above.</p>
         ) : (
           <ul class="artifact-list">
             {list.map((a) => (
               <li key={a.id}>
                 <button type="button" class="artifact-link" onClick={() => openArtifact(a.id)}>
                   <span class="note-title">
-                    {a.kind === 'slides' ? <SlidesIcon size={16} /> : a.kind === 'sheet' ? <SheetIcon size={16} /> : <DocIcon size={16} />}
-                    <span class="sr-only">{a.kind === 'slides' ? 'Slides: ' : a.kind === 'sheet' ? 'Sheet: ' : 'Document: '}</span>
+                    {a.kind === 'slides' ? (
+                      <SlidesIcon size={16} />
+                    ) : a.kind === 'sheet' ? (
+                      <SheetIcon size={16} />
+                    ) : a.kind === 'notebook' ? (
+                      <NotebookIcon size={16} />
+                    ) : (
+                      <DocIcon size={16} />
+                    )}
+                    <span class="sr-only">{{ slides: 'Slides: ', sheet: 'Sheet: ', notebook: 'Notebook: ', doc: 'Document: ' }[a.kind]}</span>
                     {a.title}
                   </span>
                   <span class="note-meta">
