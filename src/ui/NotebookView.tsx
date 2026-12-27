@@ -42,6 +42,8 @@ export function NotebookView({ id }: { id: string }) {
   const published = useRef(new Map<string, string[]>());
   /** Cells whose last run failed or didn't happen, so the cells reading them wait, run to run. */
   const failing = useRef(new Set<string>());
+  // Cells added since the notebook was opened: one of these that never ran defined nothing.
+  const fresh = useRef(new Set<string>());
   /** The names each cell defined when its code last parsed, kept while it doesn't, so the cells
    * reading them wait until it parses again or is deleted. */
   const lastDefs = useRef(new Map<string, string[]>());
@@ -233,6 +235,7 @@ export function NotebookView({ id }: { id: string }) {
   const addCell = (after: number) => {
     const cells = [...current.current.cells];
     const cell = { id: newCellId(), code: '' };
+    fresh.current.add(cell.id);
     cells.splice(after + 1, 0, cell);
     commit({ cells });
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(`[data-cell-code="${cell.id}"]`)?.focus());
@@ -241,16 +244,19 @@ export function NotebookView({ id }: { id: string }) {
     // The cells that read its names lose their outputs with them. Before the first run (a
     // notebook just opened) what it defines and what they read aren't known yet, so any output
     // that might have come from it goes.
-    const deleted = current.current.cells.find((c) => c.id === cellId);
     const known = names.current.get(cellId);
     const gone = new Set([...(published.current.get(cellId) ?? []), ...(known?.error ? [] : (known?.defs ?? []))]);
-    // A cell that has run (it has an output, even an empty one) may have defined names with code
-    // it no longer shows; one that never ran and holds no code defined nothing.
-    const unknown = !known && !!(deleted?.code.trim() || deleted?.result);
+    // Its saved outputs may have come from code it no longer shows (even if it's blank now), so
+    // only a cell added since opening, which hasn't run, is known to have defined nothing.
+    const unknown = !known && !fresh.current.has(cellId);
     const stale = (c: NotebookCell) => unknown || (names.current.get(c.id)?.refs ?? []).some((r) => gone.has(r));
     const cells = current.current.cells.filter((c) => c.id !== cellId).map((c) => (c.result && stale(c) ? { ...c, result: undefined } : c));
+    // Another cell defining one of those names (a duplicate) loses it too, so it runs again
+    // before its readers, which also clears its duplicate error.
+    for (const [id, a] of names.current) if (id !== cellId && a.defs.some((d) => gone.has(d))) ranCode.current.delete(id);
     forgetNames([...gone]);
     ranCode.current.delete(cellId);
+    fresh.current.delete(cellId);
     published.current.delete(cellId);
     failing.current.delete(cellId);
     lastDefs.current.delete(cellId);

@@ -50,6 +50,10 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(analyze('class C:\n    x = 1\n    try:\n        1 / 0\n    except Exception as x:\n        pass\n    x += 1').refs).toEqual(['Exception', 'x']);
     expect(analyze('class C:\n    match 1:\n        case x:\n            x += 1').refs).toEqual([]);
     expect(analyze('class C:\n    match 1:\n        case 1:\n            x += 1').refs).toEqual(['x']);
+    // A last case that takes anything leaves no way past the match unmatched, unless it's guarded.
+    expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n        case _:\n            x = 2\n    x += 1').refs).toEqual(['v']);
+    expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n        case 2 | y:\n            x = 2\n    x += 1').refs).toEqual(['v']);
+    expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n        case _ if g:\n            x = 2\n    x += 1').refs).toEqual(['g', 'v', 'x']);
     expect(analyze('class C:\n    x = 1\n    del x\n    x += 1').refs).toEqual(['x']);
     expect(analyze('class C:\n    x = 1\n    for i in range(2):\n        del x\n    x += 1').refs).toEqual(['range', 'x']);
   });
@@ -83,12 +87,17 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     // A with can't swallow a break; finally's own raise doesn't undo what the try leaves bound;
     // `while True` ends only by a break.
     expect(analyze('class C:\n    for i in [1]:\n        with suppress(ValueError):\n            break\n        x += 1').refs).toEqual(['ValueError', 'suppress']);
+    // With several managers, an inner one's exit can raise as the break leaves, for an outer one to swallow.
+    expect(analyze('class C:\n    for i in [1]:\n        with suppress(ValueError), exit_error():\n            break\n        x += 1').refs).toEqual(['ValueError', 'exit_error', 'suppress', 'x']);
     expect(analyze('class C:\n    try:\n        x = 1\n    finally:\n        if abort:\n            del x\n            raise ValueError()\n    x += 1').refs).toEqual(['ValueError', 'abort']);
     expect(analyze('class C:\n    while True:\n        x = 1\n        break\n    else:\n        pass\n    x += 1').refs).toEqual([]);
     // A class body too big to follow is read the safe way: every `x += 1` may read the global.
     // (Built in Python: the source is too long for a command line.)
     const big = py(`runtime.analyze("class C:\\n" + "    if c:\\n        y = 1\\n" * 12000 + "    x = 1\\n    x += 1\\n")`) as { refs: string[] };
     expect(big.refs).toContain('x');
+    // So is one whose walk would keep too many names in its memo, though it takes few steps.
+    const wide = py(`runtime.analyze("class C:\\n" + "".join("    v%d = 0\\n    if flag:\\n        pass\\n" % i for i in range(6000)) + "    x = 1\\n    x += 1\\n")`) as { refs: string[] };
+    expect(wide.refs).toContain('x');
     // Nested finally blocks are walked once each, not once per way in.
     let deep = 'class C:\n';
     for (let i = 0; i < 18; i++) {
