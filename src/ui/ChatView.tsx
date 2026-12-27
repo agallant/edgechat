@@ -264,6 +264,7 @@ export function ChatView() {
           onStop={stop}
           prefill={composeRequest.value}
           onPrefilled={() => (composeRequest.value = undefined)}
+          chatId={convo?.id ?? null}
         />
         <p class="footnote">
           {s.kind === 'ready'

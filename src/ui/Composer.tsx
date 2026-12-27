@@ -16,12 +16,14 @@ interface Props {
   prefill?: { text: string; n: number; start?: number; end?: number };
   /** Called once the prefill is in the box, so it isn't put back next time. */
   onPrefilled?: () => void;
+  /** The chat this box belongs to: switching chats stops a recording and drops its text. */
+  chatId?: string | null;
 }
 
 const phone = isPhone();
 const voice = canRecord();
 
-export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill, onPrefilled }: Props) {
+export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill, onPrefilled, chatId }: Props) {
   const [text, setText] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
   /** What to select once the text is in the box. */
@@ -46,6 +48,10 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   const [seconds, setSeconds] = useState(0);
   const [voiceError, setVoiceError] = useState('');
   const recording = useRef<Recording | null>(null);
+  /** Bumped whenever a recording or its text stops mattering (cancel, chat switch, unmount). */
+  const voiceSeq = useRef(0);
+  /** Set while the microphone is being asked for, so a second tap doesn't open a second one. */
+  const starting = useRef(false);
   useEffect(() => {
     if (listening !== 'recording') return;
     const started = Date.now();
@@ -53,8 +59,23 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     const t = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500);
     return () => clearInterval(t);
   }, [listening]);
-  // Leaving the chat stops the microphone.
-  useEffect(() => () => recording.current?.cancel(), []);
+  /** Stop the microphone and forget any text still coming from it. */
+  const dropVoice = () => {
+    voiceSeq.current++;
+    recording.current?.cancel();
+    recording.current = null;
+    setListening('off');
+  };
+  // Leaving the chat, or switching to another, stops the microphone.
+  useEffect(() => () => dropVoice(), []);
+  const firstChat = useRef(true);
+  useEffect(() => {
+    if (firstChat.current) {
+      firstChat.current = false;
+      return;
+    }
+    dropVoice();
+  }, [chatId]);
 
   const startVoice = async () => {
     setVoiceError('');
@@ -62,8 +83,22 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
       if (!confirm(`Voice input turns speech into text on this device, with a ${SPEECH_MODEL_MB} MB speech model downloaded once. Download it and start?`)) return;
       acceptVoice();
     }
+    if (starting.current || recording.current) return;
+    starting.current = true;
+    const seq = ++voiceSeq.current;
     try {
-      recording.current = await record(() => void stopVoice());
+      const rec = await record(
+        () => void stopVoice(),
+        (err) => {
+          if (recording.current !== rec) return;
+          recording.current = null;
+          setListening('off');
+          setVoiceError(`Recording stopped: ${err instanceof Error ? err.message : 'the microphone failed'}.`);
+        },
+      );
+      // Cancelled, or the chat changed, while the microphone was being asked for.
+      if (seq !== voiceSeq.current) return rec.cancel();
+      recording.current = rec;
       setListening('recording');
     } catch (err) {
       setVoiceError(
@@ -71,6 +106,8 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
           ? 'EdgeChat isn’t allowed to use the microphone. Allow it in the browser’s site settings to speak a message.'
           : 'The microphone couldn’t be started.',
       );
+    } finally {
+      starting.current = false;
     }
   };
 
@@ -78,26 +115,26 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     const rec = recording.current;
     recording.current = null;
     if (!rec) return;
+    const seq = voiceSeq.current;
     setListening('transcribing');
     try {
       const heard = cleanTranscript(await transcribe(await rec.stop(), !!caps.value?.oldSafari));
+      // The chat changed meanwhile: this text belongs to the one that was left.
+      if (seq !== voiceSeq.current) return;
       if (!heard) setVoiceError('Nothing was heard. Try again, a little closer to the microphone.');
       else {
         setText((t) => (t.trim() ? `${t.replace(/\s+$/, '')} ${heard}` : heard));
         ref.current?.focus();
       }
     } catch (err) {
-      setVoiceError(err instanceof Error ? `Speech couldn’t be turned into text: ${err.message}` : 'Speech couldn’t be turned into text.');
+      if (seq === voiceSeq.current)
+        setVoiceError(err instanceof Error ? `Speech couldn’t be turned into text: ${err.message}` : 'Speech couldn’t be turned into text.');
     } finally {
-      setListening('off');
+      if (seq === voiceSeq.current) setListening('off');
     }
   };
 
-  const cancelVoice = () => {
-    recording.current?.cancel();
-    recording.current = null;
-    setListening('off');
-  };
+  const cancelVoice = dropVoice;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -248,12 +285,13 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
           )}
         </p>
       )}
-      {voice && !busy && listening === 'recording' && (
+      {voice && listening === 'recording' && (
         <button type="button" class="icon-btn voice-cancel" onClick={cancelVoice} aria-label="Cancel recording">
           <CloseIcon size={18} />
         </button>
       )}
-      {voice && !busy && (
+      {/* While a reply runs, a recording already going keeps its controls; a new one waits. */}
+      {voice && (!busy || listening === 'recording') && (
         <button
           type="button"
           class={`icon-btn voice-btn${listening === 'recording' ? ' recording' : ''}`}

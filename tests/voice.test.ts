@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { canRecord, cleanTranscript } from '../src/voice/speech';
 
 describe('voice input', () => {
@@ -11,5 +11,25 @@ describe('voice input', () => {
   it('is offered only where the browser can record', () => {
     // No microphone API in the test environment.
     expect(canRecord()).toBe(false);
+  });
+
+  it('starts even when storage is blocked, asking again for the download', async () => {
+    vi.resetModules();
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new DOMException('denied', 'SecurityError');
+      },
+      setItem: () => {
+        throw new DOMException('denied', 'SecurityError');
+      },
+    });
+    try {
+      const speech = await import('../src/voice/speech');
+      expect(speech.voiceAccepted.value).toBe(false);
+      speech.acceptVoice();
+      expect(speech.voiceAccepted.value).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

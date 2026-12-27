@@ -16,7 +16,15 @@ export function canRecord(): boolean {
 
 const OK_KEY = 'edgechat:voice-ok';
 /** Whether the person has agreed to the one-time model download. */
-export const voiceAccepted = signal(typeof localStorage !== 'undefined' && localStorage.getItem(OK_KEY) === '1');
+export const voiceAccepted = signal(readAccepted());
+function readAccepted(): boolean {
+  // Storage can throw when it's blocked; that must not stop the app from starting.
+  try {
+    return localStorage.getItem(OK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 export function acceptVoice(): void {
   voiceAccepted.value = true;
   try {
@@ -33,16 +41,36 @@ export interface Recording {
   cancel(): void;
 }
 
-/** Start recording from the microphone. Rejects if the person says no or there's none. */
-export async function record(onAutoStop: () => void): Promise<Recording> {
+/**
+ * Start recording from the microphone. Rejects if the person says no or there's none. If the
+ * recorder fails later, the microphone is released and `onError` says why.
+ */
+export async function record(onAutoStop: () => void, onError: (err: unknown) => void): Promise<Recording> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-  const recorder = new MediaRecorder(stream);
+  const release = () => stream.getTracks().forEach((t) => t.stop());
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(stream);
+  } catch (err) {
+    release();
+    throw err;
+  }
   const chunks: Blob[] = [];
   recorder.addEventListener('dataavailable', (e) => e.data.size && chunks.push(e.data));
   const ended = new Promise<void>((resolve) => recorder.addEventListener('stop', () => resolve(), { once: true }));
-  recorder.start();
-  const release = () => stream.getTracks().forEach((t) => t.stop());
+  try {
+    recorder.start();
+  } catch (err) {
+    release();
+    throw err;
+  }
   const limit = setTimeout(onAutoStop, MAX_SECONDS * 1000);
+  // Error events come later, never during start(), so listening from here misses none.
+  recorder.addEventListener('error', (e) => {
+    clearTimeout(limit);
+    release();
+    onError((e as Event & { error?: unknown }).error ?? e);
+  });
   const finish = async () => {
     clearTimeout(limit);
     if (recorder.state !== 'inactive') recorder.stop();
