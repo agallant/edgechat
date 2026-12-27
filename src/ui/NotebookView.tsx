@@ -271,6 +271,8 @@ export function NotebookView({ id }: { id: string }) {
     const cell = cells.find((c) => c.id === id);
     if (!cell) return;
     const others = cells.filter((c) => c.id !== id);
+    // The other cells as the request reads them: Accept checks they're still the same.
+    const snapshot = otherCode(id);
     const token = ++helpSeq.current;
     const mine = () => helpSeq.current === token;
     setHelp({ id, kind: 'working' });
@@ -286,7 +288,7 @@ export function NotebookView({ id }: { id: string }) {
         if (r.kind === 'none') return { id, kind: 'note', text: `No good suggestion this time${r.reason ? ` (${r.reason})` : ''}. Try again, or say more in a comment.` };
         const now = current.current?.cells.find((c) => c.id === id)?.code;
         return now === cell.code
-          ? { id, kind: 'preview', code: r.code, from: cell.code, others: otherCode(id) }
+          ? { id, kind: 'preview', code: r.code, from: cell.code, others: snapshot }
           : { id, kind: 'note', text: 'The cell changed while the code was being written. Ask again.' };
       });
     } catch (err) {
