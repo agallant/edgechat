@@ -1,0 +1,232 @@
+/**
+ * Notebook help: the loaded model writes Python for a cell from what the cell says it should do
+ * (a comment, perhaps with some code). As with writing help, the result is a preview the person
+ * accepts; nothing runs until they run the cell. The request follows marimo's rules, so a
+ * suggestion doesn't define a name another cell already defines.
+ */
+import type { ChatTurn } from '../llm/protocol';
+
+export interface CodeRequest {
+  turns: ChatTurn[];
+  maxNewTokens: number;
+  temperature: number;
+}
+
+/** What the other cells offer: names defined there, with the cell that defines them. */
+export interface NotebookContext {
+  /** The cell's text: a comment saying what it should do, and any code so far. */
+  cell: string;
+  /** Names the other cells define. */
+  defined: string[];
+  /** The other cells' code, in order, for context (cut to fit). */
+  others: string[];
+}
+
+export const CODE_RULES =
+  'Reply with Python code only, no explanations and no Markdown fences. Use only the standard library. ' +
+  'Keep it short. End the cell with an expression to show its result when there is one.';
+
+/** A cell asking for help: one with something written in it. */
+export function canSuggest(cell: string): boolean {
+  return cell.trim().length >= 4;
+}
+
+/**
+ * The request for a cell's code, or null when the cell itself doesn't fit: the reply replaces the
+ * whole cell, so the model must see all of it. Other cells are context, cut to the room left.
+ */
+export function codeRequest(ctx: NotebookContext, promptChars: number, system = '', narrow = false): CodeRequest | null {
+  const head = system.trim() ? `${system.trim()}\n\n${CODE_RULES}` : CODE_RULES;
+  const room = Math.max(200, promptChars - head.length - 600);
+  const names = ctx.defined.length ? ctx.defined.slice(0, 40).join(', ') : '';
+  const cell = ctx.cell.trim();
+  if (cell.length > room) return null;
+  // The cells right before matter most: keep the latest that fit.
+  let others = '';
+  const space = Math.min(room / 2, room - cell.length);
+  for (let i = ctx.others.length - 1; i >= 0; i--) {
+    const block = `${ctx.others[i]!.trim()}\n\n`;
+    if (!block.trim() || others.length + block.length > space) continue;
+    others = block + others;
+  }
+  const ask =
+    (others ? `Other cells of the notebook:\n<<<\n${others.trim()}\n>>>\n\n` : '') +
+    (names
+      ? `These names are already defined by other cells. Use them as they are, and don't assign, import or define any of them again: ${names}.\n\n`
+      : '') +
+    `Write the code for this cell. It says what it should do:\n<<<\n${cell}\n>>>\n\n` +
+    `Reply with the whole cell${narrow ? ', in at most 10 lines' : ''}: keep its comments, then the code.`;
+  return {
+    turns: [
+      { role: 'system', content: head },
+      { role: 'user', content: ask },
+    ],
+    maxNewTokens: narrow ? 200 : 400,
+    temperature: 0.2,
+  };
+}
+
+const LEAK = /<\|[a-z_]+\|>|<\/?s>|\[\/?INST\]|^(?:assistant|user|system)\s*:/im;
+
+/** Reasoning, a preamble, Markdown fences or a sign-off taken off a reply, leaving the code. */
+export function cleanCode(raw: string): string {
+  // Reasoning comes first, before any code; tags later on may be in the code's own strings.
+  let t = raw.replace(/\r\n?/g, '\n').replace(/^\s*<think>[\s\S]*?(?:<\/think>|$)/, '');
+  // The first fenced block, when there is one: models often explain around it. It closes on a
+  // line of its own, of the same character and at least as long as the opening.
+  // A fence inside the code's own strings (an unfenced reply) isn't one.
+  const masked = maskStrings(t);
+  const opens = /(?:^|\n)(([`~])\2{2,})[ \t]*(?:python|py|python3)?[ \t]*\n([\s\S]*?)(?:\n\1\2*[ \t]*(?=\n|$)|$)/gi;
+  let fence: RegExpExecArray | null = null;
+  for (let m = opens.exec(t); m; m = opens.exec(t)) {
+    const at = m.index + (m[0].startsWith('\n') ? 1 : 0);
+    if (masked[at] === t[at]) {
+      fence = m;
+      break;
+    }
+    opens.lastIndex = at + 1;
+  }
+  if (fence?.[3] !== undefined) t = fence[3];
+  else t = t.trim().replace(/^(?:sure|certainly|of course|here(?:'s| is)|below is)[^\n]*:\s*\n+/i, '');
+  return t.replace(/^\s*\n/, '').trimEnd();
+}
+
+export type CodeCheck = { ok: true; code: string } | { ok: false; reason: string };
+
+/**
+ * Whether a cleaned reply can be offered: some code, not too long, no chat-template text, valid
+ * Python (`analysis`, from Python's own parser, when Python is running), and no name another
+ * cell defines (read with `roughDefs` when Python isn't running).
+ */
+export function checkCode(code: string, defined: string[], analysis?: { defs: string[]; error?: string }): CodeCheck {
+  const fail = (reason: string): CodeCheck => ({ ok: false, reason });
+  if (!code.trim() || !/^\s*[^#\s]/m.test(code)) return fail('no code');
+  if (code.length > 4000 || code.split('\n').length > 80) return fail('too long');
+  if (LEAK.test(code)) return fail('prompt text in reply');
+  if (analysis?.error) return fail(analysis.error);
+  const clash = (analysis?.defs ?? roughDefs(code)).filter((d) => defined.includes(d));
+  if (clash.length) return fail(`redefines ${clash.join(', ')}`);
+  return { ok: true, code };
+}
+
+/** The reply as the cell's new text: any of the person's own comments the model dropped go back on top. */
+export function mergeWithCell(cell: string, code: string): string {
+  const comments = cell
+    .split('\n')
+    .filter((l) => /^\s*#/.test(l))
+    .map((l) => l.trim());
+  const lines = new Set(code.split('\n').map((l) => l.trim()));
+  const missing = comments.filter((c) => !lines.has(c));
+  return missing.length ? `${missing.join('\n')}\n${code}` : code;
+}
+
+/**
+ * The names a cell defines at its top level, read without Python (which may not be running):
+ * assignments, def, class, import and for targets. Python's analysis is exact; this only steers
+ * the model away from names that are taken.
+ */
+export function roughDefs(code: string): string[] {
+  const out = new Set<string>();
+  // Text inside strings isn't code: `report = """\nn = 20\n"""` defines only `report`.
+  // Blocks under `if`, `for`, `with` and `try` still bind module names; a def or class body doesn't.
+  const scopes: number[] = [];
+  for (const { indent, text: line } of statements(maskStrings(code))) {
+    while (scopes.length && indent <= scopes[scopes.length - 1]!) scopes.pop();
+    if (scopes.length) continue;
+    if (/^(?:async\s+)?(?:def|class)\b/.test(line)) scopes.push(indent);
+    let m = /^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/.exec(line);
+    if (m) out.add(m[1]!);
+    m = /^import\s+(.+)$/.exec(line);
+    if (m) for (const part of m[1]!.split(',')) out.add((/\bas\s+(\w+)/.exec(part)?.[1] ?? part.trim().split('.')[0]!).trim());
+    m = /^from\s+\S+\s+import\s+\(?([^)#]+)/.exec(line);
+    if (m) for (const part of m[1]!.split(',')) out.add((/\bas\s+(\w+)/.exec(part)?.[1] ?? part.trim()).trim());
+    m = /^for\s+(.+?)\s+in\s/.exec(line);
+    if (m) for (const n of m[1]!.split(/[\s,()]+/)) if (n) out.add(n);
+    m = /^((?:[A-Za-z_]\w*\s*,\s*)*[A-Za-z_]\w*)\s*(?:[-+*/%&|^@]|\/\/|\*\*|>>|<<)?=(?!=)/.exec(line);
+    if (m) {
+      for (const n of m[1]!.split(',')) out.add(n.trim());
+      // Chained: `a = b = 1` defines both.
+      let rest = line.slice(m[0].length);
+      for (let c = TARGET.exec(rest); c; c = TARGET.exec(rest)) {
+        for (const n of c[1]!.split(',')) out.add(n.trim());
+        rest = rest.slice(c[0].length);
+      }
+    }
+    // Annotated: `x: int = 1` (and `x: int`), but not `else:` and the like.
+    m = /^([A-Za-z_]\w*)\s*:(?!=)/.exec(line);
+    if (m && !KEYWORDS.has(m[1]!)) out.add(m[1]!);
+  }
+  return [...out].filter((n) => /^[A-Za-z_]\w*$/.test(n) && !n.startsWith('_'));
+}
+
+/**
+ * The code's logical statements, with the indentation of their first line: a line inside open
+ * brackets, or after a trailing backslash, joins the one before it. So `sorted(data,\n
+ * reverse=True)` is one statement that binds nothing new, and `a = \\\nb = 1` binds both names.
+ * Expects code whose strings are masked; comments are dropped.
+ */
+function statements(masked: string): { indent: number; text: string }[] {
+  const out: { indent: number; text: string }[] = [];
+  let depth = 0;
+  let joined = false;
+  for (const raw of masked.split('\n')) {
+    const live = raw.split('#')[0]!;
+    const continued = (depth > 0 || joined) && out.length > 0;
+    for (const ch of live) depth = Math.max(0, depth + ('([{'.includes(ch) ? 1 : ')]}'.includes(ch) ? -1 : 0));
+    joined = /\\\s*$/.test(live);
+    const text = live.replace(/\\\s*$/, ' ');
+    if (continued) out[out.length - 1]!.text += ` ${text.trim()}`;
+    else if (text.trim()) out.push({ indent: text.length - text.trimStart().length, text: text.trim() });
+  }
+  return out;
+}
+
+const TARGET = /^\s*((?:[A-Za-z_]\w*\s*,\s*)*[A-Za-z_]\w*)\s*=(?!=)/;
+// Hard keywords only: `match` and `case` are soft, so `match: int = 1` defines `match`.
+const KEYWORDS = new Set(['else', 'try', 'finally', 'lambda', 'except', 'with', 'while', 'if', 'elif', 'for']);
+
+/**
+ * The code with what's inside its string literals blanked out (newlines kept, so lines still line
+ * up), and comments left alone. A close reading, not Python's tokenizer: enough to tell code from
+ * text that only looks like it.
+ */
+export function maskStrings(code: string): string {
+  let out = '';
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i]!;
+    if (ch === '#') {
+      const end = code.indexOf('\n', i);
+      const stop = end < 0 ? code.length : end;
+      out += code.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (ch !== '"' && ch !== "'") {
+      out += ch;
+      i++;
+      continue;
+    }
+    const triple = code.startsWith(ch.repeat(3), i);
+    const quote = triple ? ch.repeat(3) : ch;
+    out += quote;
+    i += quote.length;
+    while (i < code.length) {
+      if (code[i] === '\\') {
+        out += code[i + 1] === '\n' ? ' \n' : '  ';
+        i += 2;
+        continue;
+      }
+      if (code.startsWith(quote, i)) {
+        out += quote;
+        i += quote.length;
+        break;
+      }
+      // A one-line string ends at the line's end even when it isn't closed.
+      if (code[i] === '\n' && !triple) break;
+      out += code[i] === '\n' ? '\n' : ' ';
+      i++;
+    }
+  }
+  return out.slice(0, code.length);
+}

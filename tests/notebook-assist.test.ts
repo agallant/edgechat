@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { canSuggest, checkCode, cleanCode, codeRequest, mergeWithCell, roughDefs } from '../src/notebook/assist';
+import { renderSystemPrompt, DEFAULT_SYSTEM_PROMPT } from '../src/chat/system-prompt';
+
+describe('notebook help', () => {
+  it('asks for the cell with the names other cells define, newest cells first when cut', () => {
+    const req = codeRequest({ cell: '# squares of 1..10', defined: ['n', 'data'], others: ['n = 10', 'data = [1, 2]'] }, 4000)!;
+    expect(req.turns[0]!.content).toMatch(/Python code only/);
+    const ask = req.turns[1]!.content;
+    expect(ask).toMatch(/don't assign, import or define any of them again: n, data/);
+    expect(ask).toMatch(/n = 10\n\ndata = \[1, 2\]/);
+    expect(ask).toMatch(/# squares of 1\.\.10/);
+    const tight = codeRequest({ cell: '# x', defined: [], others: ['a = 1'.repeat(200), 'b = 2'] }, 300)!;
+    expect(tight.turns[1]!.content).toMatch(/b = 2/);
+    expect(tight.turns[1]!.content).not.toMatch(/a = 1a = 1/);
+    expect(canSuggest('  ')).toBe(false);
+    // The whole cell or nothing: the reply replaces all of it.
+    const long = `# total\n${'x = 1\n'.repeat(200)}`;
+    expect(codeRequest({ cell: long, defined: [], others: [] }, 600)).toBeNull();
+    const fits = codeRequest({ cell: long, defined: [], others: ['a = 1'.repeat(400)] }, 3000)!;
+    expect(fits.turns[1]!.content).toContain(long.trim());
+    expect(fits.turns[1]!.content).not.toContain('a = 1');
+  });
+
+  it('takes the code out of a chatty reply', () => {
+    expect(cleanCode('Sure! Here is the code:\n```python\nx = [i * i for i in range(1, 11)]\nx\n```\nThis makes a list.')).toBe(
+      'x = [i * i for i in range(1, 11)]\nx',
+    );
+    expect(cleanCode('<think>hmm</think>\nHere is the code:\ntotal = sum(data)\ntotal')).toBe('total = sum(data)\ntotal');
+    expect(cleanCode('html = "<think>literal</think>"\nhtml')).toBe('html = "<think>literal</think>"\nhtml');
+    // A closing fence is a line of its own, at least as long as the opening one.
+    expect(cleanCode('```python\ndoc = """\n```example\n"""\ndoc\n```')).toBe('doc = """\n```example\n"""\ndoc');
+    // A fence inside an unfenced reply's string is part of the code.
+    const doc = 'doc = """\n```python\nx = 1\n```\n"""\ndoc';
+    expect(cleanCode(doc)).toBe(doc);
+    expect(cleanCode("Here's the code:\n```python\nx = 1\n```")).toBe('x = 1');
+    expect(cleanCode('````python\ns = """\n```\n"""\n````')).toBe('s = """\n```\n"""');
+  });
+
+  it('checks the code: something to run, valid, and no name taken by another cell', () => {
+    expect(checkCode('# only a comment', [])).toEqual({ ok: false, reason: 'no code' });
+    expect(checkCode('x = 1', ['x'], { defs: ['x'] })).toEqual({ ok: false, reason: 'redefines x' });
+    expect(checkCode('x = (', [], { defs: [], error: 'SyntaxError: x' })).toEqual({ ok: false, reason: 'SyntaxError: x' });
+    expect(checkCode('y = n * 2\ny', ['n'], { defs: ['y'] })).toEqual({ ok: true, code: 'y = n * 2\ny' });
+    expect(checkCode('<|im_start|>assistant\nx = 1', []).ok).toBe(false);
+    // Without Python, a close reading of the names still catches a clash.
+    expect(checkCode('n = 20', ['n'])).toEqual({ ok: false, reason: 'redefines n' });
+  });
+
+  it('keeps the person’s comments when the model drops them', () => {
+    expect(mergeWithCell('# squares\n', 'sq = [1, 4]')).toBe('# squares\nsq = [1, 4]');
+    expect(mergeWithCell('# squares', '# squares\nsq = [1, 4]')).toBe('# squares\nsq = [1, 4]');
+    expect(mergeWithCell('x = ', 'x = 1')).toBe('x = 1');
+    expect(mergeWithCell('# first\n# second', '# first\nx = 1')).toBe('# second\n# first\nx = 1');
+    expect(mergeWithCell('# first', '# first example\nx = 1')).toBe('# first\n# first example\nx = 1');
+  });
+
+  it('reads the names a cell defines without Python', () => {
+    expect(roughDefs('report = """\nn = 20\n"""\nreport')).toEqual(['report']);
+    expect(roughDefs("s = 'y = 1'  # z = 2\nt = \"it's\"")).toEqual(['s', 't']);
+    expect(roughDefs('x: int = 1\na = b = 1\nc = d == 1\nif x:\n    pass\nelse:\n    pass')).toEqual(['x', 'a', 'b', 'c']);
+    expect(checkCode('b = 2', ['b'])).toEqual({ ok: false, reason: 'redefines b' });
+    // Module-level blocks bind names; function and class bodies don't.
+    expect(roughDefs('if x:\n    total = 1\n    for k in y:\n        seen = k\nelse:\n    pass')).toEqual(['total', 'k', 'seen']);
+    expect(roughDefs('if x:\n    def f():\n        inner = 1\n    after = 2\nclass C:\n    attr = 1\nlast = 3')).toEqual(['f', 'after', 'C', 'last']);
+    expect(roughDefs('match: int = 1\ncase = 2')).toEqual(['match', 'case']);
+    // Continuation lines bind nothing, in a suggestion or in another cell.
+    const call = 'result = sorted(data,\n    reverse=True)\nif x:\n    total = f(a,\n              key=1)\nlong = 1 + \\\n    other = 2';
+    expect(roughDefs(call)).toEqual(['result', 'total', 'long']);
+    expect(roughDefs('a = \\\nb = 1')).toEqual(['a', 'b']);
+    expect(checkCode('a = \\\nb = 1', ['b'])).toEqual({ ok: false, reason: 'redefines b' });
+    expect(checkCode('result = sorted(data,\n    reverse=True)\nresult', ['reverse'])).toEqual({ ok: true, code: 'result = sorted(data,\n    reverse=True)\nresult' });
+    expect(
+      roughDefs('import math, numpy as np\nfrom os import path, sep as s\nx, y = 1, 2\ntotal += 1\ndef f():\n    inner = 1\nclass C: pass\nfor i, j in z:\n    pass\n_private = 1\nif x == 1: pass'),
+    ).toEqual(['math', 'np', 'path', 's', 'x', 'y', 'total', 'f', 'C', 'i', 'j']);
+  });
+
+  it('tells the model it is writing notebook Python', () => {
+    const env = { task: 'notebook' as const, tools: {} as never, date: new Date(2026, 0, 1) };
+    expect(renderSystemPrompt('{task}', env)).toMatch(/Python in a notebook/);
+    expect(renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env)).not.toMatch(/Wikipedia/);
+  });
+});
