@@ -28,13 +28,46 @@ def _walk_free(table, local, out):
         _walk_free(child, local, out)
 
 
+def _assigned(node):
+    """The names a statement in a class body binds in the class's namespace."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {node.name}
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return {(a.asname or a.name).split(".")[0] for a in node.names}
+    targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
+    return {n.id for t in targets if t is not None for n in ast.walk(t) if isinstance(n, ast.Name)}
+
+
+def _own_globals(scope):
+    """The names a function declares `global` in its own body, not in functions nested in it."""
+    found, todo = set(), list(ast.iter_child_nodes(scope))
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Global):
+            found.update(node.names)
+        elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            todo.extend(ast.iter_child_nodes(node))
+    return found
+
+
 def _aug_targets(nodes, out, declared=None):
-    """Names that `x += 1` updates as globals: at the top level of a cell, or inside a function
-    that declares them `global`. Anywhere else the name is the function's or class's own."""
+    """Names that `x += 1` reads as globals: at the top level of a cell; in a function, those it
+    declares `global`; in a class body, those the class hasn't bound yet (Python then reads the
+    global). Anywhere else the name is the function's own."""
     for node in nodes:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            inner = {n for g in ast.walk(node) if isinstance(g, ast.Global) for n in g.names}
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            inner = _own_globals(node)
             _aug_targets(ast.iter_child_nodes(node), out, inner)
+            continue
+        if isinstance(node, ast.ClassDef):
+            bound = set()
+            for stmt in node.body:
+                if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id not in bound:
+                    out.add(stmt.target.id)
+                    bound.add(stmt.target.id)
+                else:
+                    _aug_targets([stmt], out, set())
+                bound |= _assigned(stmt)
             continue
         if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
             if declared is None or node.target.id in declared:
@@ -154,13 +187,17 @@ def parse_marimo(source):
         while start > node.lineno and (not lines[start - 1].strip() or lines[start - 1].strip().startswith("#")):
             start -= 1
         # It ends before the closing return, so comments between statements and after the last stay.
+        # A return sharing a line with statements before it (`x = 1; return (x,)`) is cut off alone.
         end = ret.lineno - 1 if ret is not None else node.end_lineno
+        tail = []
+        if ret is not None and lines[ret.lineno - 1][: ret.col_offset].strip():
+            tail = [lines[ret.lineno - 1][: ret.col_offset].rstrip().rstrip(";").rstrip()]
         width = first.col_offset
         kept = list(range(start, end))
         # A lone `pass` only fills an empty cell: drop it, and keep any comments.
         if len(body) == 1 and isinstance(body[0], ast.Pass):
             kept = [i for i in kept if i != body[0].lineno - 1]
-        text = "\n".join(_strip_indent([lines[i] for i in kept], width))
+        text = "\n".join(_strip_indent([lines[i] for i in kept] + tail, width))
         cells.append(text.strip("\n").rstrip())
     if not cells:
         return json.dumps({"error": "No marimo cells (@app.cell) were found in this file."})

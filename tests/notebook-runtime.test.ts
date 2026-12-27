@@ -17,12 +17,20 @@ describe('notebook runtime: the names a cell defines and reads', () => {
   it('leaves out names an enclosing function binds', () => {
     expect(analyze('def f(x):\n    def g():\n        return x\n    return g()')).toEqual({ defs: ['f'], refs: [] });
     expect(analyze('def f(x):\n    x += 1\n    return x')).toEqual({ defs: ['f'], refs: [] });
+    // A `global` in a nested function is that function's, not the outer one's.
+    expect(analyze('def f(x):\n    x += 1\n    def g():\n        global x\n    return x')).toEqual({ defs: ['f'], refs: [] });
   });
 
   it('counts `x += 1` as a read at the top level, and in a function that declares x global', () => {
     expect(analyze('x += 1').refs).toEqual(['x']);
     expect(analyze('def h():\n    global z\n    z += 1').refs).toEqual(['z']);
     expect(analyze('def h():\n    return y').refs).toEqual(['y']);
+  });
+
+  it('counts `x += 1` in a class body as a read of the global x, until the class binds x itself', () => {
+    expect(analyze('class C:\n    x += 1\nC.x').refs).toEqual(['x']);
+    expect(analyze('class D:\n    k = 1\n    k += 1').refs).toEqual([]);
+    expect(analyze('class E:\n    def m(self):\n        q += 1').refs).toEqual([]);
   });
 
   it('keeps builtin names, so a cell that defines `sum` is the one the others read', () => {
@@ -37,6 +45,11 @@ describe('notebook runtime: reading a marimo file', () => {
   it('keeps a decorator on the first statement, and comments anywhere in the cell', () => {
     const src = cell('    # lead\n\n    @dataclass\n    class Point:\n        x: int\n    value = 1\n    # Explain the value.\n    return (value,)');
     expect(marimo(src)).toEqual(['# lead\n\n@dataclass\nclass Point:\n    x: int\nvalue = 1\n# Explain the value.']);
+  });
+
+  it('keeps statements that share a line with the closing return', () => {
+    expect(marimo(cell('    value = 1; return (value,)'))).toEqual(['value = 1']);
+    expect(marimo(cell('    a = 1\n    b = 2; c = 3; return (a,)'))).toEqual(['a = 1\nb = 2; c = 3']);
   });
 
   it('keeps the comments of a cell that is only `pass`', () => {
