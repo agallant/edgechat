@@ -244,7 +244,9 @@ export function NotebookView({ id }: { id: string }) {
     const deleted = current.current.cells.find((c) => c.id === cellId);
     const known = names.current.get(cellId);
     const gone = new Set([...(published.current.get(cellId) ?? []), ...(known?.error ? [] : (known?.defs ?? []))]);
-    const unknown = !known && !!deleted?.code.trim();
+    // A cell that has run (it has an output, even an empty one) may have defined names with code
+    // it no longer shows; one that never ran and holds no code defined nothing.
+    const unknown = !known && !!(deleted?.code.trim() || deleted?.result);
     const stale = (c: NotebookCell) => unknown || (names.current.get(c.id)?.refs ?? []).some((r) => gone.has(r));
     const cells = current.current.cells.filter((c) => c.id !== cellId).map((c) => (c.result && stale(c) ? { ...c, result: undefined } : c));
     forgetNames([...gone]);
