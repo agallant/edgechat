@@ -6,8 +6,8 @@
  * in place (that needs SharedArrayBuffer, which GitHub Pages can't enable), so Stop ends this worker.
  */
 import type { PyodideAPI } from 'pyodide';
-import { packageNames, packagesFailed } from './packages';
-import type { PyEvent, PyRequest } from './protocol';
+import { packageNames, packagesFailed, withDownloadError } from './packages';
+import type { CellResult, PyEvent, PyRequest } from './protocol';
 import runtimeSource from './runtime.py?raw';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -48,18 +48,20 @@ async function handle(req: PyRequest): Promise<void> {
       if (out.error) throw new Error(out.error);
       post({ type: 'parsed', id: req.id, cells: out.cells ?? [] });
     } else {
-      await loadImports(req.code);
-      const result = JSON.parse(call('run_cell', req.code, JSON.stringify(req.refs), JSON.stringify(req.defs)));
-      post({ type: 'ran', id: req.id, result });
+      // A failed download doesn't stop the cell: an import inside `try` may have a fallback. The
+      // reason is shown only if the cell then fails on a missing module.
+      const failed = await loadImports(req.code);
+      const result = JSON.parse(call('run_cell', req.code, JSON.stringify(req.refs), JSON.stringify(req.defs))) as CellResult;
+      post({ type: 'ran', id: req.id, result: failed ? withDownloadError(result, failed) : result });
     }
   } catch (err) {
     post({ type: 'failed', id: req.id, message: err instanceof Error ? err.message : String(err) });
   }
 }
 
-/** Download the packages `code` imports that Pyodide has but hasn't loaded yet. */
-async function loadImports(code: string): Promise<void> {
-  if (!py) return;
+/** Download the packages `code` imports that Pyodide has but hasn't loaded yet; says why if that failed. */
+async function loadImports(code: string): Promise<string | null> {
+  if (!py) return null;
   const errors: string[] = [];
   let names: string[] = [];
   try {
@@ -78,7 +80,7 @@ async function loadImports(code: string): Promise<void> {
   } finally {
     if (names.length) post({ type: 'packages', names: [] });
   }
-  if (errors.length) throw new Error(packagesFailed(names, errors, navigator.onLine));
+  return errors.length ? packagesFailed(names, errors, navigator.onLine) : null;
 }
 
 let started: Promise<void> | null = null;

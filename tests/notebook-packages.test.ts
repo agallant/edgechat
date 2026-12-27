@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { packageBaseUrl, packageNames, packagesFailed, packagesStatus } from '../src/notebook/packages';
+import { packageBaseUrl, packageNames, packagesFailed, packagesStatus, withDownloadError } from '../src/notebook/packages';
 
 describe('notebook packages', () => {
   it('points at the CDN folder for this Pyodide version', () => {
@@ -18,5 +18,18 @@ describe('notebook packages', () => {
     expect(packagesFailed(['numpy'], ['Failed to fetch'], true)).toBe('Couldn’t download numpy from Pyodide’s package server. Failed to fetch');
     expect(packagesFailed([], [], false)).toMatch(/^Couldn’t download the packages this cell imports/);
     expect(packagesStatus(['numpy', 'pandas'])).toBe('Downloading numpy, pandas (the first time only)…');
+    // A heading and its cause are both kept, once each.
+    expect(packagesFailed(['numpy'], ['Failed to load numpy', 'HTTP 503', 'HTTP 503'], true)).toBe(
+      'Couldn’t download numpy from Pyodide’s package server. Failed to load numpy HTTP 503',
+    );
+  });
+
+  it('runs the cell anyway, and explains a missing module by the failed download', () => {
+    const ok = { stdout: 'fallback', output: null, error: null };
+    expect(withDownloadError(ok, 'offline')).toBe(ok);
+    const other = { stdout: '', output: null, error: 'ZeroDivisionError: division by zero' };
+    expect(withDownloadError(other, 'offline')).toBe(other);
+    const missing = { stdout: '', output: null, error: "ModuleNotFoundError: No module named 'numpy'" };
+    expect(withDownloadError(missing, 'offline').error).toBe("offline\n\nModuleNotFoundError: No module named 'numpy'");
   });
 });

@@ -104,8 +104,10 @@ export function checkCode(code: string, defined: string[], analysis?: { defs: st
   if (code.length > 4000 || code.split('\n').length > 80) return fail('too long');
   if (LEAK.test(code)) return fail('prompt text in reply');
   if (analysis?.error) return fail(analysis.error);
-  // Without Python's parser, at least catch a reply cut off inside brackets.
-  if (!analysis && bracketDepth(maskStrings(code)) > 0) return fail('unclosed bracket');
+  // Without Python's parser, at least catch a reply cut off inside brackets. An f-string (or
+  // t-string) can hold code and nested quotes in its braces, which masking can't follow, so code
+  // with one is left to Python's own check on Run rather than risk rejecting valid code.
+  if (!analysis && !FORMAT_STRING.test(code) && bracketDepth(maskStrings(code)) > 0) return fail('unclosed bracket');
   const clash = (analysis?.defs ?? roughDefs(code)).filter((d) => defined.includes(d));
   if (clash.length) return fail(`redefines ${clash.join(', ')}`);
   return { ok: true, code };
@@ -167,6 +169,9 @@ export function roughDefs(code: string): string[] {
  * reverse=True)` is one statement that binds nothing new, and `a = \\\nb = 1` binds both names.
  * Expects code whose strings are masked; comments are dropped.
  */
+/** A string prefix that makes it an f-string or t-string: `f'`, `rf"`, `T'` and so on. */
+const FORMAT_STRING = /(?<![\w])(?:[rR]?[fFtT]|[fFtT][rR])['"]/;
+
 /** How many brackets are still open at the end of string-masked code; comments don't count. */
 function bracketDepth(masked: string): number {
   let depth = 0;

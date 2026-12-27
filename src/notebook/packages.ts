@@ -21,7 +21,15 @@ export function packagesFailed(names: string[], errors: string[], online: boolea
   if (!online) {
     return `Couldn’t download ${what}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`;
   }
-  return `Couldn’t download ${what} from Pyodide’s package server. ${errors[0] ?? ''}`.trim();
+  // Pyodide can report a heading and then its cause: keep each distinct message.
+  const why = [...new Set(errors.map((e) => e.trim()).filter(Boolean))].join(' ');
+  return `Couldn’t download ${what} from Pyodide’s package server. ${why}`.trim();
+}
+
+/** A cell's result after its packages failed to download: the reason goes first if a module is missing. */
+export function withDownloadError<T extends { error: string | null }>(result: T, reason: string): T {
+  if (!result.error || !/\b(?:ModuleNotFoundError|ImportError)\b/.test(result.error)) return result;
+  return { ...result, error: `${reason}\n\n${result.error}` };
 }
 
 /** Status for a cell whose packages are downloading. */

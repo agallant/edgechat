@@ -72,6 +72,11 @@ describe('notebook help', () => {
     expect(checkCode('x = foo(\ny = 1', [])).toEqual({ ok: false, reason: 'unclosed bracket' });
     expect(checkCode('x = "(" # (\ny = 1', [])).toEqual({ ok: true, code: 'x = "(" # (\ny = 1' });
     expect(checkCode('x = foo(', [], { defs: ['x'] }).ok).toBe(true);
+    // f-strings can nest quotes in their braces, so they're left to Python's check on Run.
+    expect(checkCode('x = f"{data["("]}"', []).ok).toBe(true);
+    expect(checkCode("x = rf'{a}('", []).ok).toBe(true);
+    expect(checkCode('x = elf("(")\ny = 1', []).ok).toBe(true);
+    expect(checkCode('x = elf("(")\ny = g(', [])).toEqual({ ok: false, reason: 'unclosed bracket' });
     expect(checkCode('a = \\\nb = 1', ['b'])).toEqual({ ok: false, reason: 'redefines b' });
     expect(checkCode('result = sorted(data,\n    reverse=True)\nresult', ['reverse'])).toEqual({ ok: true, code: 'result = sorted(data,\n    reverse=True)\nresult' });
     expect(
