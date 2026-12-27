@@ -1,6 +1,6 @@
-const e=e=>self.postMessage(e);let t=null,n=null;async function r(r){try{let{loadPyodide:i}=await import(
+function e(e){let t=/^Loading (.+)$/.exec(e.trim());return t?.[1]?t[1].split(/,\s*|\s+and\s+/).map(e=>e.trim()).filter(e=>/^[\w.-]+$/.test(e)):[]}function t(e,t,n){let r=e.length?e.join(`, `):`the packages this cell imports`;return n?`Couldn’t download ${r} from Pyodide’s package server. ${[...new Set(t.map(e=>e.trim()).filter(Boolean))].join(` `)}`.trim():`Couldn’t download ${r}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`}function n(e,t){return!e.error||!e.importError?e:{...e,error:`${t}\n\n${e.error}`}}const r=e=>self.postMessage(e);let i=null,a=null;async function o(e,t){try{let{loadPyodide:n}=await import(
 /* @vite-ignore */
-`${r}pyodide.mjs`);t=await i({indexURL:r,stdout:()=>void 0,stderr:()=>void 0}),t.runPython(`"""EdgeChat's notebook runtime, run inside Pyodide: marimo's rules, and running one cell.
+`${e}pyodide.mjs`);i=await n({indexURL:e,packageBaseUrl:t,stdout:()=>void 0,stderr:()=>void 0}),i.runPython(`"""EdgeChat's notebook runtime, run inside Pyodide: marimo's rules, and running one cell.
 
 analyze(code) finds the global names a cell defines and reads, with Python's own symtable, so
 scoping is exactly Python's: names in functions, classes and comprehensions are their own.
@@ -363,6 +363,9 @@ def run_cell(code, refs_json, defs_json):
         # Only the frames in the cell itself.
         tb.stack = traceback.StackSummary.from_list([f for f in tb.stack if f.filename == "<cell>"])
         result["error"] = "".join(tb.format())
+        # Said apart from the text: an unrelated error may mention ImportError in its message.
+        if isinstance(e, ImportError):
+            result["importError"] = True
     for name in defs:
         if name in ns and not name.startswith("_"):
             GLOBALS[name] = ns[name]
@@ -454,4 +457,4 @@ def parse_marimo(source):
     if not cells:
         return json.dumps({"error": "No marimo cells (@app.cell) were found in this file."})
     return json.dumps({"cells": cells})
-`);let a=t.globals;n=(e,...t)=>a.get(e)(...t),e({type:`ready`,version:String(t.runPython(`import sys; sys.version.split()[0]`))})}catch(t){e({type:`init-error`,message:t instanceof Error?t.message:String(t)})}}function i(t){if(t.type===`forget`)n?.(`forget`,JSON.stringify(t.defs));else if(t.type!==`init`)try{if(!n)throw Error(`Python isn’t ready.`);if(t.type===`analyze`){let r=t.cells.map(e=>({id:e.id,...JSON.parse(n(`analyze`,e.code))}));e({type:`analyzed`,id:t.id,cells:r.map(e=>({id:e.id,defs:e.defs??[],refs:e.refs??[],error:e.error}))})}else if(t.type===`parse-marimo`){let r=JSON.parse(n(`parse_marimo`,t.source));if(r.error)throw Error(r.error);e({type:`parsed`,id:t.id,cells:r.cells??[]})}else{let r=JSON.parse(n(`run_cell`,t.code,JSON.stringify(t.refs),JSON.stringify(t.defs)));e({type:`ran`,id:t.id,result:r})}}catch(n){e({type:`failed`,id:t.id,message:n instanceof Error?n.message:String(n)})}}let a=null;self.addEventListener(`message`,e=>{if(e.origin&&e.origin!==self.location.origin)return;let t=e.data;t.type===`init`?a??=r(t.indexURL):(a??Promise.resolve()).then(()=>i(t))});
+`);let o=i.globals;a=(e,...t)=>o.get(e)(...t),r({type:`ready`,version:String(i.runPython(`import sys; sys.version.split()[0]`))})}catch(e){r({type:`init-error`,message:e instanceof Error?e.message:String(e)})}}async function s(e){if(e.type===`forget`)a?.(`forget`,JSON.stringify(e.defs));else if(e.type!==`init`)try{if(!a)throw Error(`Python isn’t ready.`);if(e.type===`analyze`){let t=e.cells.map(e=>({id:e.id,...JSON.parse(a(`analyze`,e.code))}));r({type:`analyzed`,id:e.id,cells:t.map(e=>({id:e.id,defs:e.defs??[],refs:e.refs??[],error:e.error}))})}else if(e.type===`parse-marimo`){let t=JSON.parse(a(`parse_marimo`,e.source));if(t.error)throw Error(t.error);r({type:`parsed`,id:e.id,cells:t.cells??[]})}else{let t=await c(e.code),i=JSON.parse(a(`run_cell`,e.code,JSON.stringify(e.refs),JSON.stringify(e.defs)));r({type:`ran`,id:e.id,result:t?n(i,t):i})}}catch(t){r({type:`failed`,id:e.id,message:t instanceof Error?t.message:String(t)})}}async function c(n){if(!i)return null;let a=[],o=[];try{await i.loadPackagesFromImports(n,{messageCallback:t=>{let n=e(t);n.length&&(o=n,r({type:`packages`,names:o}))},errorCallback:e=>a.push(e)})}catch(e){a.push(e instanceof Error?e.message:String(e))}finally{o.length&&r({type:`packages`,names:[]})}return a.length?t(o,a,navigator.onLine):null}let l=null,u=Promise.resolve();self.addEventListener(`message`,e=>{if(e.origin&&e.origin!==self.location.origin)return;let t=e.data;if(t.type===`init`){l??=o(t.indexURL,t.packageBaseUrl);return}let n=l??Promise.resolve();u=u.then(()=>n).then(()=>s(t))});
