@@ -219,6 +219,6 @@ Ideas that came after the first plan, in the order they're expected to land.
    nothing leaves the device. Recording needs a tap (and the microphone permission); the
    transcript lands in the message box to check before sending. The browser's own speech
    recognition sends audio to a server on most browsers, so it isn't used.
-4. **Ask about a photo**: a small vision-language model for "what's in this picture?" or "read
+4. ~~**Ask about a photo**~~ (done): a small vision-language model for "what's in this picture?" or "read
    this receipt", offered only on devices with the memory for it, with the photo kept on the
    device.
