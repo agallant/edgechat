@@ -211,8 +211,8 @@ export function NotebookView({ id }: { id: string }) {
     const book = current.current;
     if (kind === 'py') {
       // The cells' names come from Python's own parser.
-      if (!(await ensurePython())) return;
       try {
+        if (!(await ensurePython())) return;
         const analysis = await analyzeCells(book.cells.map((c) => ({ id: c.id, code: c.code })));
         return downloadText(fileName(a.title, 'py'), toMarimo(book, new Map(analysis.map((x) => [x.id, x]))), 'text/x-python;charset=utf-8');
       } catch (err) {

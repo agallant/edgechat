@@ -66,6 +66,19 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(analyze('class C:\n    x = 1\n    for i in [1, 2]:\n        x += 1\n        del x').refs).toEqual(['x']);
   });
 
+  it('follows break, continue and raise in a class body, and what reaches the end of a try', () => {
+    // A break leaves with the loop's target bound; code after continue or raise never runs.
+    expect(analyze('class C:\n    for x in [1]:\n        break\n    else:\n        x = 0\n    x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    x = 0\n    for i in [1, 2]:\n        x += 1\n        del x\n        continue\n        x = 0').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 0\n    for i in [1, 2]:\n        x += 1\n        del x\n        if i:\n            continue\n        x = 0').refs).toEqual(['x']);
+    expect(analyze('class C:\n    if c:\n        raise ValueError\n    else:\n        x = 1\n    x += 1').refs).toEqual(['ValueError', 'c']);
+    // After a try, what both the body and the handler bind; finally doesn't undo it.
+    expect(analyze('class C:\n    try:\n        x = 1\n    except:\n        x = 2\n    x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    try:\n        x = 1\n    finally:\n        pass\n    x += 1').refs).toEqual([]);
+    // A nested handler's name is removed when it ends, so finally may find it unbound.
+    expect(analyze('class C:\n    x = 1\n    try:\n        try:\n            raise ValueError()\n        except ValueError as x:\n            raise RuntimeError()\n        x = 2\n    finally:\n        x += 1').refs).toEqual(['RuntimeError', 'ValueError', 'x']);
+  });
+
   it('leaves out a class name declared nonlocal, which is the enclosing function’s', () => {
     expect(analyze('def f(x):\n    class C:\n        nonlocal x\n        x += 1\n    return x').refs).toEqual([]);
   });
