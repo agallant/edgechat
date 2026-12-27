@@ -104,6 +104,8 @@ export function checkCode(code: string, defined: string[], analysis?: { defs: st
   if (code.length > 4000 || code.split('\n').length > 80) return fail('too long');
   if (LEAK.test(code)) return fail('prompt text in reply');
   if (analysis?.error) return fail(analysis.error);
+  // Without Python's parser, at least catch a reply cut off inside brackets.
+  if (!analysis && bracketDepth(maskStrings(code)) > 0) return fail('unclosed bracket');
   const clash = (analysis?.defs ?? roughDefs(code)).filter((d) => defined.includes(d));
   if (clash.length) return fail(`redefines ${clash.join(', ')}`);
   return { ok: true, code };
@@ -165,6 +167,14 @@ export function roughDefs(code: string): string[] {
  * reverse=True)` is one statement that binds nothing new, and `a = \\\nb = 1` binds both names.
  * Expects code whose strings are masked; comments are dropped.
  */
+/** How many brackets are still open at the end of string-masked code; comments don't count. */
+function bracketDepth(masked: string): number {
+  let depth = 0;
+  for (const line of masked.split('\n'))
+    for (const ch of line.split('#')[0]!) depth = Math.max(0, depth + ('([{'.includes(ch) ? 1 : ')]}'.includes(ch) ? -1 : 0));
+  return depth;
+}
+
 function statements(masked: string): { indent: number; text: string }[] {
   const out: { indent: number; text: string }[] = [];
   let depth = 0;
