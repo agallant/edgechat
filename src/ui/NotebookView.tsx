@@ -249,7 +249,21 @@ export function NotebookView({ id }: { id: string }) {
     // Its saved outputs may have come from code it no longer shows (even if it's blank now), so
     // only a cell added since opening, which hasn't run, is known to have defined nothing.
     const unknown = !known && !fresh.current.has(cellId);
-    const stale = (c: NotebookCell) => unknown || (names.current.get(c.id)?.refs ?? []).some((r) => gone.has(r));
+    // Its readers, their readers and so on: each one's own names are out of date too. They run
+    // again before anything that reads them.
+    const hit = new Set<string>();
+    const dropped = new Set(gone);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [id, a] of names.current) {
+        if (id === cellId || hit.has(id) || !a.refs.some((r) => dropped.has(r))) continue;
+        hit.add(id);
+        for (const d of a.defs) dropped.add(d);
+        grew = true;
+      }
+    }
+    for (const id of hit) ranCode.current.delete(id);
+    const stale = (c: NotebookCell) => unknown || hit.has(c.id);
     const cells = current.current.cells.filter((c) => c.id !== cellId).map((c) => (c.result && stale(c) ? { ...c, result: undefined } : c));
     // Another cell defining one of those names (a duplicate) loses it too, so it runs again
     // before its readers, which also clears its duplicate error.
