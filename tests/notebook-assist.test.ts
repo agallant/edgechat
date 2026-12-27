@@ -65,9 +65,21 @@ describe('notebook help', () => {
     expect(roughDefs('if x:\n    def f():\n        inner = 1\n    after = 2\nclass C:\n    attr = 1\nlast = 3')).toEqual(['f', 'after', 'C', 'last']);
     expect(roughDefs('match: int = 1\ncase = 2')).toEqual(['match', 'case']);
     // Continuation lines bind nothing, in a suggestion or in another cell.
-    const call = 'result = sorted(data,\n    reverse=True)\nif x:\n    total = f(a,\n              key=1)\nlong = 1 + \\\n    other = 2';
+    const call = 'result = sorted(data,\n    reverse=True)\nif x:\n    total = f(a,\n              key=1)\nlong = 1 + \\\n    other';
     expect(roughDefs(call)).toEqual(['result', 'total', 'long']);
     expect(roughDefs('a = \\\nb = 1')).toEqual(['a', 'b']);
+    // Without Python, a reply cut off inside brackets fails; brackets in strings and comments don't count.
+    expect(checkCode('x = foo(\ny = 1', [])).toEqual({ ok: false, reason: 'unclosed bracket' });
+    expect(checkCode('x = "(" # (\ny = 1', [])).toEqual({ ok: true, code: 'x = "(" # (\ny = 1' });
+    expect(checkCode('x = foo(', [], { defs: ['x'] }).ok).toBe(true);
+    // f-strings can nest quotes in their braces, so they're left to Python's check on Run.
+    expect(checkCode('x = f"{data["("]}"', []).ok).toBe(true);
+    expect(checkCode("x = rf'{a}('", []).ok).toBe(true);
+    expect(checkCode('x = elf("(")\ny = 1', []).ok).toBe(true);
+    expect(checkCode('x = elf("(")\ny = g(', [])).toEqual({ ok: false, reason: 'unclosed bracket' });
+    // An f in a comment or inside an ordinary string isn't an f-string.
+    expect(checkCode('x = foo(  # say f"hi"', [])).toEqual({ ok: false, reason: 'unclosed bracket' });
+    expect(checkCode('x = foo("say f\'hi\'",', [])).toEqual({ ok: false, reason: 'unclosed bracket' });
     expect(checkCode('a = \\\nb = 1', ['b'])).toEqual({ ok: false, reason: 'redefines b' });
     expect(checkCode('result = sorted(data,\n    reverse=True)\nresult', ['reverse'])).toEqual({ ok: true, code: 'result = sorted(data,\n    reverse=True)\nresult' });
     expect(

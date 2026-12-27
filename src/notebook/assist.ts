@@ -104,6 +104,16 @@ export function checkCode(code: string, defined: string[], analysis?: { defs: st
   if (code.length > 4000 || code.split('\n').length > 80) return fail('too long');
   if (LEAK.test(code)) return fail('prompt text in reply');
   if (analysis?.error) return fail(analysis.error);
+  // Without Python's parser, at least catch a reply cut off inside brackets. An f-string (or
+  // t-string) can hold code and nested quotes in its braces, which masking can't follow, so code
+  // with one is left to Python's own check on Run rather than risk rejecting valid code.
+  // Prefixes are looked for in the masked code with comments cut, so `# f"hi"` or `"say f'x'"`
+  // doesn't count.
+  if (!analysis) {
+    const masked = maskStrings(code);
+    const live = masked.split('\n').map((l) => l.split('#')[0]!).join('\n');
+    if (!FORMAT_STRING.test(live) && bracketDepth(masked) > 0) return fail('unclosed bracket');
+  }
   const clash = (analysis?.defs ?? roughDefs(code)).filter((d) => defined.includes(d));
   if (clash.length) return fail(`redefines ${clash.join(', ')}`);
   return { ok: true, code };
@@ -165,6 +175,17 @@ export function roughDefs(code: string): string[] {
  * reverse=True)` is one statement that binds nothing new, and `a = \\\nb = 1` binds both names.
  * Expects code whose strings are masked; comments are dropped.
  */
+/** A string prefix that makes it an f-string or t-string: `f'`, `rf"`, `T'` and so on. */
+const FORMAT_STRING = /(?<![\w])(?:[rR]?[fFtT]|[fFtT][rR])['"]/;
+
+/** How many brackets are still open at the end of string-masked code; comments don't count. */
+function bracketDepth(masked: string): number {
+  let depth = 0;
+  for (const line of masked.split('\n'))
+    for (const ch of line.split('#')[0]!) depth = Math.max(0, depth + ('([{'.includes(ch) ? 1 : ')]}'.includes(ch) ? -1 : 0));
+  return depth;
+}
+
 function statements(masked: string): { indent: number; text: string }[] {
   const out: { indent: number; text: string }[] = [];
   let depth = 0;

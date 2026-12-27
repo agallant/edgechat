@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals';
+import { packageBaseUrl } from './packages';
 import type { CellResult, PyEvent, PyRequest } from './protocol';
 
 /** About how much Python downloads the first time a notebook runs. */
@@ -6,6 +7,8 @@ export const PYTHON_MB = 13;
 
 export type PythonState = { kind: 'off' } | { kind: 'loading' } | { kind: 'ready'; version: string } | { kind: 'error'; message: string };
 export const python = signal<PythonState>({ kind: 'off' });
+/** Packages being downloaded for the cell about to run, if any. */
+export const pythonPackages = signal<string[]>([]);
 
 export class PythonStopped extends Error {}
 /** Python itself went (out of memory, most likely): the names cells defined are gone with it. */
@@ -27,7 +30,9 @@ export function startPython(): Promise<void> {
     failStart = reject;
     w.addEventListener('message', (e: MessageEvent<PyEvent>) => {
       const ev = e.data;
-      if (ev.type === 'ready') {
+      if (ev.type === 'packages') {
+        pythonPackages.value = ev.names;
+      } else if (ev.type === 'ready') {
         python.value = { kind: 'ready', version: ev.version };
         failStart = null;
         resolve();
@@ -50,7 +55,11 @@ export function startPython(): Promise<void> {
     });
   });
   ready.catch(() => undefined);
-  w.postMessage({ type: 'init', indexURL: new URL(`${import.meta.env.BASE_URL}pyodide/`, location.href).href } satisfies PyRequest);
+  w.postMessage({
+    type: 'init',
+    indexURL: new URL(`${import.meta.env.BASE_URL}pyodide/`, location.href).href,
+    packageBaseUrl: packageBaseUrl(__PYODIDE_VERSION__),
+  } satisfies PyRequest);
   return ready;
 }
 
@@ -63,6 +72,7 @@ export function stopPython(message?: string): void {
   failStart?.(error());
   failStart = null;
   ready = null;
+  pythonPackages.value = [];
   for (const p of waiting.values()) p.reject(error());
   waiting.clear();
   if (!message && python.value.kind !== 'error') python.value = { kind: 'off' };

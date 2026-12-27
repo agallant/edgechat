@@ -361,6 +361,9 @@ def run_cell(code, refs_json, defs_json):
         # Only the frames in the cell itself.
         tb.stack = traceback.StackSummary.from_list([f for f in tb.stack if f.filename == "<cell>"])
         result["error"] = "".join(tb.format())
+        # Said apart from the text: an unrelated error may mention ImportError in its message.
+        if isinstance(e, ImportError):
+            result["importError"] = True
     for name in defs:
         if name in ns and not name.startswith("_"):
             GLOBALS[name] = ns[name]
