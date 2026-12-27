@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { affected, buildGraph, type CellNames } from '../src/notebook/graph';
+import { affected, buildGraph, readersOf, type CellNames } from '../src/notebook/graph';
 
 const cell = (id: string, defs: string[], refs: string[] = []): CellNames => ({ id, defs, refs });
 
@@ -35,5 +35,14 @@ describe('notebook graph', () => {
     const g = buildGraph([cell('a', ['_tmp']), cell('b', ['_tmp'], ['_tmp'])]);
     expect(g.errors.size).toBe(0);
     expect(g.parents.get('b')?.size).toBe(0);
+  });
+});
+
+describe('notebook graph: the cells a removed name leaves out of date', () => {
+  it('follows readers and their readers, but not through private names', () => {
+    const cells = [cell('a', ['x']), cell('b', ['y'], ['x']), cell('c', [], ['y']), cell('d', ['q']), cell('e', ['_tmp'], ['x']), cell('f', ['_tmp'], ['_tmp'])];
+    expect([...readersOf(cells, ['x'])].sort()).toEqual(['b', 'c', 'e']);
+    expect([...readersOf(cells, ['x'], 'b')].sort()).toEqual(['e']);
+    expect(readersOf(cells, ['_tmp']).size).toBe(0);
   });
 });

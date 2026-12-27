@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
 import { emptyNotebook, fromIpynb, newCellId, parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
-import { affected, buildGraph } from '../notebook/graph';
+import { affected, buildGraph, readersOf } from '../notebook/graph';
 import type { CellResult } from '../notebook/protocol';
 import {
   analyzeCells,
@@ -118,16 +118,22 @@ export function NotebookView({ id }: { id: string }) {
       );
       names.current = new Map(analysis.map((a) => [a.id, a]));
       // A name a cell no longer defines goes from Python, so no cell still reads its old value.
+      const forgotten: string[] = [];
       for (const a of analysis) {
         const before = published.current.get(a.id) ?? [];
         const now = new Set(a.error ? [] : a.defs);
         const dropped = before.filter((d) => !now.has(d));
         forgetNames(dropped);
+        forgotten.push(...dropped);
         // Python no longer holds what it ran, whatever its code is now.
         if (dropped.length) ranCode.current.delete(a.id);
         published.current.set(a.id, before.filter((d) => now.has(d)));
         if (!a.error) lastDefs.current.set(a.id, a.defs.filter((d) => !d.startsWith('_')));
       }
+      // The cells that read a forgotten name, and those downstream of them, lose their outputs
+      // and run again before anything that reads them, wherever this run goes.
+      const orphaned = readersOf(analysis, forgotten);
+      for (const id of orphaned) ranCode.current.delete(id);
       const graph = buildGraph(analysis.filter((a) => !a.error));
       const why: Blocked = {};
       for (const a of analysis) if (a.error) why[a.id] = a.error;
@@ -175,7 +181,7 @@ export function NotebookView({ id }: { id: string }) {
       // cleared in one update, and the reasons shown now, so a Stop partway still leaves them.
       // Cells about to run lose theirs too: a Stop partway restarts Python, and their outputs
       // would no longer match it.
-      const stale = new Set([...order, ...Object.keys(why)]);
+      const stale = new Set([...order, ...Object.keys(why), ...orphaned]);
       if (current.current.cells.some((c) => stale.has(c.id) && c.result)) {
         const next = { cells: current.current.cells.map((c) => (stale.has(c.id) && c.result ? { ...c, result: undefined } : c)) };
         current.current = next;
@@ -251,17 +257,7 @@ export function NotebookView({ id }: { id: string }) {
     const unknown = !known && !fresh.current.has(cellId);
     // Its readers, their readers and so on: each one's own names are out of date too. They run
     // again before anything that reads them.
-    const hit = new Set<string>();
-    const dropped = new Set(gone);
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const [id, a] of names.current) {
-        if (id === cellId || hit.has(id) || !a.refs.some((r) => dropped.has(r))) continue;
-        hit.add(id);
-        for (const d of a.defs) dropped.add(d);
-        grew = true;
-      }
-    }
+    const hit = readersOf(names.current.values(), gone, cellId);
     for (const id of hit) ranCode.current.delete(id);
     const stale = (c: NotebookCell) => unknown || hit.has(c.id);
     const cells = current.current.cells.filter((c) => c.id !== cellId).map((c) => (c.result && stale(c) ? { ...c, result: undefined } : c));

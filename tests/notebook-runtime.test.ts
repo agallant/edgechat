@@ -53,6 +53,7 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     // A last case that takes anything leaves no way past the match unmatched, unless it's guarded.
     expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n        case _:\n            x = 2\n    x += 1').refs).toEqual(['v']);
     expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n        case (2 as y) | y:\n            x = 2\n    x += 1').refs).toEqual(['v']);
+    expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n            y = 0\n        case (2 as y) | y:\n            x = 2\n    y += 1').refs).toEqual(['v']);
     expect(analyze('class C:\n    match v:\n        case 1:\n            x = 1\n        case _ if g:\n            x = 2\n    x += 1').refs).toEqual(['g', 'v', 'x']);
     expect(analyze('class C:\n    x = 1\n    del x\n    x += 1').refs).toEqual(['x']);
     expect(analyze('class C:\n    x = 1\n    for i in range(2):\n        del x\n    x += 1').refs).toEqual(['range', 'x']);

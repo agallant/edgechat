@@ -101,3 +101,23 @@ export function affected(graph: Graph, changed: string[]): string[] {
   }
   return graph.order.filter((id) => out.has(id));
 }
+
+/**
+ * The cells whose outputs depend on `names` once those are gone: the cells reading them, the
+ * cells reading what those define, and so on. Private names link no cells here either.
+ */
+export function readersOf(cells: Iterable<CellNames>, names: Iterable<string>, skip?: string): Set<string> {
+  const list = [...cells].filter((c) => c.id !== skip);
+  const dropped = new Set([...names].filter((n) => !isPrivate(n)));
+  const hit = new Set<string>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const c of list) {
+      if (hit.has(c.id) || !c.refs.some((r) => dropped.has(r))) continue;
+      hit.add(c.id);
+      for (const d of c.defs) if (!isPrivate(d)) dropped.add(d);
+      grew = true;
+    }
+  }
+  return hit;
+}
