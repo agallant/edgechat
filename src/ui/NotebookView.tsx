@@ -45,6 +45,9 @@ export function NotebookView({ id }: { id: string }) {
   /** The names each cell defined when its code last parsed, kept while it doesn't, so the cells
    * reading them wait until it parses again or is deleted. */
   const lastDefs = useRef(new Map<string, string[]>());
+  /** The code each cell last ran without an error in the Python that's running now, so a cell
+   * whose code changed since runs again before the cells reading it. */
+  const ranCode = useRef(new Map<string, string>());
   const busy = useRef(false);
   /** The latest notebook, so results arriving one by one don't overwrite each other. */
   const current = useRef<Notebook>({ cells: [] });
@@ -86,10 +89,13 @@ export function NotebookView({ id }: { id: string }) {
   const ensurePython = async (): Promise<boolean> => {
     if (python.value.kind === 'ready') return true;
     if (!confirmPython()) return false;
+    // A new Python holds no names yet, so no cell has run in it.
+    ranCode.current.clear();
     try {
       await startPython();
       return true;
     } catch (err) {
+      if (err instanceof PythonStopped) return false;
       setMessage(`Python couldn’t start: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     }
@@ -104,7 +110,10 @@ export function NotebookView({ id }: { id: string }) {
       const cells = current.current.cells;
       // The code that was analyzed is the code that runs, even if a cell is edited meanwhile.
       const code = new Map(cells.map((c) => [c.id, c.code]));
-      const analysis = await analyzeCells(cells.map((c) => ({ id: c.id, code: c.code })));
+      // A cell deleted while this was being worked out takes no part in the run.
+      const analysis = (await analyzeCells(cells.map((c) => ({ id: c.id, code: c.code })))).filter((a) =>
+        current.current.cells.some((c) => c.id === a.id),
+      );
       names.current = new Map(analysis.map((a) => [a.id, a]));
       // A name a cell no longer defines goes from Python, so no cell still reads its old value.
       for (const a of analysis) {
@@ -133,7 +142,21 @@ export function NotebookView({ id }: { id: string }) {
           todo.push(ch);
         }
       }
-      const order = ids === 'all' ? graph.order : affected(graph, ids.filter((x) => !why[x]));
+      // A cell reads what the cells above it hold in Python now: any of those whose code changed
+      // since it last ran, or that hasn't run in this Python, runs first, as marimo does.
+      const asked = ids === 'all' ? [] : ids.filter((x) => !why[x]);
+      const outdated = new Set<string>();
+      const seen = new Set<string>();
+      const up = [...asked];
+      while (up.length) {
+        for (const p of graph.parents.get(up.pop()!) ?? []) {
+          if (seen.has(p)) continue;
+          seen.add(p);
+          up.push(p);
+          if (ranCode.current.get(p) !== code.get(p)) outdated.add(p);
+        }
+      }
+      const order = ids === 'all' ? graph.order : affected(graph, [...asked, ...outdated]);
       // A cell that can't run shows why, never an output from before, whichever cells were asked for:
       // cleared in one update, and the reasons shown now, so a Stop partway still leaves them.
       // Cells about to run lose theirs too: a Stop partway restarts Python, and their outputs
@@ -163,6 +186,7 @@ export function NotebookView({ id }: { id: string }) {
         try {
           result = await runCell(source, a.refs, a.defs);
         } catch (err) {
+          if (err instanceof PythonStopped || err instanceof PythonLost) ranCode.current.clear();
           if (err instanceof PythonStopped) {
             setMessage('Stopped. Python restarted, so the names cells defined are gone: Run all builds them again.');
             return;
@@ -173,8 +197,13 @@ export function NotebookView({ id }: { id: string }) {
           }
           result = { stdout: '', output: null, error: err instanceof Error ? err.message : String(err) };
         }
-        if (result.error) failing.current.add(cid);
-        else failing.current.delete(cid);
+        if (result.error) {
+          failing.current.add(cid);
+          ranCode.current.delete(cid);
+        } else {
+          failing.current.delete(cid);
+          ranCode.current.set(cid, source);
+        }
         published.current.set(cid, a.defs.filter((d) => !d.startsWith('_')));
         delete why[cid];
         // The result belongs to the code that ran: if the cell was edited meanwhile, it isn't shown.
@@ -197,8 +226,13 @@ export function NotebookView({ id }: { id: string }) {
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(`[data-cell-code="${cell.id}"]`)?.focus());
   };
   const deleteCell = (cellId: string) => {
-    const cells = current.current.cells.filter((c) => c.id !== cellId);
-    forgetNames(published.current.get(cellId) ?? []);
+    // The cells that read its names lose their outputs with them.
+    const gone = new Set(published.current.get(cellId) ?? []);
+    const cells = current.current.cells
+      .filter((c) => c.id !== cellId)
+      .map((c) => (c.result && (names.current.get(c.id)?.refs ?? []).some((r) => gone.has(r)) ? { ...c, result: undefined } : c));
+    forgetNames([...gone]);
+    ranCode.current.delete(cellId);
     published.current.delete(cellId);
     failing.current.delete(cellId);
     lastDefs.current.delete(cellId);
@@ -237,7 +271,7 @@ export function NotebookView({ id }: { id: string }) {
         onError={setMessage}
         onTitle={(title) => change({ title })}
         actions={
-          running ? (
+          running || py.kind === 'loading' ? (
             <button type="button" class="btn small" onClick={() => stopPython()}>
               Stop
             </button>

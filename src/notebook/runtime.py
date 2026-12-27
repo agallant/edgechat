@@ -159,29 +159,56 @@ def _class_body(stmts, bound, globals_, nonlocals, out):
             for item in stmt.items:
                 if item.optional_vars is not None:
                     state |= _bound_names(item.optional_vars)
+            entry = set(state)
             state = walk(stmt.body, state)
+            if state is None:
+                # A context manager can swallow the exception that ended the body, from wherever
+                # it was raised, and go on after the with.
+                state = entry - _deleted(stmt.body)
         elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
             # A handler may start anywhere in the body: before its bindings, after its dels.
             # The else follows the whole body. Python deletes `except ... as e`'s name when the
-            # handler ends. finally runs after any of these, or partway through one on an
-            # exception; what follows the try is what the paths that reach it leave bound.
-            done = walk(stmt.body, set(state))
-            ended = [walk(stmt.orelse, done) if done is not None else None]
+            # handler ends. finally runs after any of these, on their break or continue too, or
+            # partway through one on an exception.
+            def sub(body, entry):
+                return _class_body(body, entry, globals_, nonlocals, out)
+
+            done = sub(stmt.body, set(state))
+            flows = [done, sub(stmt.orelse, done.normal) if done.normal is not None else _Flow(None)]
+            ended = [flows[1].normal]
             caught = set(state) - _deleted(stmt.body)
             for h in stmt.handlers:
-                handled = walk(h.body, caught | ({h.name} if h.name else set()))
-                if handled is not None:
-                    handled.discard(h.name)
-                ended.append(handled)
-            partway = set(state) - _deleted(stmt.body + stmt.orelse + [n for h in stmt.handlers for n in h.body])
-            partway -= {h.name for h in stmt.handlers if h.name}
+                handled = sub(h.body, caught | ({h.name} if h.name else set()))
+                if handled.normal is not None:
+                    handled.normal.discard(h.name)
+                handled.breaks = [b - {h.name} for b in handled.breaks]
+                handled.continues = [c - {h.name} for c in handled.continues]
+                flows.append(handled)
+                ended.append(handled.normal)
             after = _join(*ended)
-            if stmt.finalbody:
-                # Reads in finally as it runs on an exception, then as it runs before going on.
-                _class_body(stmt.finalbody, set(partway if after is None else partway & after), globals_, nonlocals, out)
-                state = walk(stmt.finalbody, after) if after is not None else None
-            else:
+            pending_b = [b for f in flows for b in f.breaks]
+            pending_c = [c for f in flows for c in f.continues]
+            if not stmt.finalbody:
+                breaks.extend(pending_b)
+                continues.extend(pending_c)
                 state = after
+            else:
+                # finally is walked once, from what is certain on every way into it (an exception
+                # partway included), for its reads. A way out of the try then leaves with what it
+                # had, less what finally may delete, plus what finally certainly binds; if finally
+                # can't fall through, its own exit replaces them.
+                partway = set(state) - _deleted(stmt.body + stmt.orelse + [n for h in stmt.handlers for n in h.body])
+                partway -= {h.name for h in stmt.handlers if h.name}
+                least = _join(partway, after, *pending_b, *pending_c)
+                fin = walk(stmt.finalbody, least)
+                if fin is None:
+                    state = None
+                else:
+                    gone = _deleted(stmt.finalbody)
+                    through = lambda st: (st - gone) | fin
+                    breaks.extend(through(b) for b in pending_b)
+                    continues.extend(through(c) for c in pending_c)
+                    state = through(after) if after is not None else None
         elif isinstance(stmt, ast.Match):
             # A case's pattern binds its captures; no case may match.
             paths = [set(state)]

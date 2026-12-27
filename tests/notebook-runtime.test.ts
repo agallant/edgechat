@@ -75,6 +75,19 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     // After a try, what both the body and the handler bind; finally doesn't undo it.
     expect(analyze('class C:\n    try:\n        x = 1\n    except:\n        x = 2\n    x += 1').refs).toEqual([]);
     expect(analyze('class C:\n    try:\n        x = 1\n    finally:\n        pass\n    x += 1').refs).toEqual([]);
+    // finally runs on a break too, and a context manager can swallow a raise.
+    expect(analyze('class C:\n    x = 1\n    for i in [1]:\n        try:\n            break\n        finally:\n            del x\n    else:\n        x = 0\n    x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    for i in [1]:\n        try:\n            break\n        finally:\n            x = 1\n    else:\n        x = 0\n    x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    with suppress(ValueError):\n        raise ValueError()\n    x += 1').refs).toEqual(['ValueError', 'suppress', 'x']);
+    // Nested finally blocks are walked once each, not once per way in.
+    let deep = 'class C:\n';
+    for (let i = 0; i < 18; i++) {
+      const pad = '    '.repeat(i + 1);
+      deep += `${pad}try:\n${pad}    pass\n${pad}finally:\n`;
+    }
+    const started = Date.now();
+    expect(analyze(`${deep}${'    '.repeat(19)}x = 1\n`).defs).toEqual(['C']);
+    expect(Date.now() - started).toBeLessThan(1000);
     // A nested handler's name is removed when it ends, so finally may find it unbound.
     expect(analyze('class C:\n    x = 1\n    try:\n        try:\n            raise ValueError()\n        except ValueError as x:\n            raise RuntimeError()\n        x = 2\n    finally:\n        x += 1').refs).toEqual(['RuntimeError', 'ValueError', 'x']);
   });
