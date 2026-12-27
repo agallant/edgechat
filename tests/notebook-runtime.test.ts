@@ -79,6 +79,7 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(analyze('class C:\n    x = 1\n    for i in [1]:\n        try:\n            break\n        finally:\n            del x\n    else:\n        x = 0\n    x += 1').refs).toEqual(['x']);
     expect(analyze('class C:\n    for i in [1]:\n        try:\n            break\n        finally:\n            x = 1\n    else:\n        x = 0\n    x += 1').refs).toEqual([]);
     expect(analyze('class C:\n    with suppress(ValueError):\n        raise ValueError()\n    x += 1').refs).toEqual(['ValueError', 'suppress', 'x']);
+    expect(analyze('class C:\n    with suppress(ValueError):\n        if c:\n            raise ValueError()\n        x = 1\n    x += 1').refs).toEqual(['ValueError', 'c', 'suppress', 'x']);
     // Nested finally blocks are walked once each, not once per way in.
     let deep = 'class C:\n';
     for (let i = 0; i < 18; i++) {

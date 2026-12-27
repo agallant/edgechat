@@ -160,11 +160,10 @@ def _class_body(stmts, bound, globals_, nonlocals, out):
                 if item.optional_vars is not None:
                     state |= _bound_names(item.optional_vars)
             entry = set(state)
-            state = walk(stmt.body, state)
-            if state is None:
-                # A context manager can swallow the exception that ended the body, from wherever
-                # it was raised, and go on after the with.
-                state = entry - _deleted(stmt.body)
+            # A context manager can swallow an exception raised anywhere in the body, as a
+            # handler can, and go on after the with: so only what was bound before it and not
+            # deleted is certain after it, as with try/except.
+            state = _join(walk(stmt.body, state), entry - _deleted(stmt.body))
         elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
             # A handler may start anywhere in the body: before its bindings, after its dels.
             # The else follows the whole body. Python deletes `except ... as e`'s name when the
