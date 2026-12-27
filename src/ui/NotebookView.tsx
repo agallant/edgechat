@@ -134,9 +134,14 @@ export function NotebookView({ id }: { id: string }) {
         }
       }
       const order = ids === 'all' ? graph.order : affected(graph, ids.filter((x) => !why[x]));
-      // A requested cell that can't run shows why; so do the cells downstream of it.
-      // A cell that can't run shows why, never an output from before, whichever cells were asked for.
-      for (const c of cells) if (why[c.id] && c.result) patchCell(c.id, { result: undefined });
+      // A cell that can't run shows why, never an output from before, whichever cells were asked for:
+      // cleared in one update, and the reasons shown now, so a Stop partway still leaves them.
+      if (current.current.cells.some((c) => why[c.id] && c.result)) {
+        const next = { cells: current.current.cells.map((c) => (why[c.id] && c.result ? { ...c, result: undefined } : c)) };
+        current.current = next;
+        commit(next);
+      }
+      setBlocked({ ...why });
       for (const cid of Object.keys(why)) failing.current.add(cid);
       for (const cid of order) {
         const a = names.current.get(cid)!;
@@ -147,6 +152,7 @@ export function NotebookView({ id }: { id: string }) {
           failing.current.add(cid);
           why[cid] = 'Didn’t run: a cell it reads from has an error.';
           patchCell(cid, { result: undefined });
+          setBlocked({ ...why });
           continue;
         }
         setRunning(cid);

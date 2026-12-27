@@ -44,6 +44,16 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(analyze('class C:\n    x[0] = 1\n    x += 1').refs).toEqual(['x']);
   });
 
+  it('follows try, except-as, match captures and del in a class body', () => {
+    // The else runs after the whole try body; an except's name is deleted when the handler ends.
+    expect(analyze('class C:\n    try:\n        x = 1\n    except Exception:\n        pass\n    else:\n        x += 1').refs).toEqual(['Exception']);
+    expect(analyze('class C:\n    x = 1\n    try:\n        1 / 0\n    except Exception as x:\n        pass\n    x += 1').refs).toEqual(['Exception', 'x']);
+    expect(analyze('class C:\n    match 1:\n        case x:\n            x += 1').refs).toEqual([]);
+    expect(analyze('class C:\n    match 1:\n        case 1:\n            x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 1\n    del x\n    x += 1').refs).toEqual(['x']);
+    expect(analyze('class C:\n    x = 1\n    for i in range(2):\n        del x\n    x += 1').refs).toEqual(['range', 'x']);
+  });
+
   it('leaves out a class name declared nonlocal, which is the enclosing function’s', () => {
     expect(analyze('def f(x):\n    class C:\n        nonlocal x\n        x += 1\n    return x').refs).toEqual([]);
   });
@@ -72,6 +82,12 @@ describe('notebook runtime: reading a marimo file', () => {
     expect(marimo(one('def _(): return'))).toEqual(['']);
     expect(marimo(one('def _(): value = 1; return (value,)'))).toEqual(['value = 1']);
     expect(marimo(cell('    value = "é"; return (value,)'))).toEqual(['value = "é"']);
+    // A statement that starts on the `def` line and goes on below it.
+    expect(marimo(one('def _(): value = (\n  1\n); return (value,)'))).toEqual(['value = (\n  1\n)']);
+  });
+
+  it('counts lines as Python does, not at the other breaks a string can hold', () => {
+    expect(marimo(cell('    s = "a\u2028b"\n    y = 2\n    return (y,)'))).toEqual(['s = "a\u2028b"\ny = 2']);
   });
 
   it('keeps the comments of a cell that is only `pass`', () => {

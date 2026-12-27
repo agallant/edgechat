@@ -11,6 +11,7 @@ import builtins
 import contextlib
 import io
 import json
+import re
 import symtable
 import traceback
 
@@ -80,29 +81,42 @@ def _class_body(stmts, bound, globals_, nonlocals, out):
                 out.add(name)
             bound.add(name)
         elif isinstance(stmt, ast.If):
-            # A name is certainly bound after an if only when both branches bind it.
+            # After an if, a name is certainly bound only when both branches leave it bound.
             then = _class_body(stmt.body, set(bound), globals_, nonlocals, out)
             other = _class_body(stmt.orelse, set(bound), globals_, nonlocals, out)
-            bound |= then & other
+            bound = then & other
         elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
-            # A loop's body may not run at all, so nothing in it is certain afterwards.
+            # The body may not run at all, or may run and break past the else: only what both the
+            # body and the else leave bound is certain afterwards.
             inner = set(bound) | (_bound_names(stmt.target) if not isinstance(stmt, ast.While) else set())
-            _class_body(stmt.body, inner, globals_, nonlocals, out)
-            _class_body(stmt.orelse, set(bound), globals_, nonlocals, out)
+            ran = _class_body(stmt.body, inner, globals_, nonlocals, out)
+            skipped = _class_body(stmt.orelse, set(bound), globals_, nonlocals, out)
+            bound = ran & skipped
         elif isinstance(stmt, (ast.With, ast.AsyncWith)):
             for item in stmt.items:
                 if item.optional_vars is not None:
                     bound |= _bound_names(item.optional_vars)
             bound = _class_body(stmt.body, bound, globals_, nonlocals, out)
         elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
-            _class_body(stmt.body, set(bound), globals_, nonlocals, out)
+            # The else runs after the whole body; a handler may start before any of it. Python
+            # deletes `except ... as e`'s name when the handler ends, whatever e was before.
+            done = _class_body(stmt.body, set(bound), globals_, nonlocals, out)
+            paths = [_class_body(stmt.orelse, done, globals_, nonlocals, out)]
             for h in stmt.handlers:
-                _class_body(h.body, set(bound) | ({h.name} if h.name else set()), globals_, nonlocals, out)
-            _class_body(stmt.orelse, set(bound), globals_, nonlocals, out)
-            bound = _class_body(stmt.finalbody, bound, globals_, nonlocals, out)
+                handled = _class_body(h.body, set(bound) | ({h.name} if h.name else set()), globals_, nonlocals, out)
+                handled.discard(h.name)
+                paths.append(handled)
+            bound = _class_body(stmt.finalbody, set.intersection(*paths), globals_, nonlocals, out)
         elif isinstance(stmt, ast.Match):
+            # A case's pattern binds its captures; no case may match, so nothing is certain after.
+            paths = [set(bound)]
             for case in stmt.cases:
-                _class_body(case.body, set(bound), globals_, nonlocals, out)
+                captures = {n for p in ast.walk(case.pattern) for n in (getattr(p, "name", None), getattr(p, "rest", None)) if n}
+                paths.append(_class_body(case.body, set(bound) | captures, globals_, nonlocals, out))
+            bound = set.intersection(*paths)
+        elif isinstance(stmt, ast.Delete):
+            for t in stmt.targets:
+                bound -= _bound_names(t)
         else:
             _aug_targets([stmt], out, set())
             bound |= _assigned(stmt)
@@ -225,7 +239,8 @@ def parse_marimo(source):
         tree = ast.parse(source)
     except SyntaxError as e:
         return json.dumps({"error": f"This file isn't valid Python: {e.msg} (line {e.lineno})."})
-    lines = source.splitlines()
+    # Split where Python counts lines, not at the other breaks str.splitlines() knows.
+    lines = re.split(r"\r\n|\r|\n", source)
     cells = []
     for node in tree.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -241,10 +256,19 @@ def parse_marimo(source):
         ret = body.pop() if body and isinstance(body[-1], ast.Return) else None
         first = (body or [ret])[0]
         if first.lineno == node.lineno:
-            # The whole suite is on the `def` line (`def _(): x = 1; return (x,)`): keep only what
-            # comes after the header and before the return.
-            text = _cut(lines[node.lineno - 1], first.col_offset, ret.col_offset if ret is not None and ret is not first else None)
-            cells.append("" if ret is first else text)
+            # The suite starts on the `def` line (`def _(): x = 1; return (x,)`): keep what comes
+            # after the header and before the return, across lines if a statement continues.
+            if ret is first:
+                cells.append("")
+                continue
+            last = ret.lineno if ret is not None else body[-1].end_lineno
+            stop = ret.col_offset if ret is not None else None
+            if last == node.lineno:
+                cells.append(_cut(lines[node.lineno - 1], first.col_offset, stop))
+                continue
+            head = _cut(lines[node.lineno - 1] + " ", first.col_offset, None)
+            tail = _cut(lines[last - 1], 0, stop, keep_indent=True) if ret is not None else lines[last - 1].rstrip()
+            cells.append("\n".join([head] + lines[node.lineno : last - 1] + ([tail] if tail else [])).strip("\n").rstrip())
             continue
         # The suite starts at the first statement, or its first decorator, and the comments and
         # blank lines above it, up to the `def` line.
