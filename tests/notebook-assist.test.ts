@@ -67,6 +67,8 @@ describe('notebook help', () => {
     // Continuation lines bind nothing, in a suggestion or in another cell.
     const call = 'result = sorted(data,\n    reverse=True)\nif x:\n    total = f(a,\n              key=1)\nlong = 1 + \\\n    other = 2';
     expect(roughDefs(call)).toEqual(['result', 'total', 'long']);
+    expect(roughDefs('a = \\\nb = 1')).toEqual(['a', 'b']);
+    expect(checkCode('a = \\\nb = 1', ['b'])).toEqual({ ok: false, reason: 'redefines b' });
     expect(checkCode('result = sorted(data,\n    reverse=True)\nresult', ['reverse'])).toEqual({ ok: true, code: 'result = sorted(data,\n    reverse=True)\nresult' });
     expect(
       roughDefs('import math, numpy as np\nfrom os import path, sep as s\nx, y = 1, 2\ntotal += 1\ndef f():\n    inner = 1\nclass C: pass\nfor i, j in z:\n    pass\n_private = 1\nif x == 1: pass'),

@@ -130,22 +130,9 @@ export function roughDefs(code: string): string[] {
   // Text inside strings isn't code: `report = """\nn = 20\n"""` defines only `report`.
   // Blocks under `if`, `for`, `with` and `try` still bind module names; a def or class body doesn't.
   const scopes: number[] = [];
-  // A line inside open brackets, or after a trailing backslash, continues a statement: in
-  // `sorted(data,\n    reverse=True)` the second line binds nothing.
-  let depth = 0;
-  let joined = false;
-  for (const raw of maskStrings(code).split('\n')) {
-    const continued = depth > 0 || joined;
-    const live = raw.split('#')[0]!;
-    for (const ch of live) depth = Math.max(0, depth + ('([{'.includes(ch) ? 1 : ')]}'.includes(ch) ? -1 : 0));
-    joined = /\\\s*$/.test(live);
-    if (continued) continue;
-    const body = raw.trimStart();
-    if (!body || body.startsWith('#')) continue;
-    const indent = raw.length - body.length;
+  for (const { indent, text: line } of statements(maskStrings(code))) {
     while (scopes.length && indent <= scopes[scopes.length - 1]!) scopes.pop();
     if (scopes.length) continue;
-    const line = body;
     if (/^(?:async\s+)?(?:def|class)\b/.test(line)) scopes.push(indent);
     let m = /^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/.exec(line);
     if (m) out.add(m[1]!);
@@ -170,6 +157,28 @@ export function roughDefs(code: string): string[] {
     if (m && !KEYWORDS.has(m[1]!)) out.add(m[1]!);
   }
   return [...out].filter((n) => /^[A-Za-z_]\w*$/.test(n) && !n.startsWith('_'));
+}
+
+/**
+ * The code's logical statements, with the indentation of their first line: a line inside open
+ * brackets, or after a trailing backslash, joins the one before it. So `sorted(data,\n
+ * reverse=True)` is one statement that binds nothing new, and `a = \\\nb = 1` binds both names.
+ * Expects code whose strings are masked; comments are dropped.
+ */
+function statements(masked: string): { indent: number; text: string }[] {
+  const out: { indent: number; text: string }[] = [];
+  let depth = 0;
+  let joined = false;
+  for (const raw of masked.split('\n')) {
+    const live = raw.split('#')[0]!;
+    const continued = (depth > 0 || joined) && out.length > 0;
+    for (const ch of live) depth = Math.max(0, depth + ('([{'.includes(ch) ? 1 : ')]}'.includes(ch) ? -1 : 0));
+    joined = /\\\s*$/.test(live);
+    const text = live.replace(/\\\s*$/, ' ');
+    if (continued) out[out.length - 1]!.text += ` ${text.trim()}`;
+    else if (text.trim()) out.push({ indent: text.length - text.trimStart().length, text: text.trim() });
+  }
+  return out;
 }
 
 const TARGET = /^\s*((?:[A-Za-z_]\w*\s*,\s*)*[A-Za-z_]\w*)\s*=(?!=)/;
