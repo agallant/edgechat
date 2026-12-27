@@ -19,7 +19,8 @@ export async function suggestCode(ctx: NotebookContext): Promise<CodeResult> {
   let reason = '';
   try {
     for (const narrow of [false, true]) {
-      const probe = codeRequest(ctx, Infinity, '', narrow);
+      if (own.signal.aborted) return { kind: 'cancelled' };
+      const probe = codeRequest(ctx, Infinity, '', narrow)!;
       const { prompt, reply } = allowances({
         contextLimit: state.contextLimit,
         cap: contextCap(caps.value, state.backend),
@@ -29,12 +30,14 @@ export async function suggestCode(ctx: NotebookContext): Promise<CodeResult> {
       const chars = prompt * 3;
       const system = systemPromptFor('notebook', { maxChars: Math.min(systemRoom(prompt), Math.floor(chars / 4)) });
       const req = codeRequest(ctx, chars, system, narrow);
+      if (!req) return { kind: 'none', reason: 'the cell is too long for this model' };
       const maxNewTokens = Math.min(req.maxNewTokens, reply);
       const result = await generate(req.turns, { maxNewTokens, temperature: req.temperature, contextTokens: prompt }, () => {}, own.signal);
       if (result.interrupted || own.signal.aborted) return { kind: 'cancelled' };
       const code = mergeWithCell(ctx.cell, cleanCode(result.text));
       // Python's own parser, when Python is already running (it isn't started just for this).
       const analysis = python.value.kind === 'ready' ? (await analyzeCells([{ id: 'suggestion', code }]))[0] : undefined;
+      if (own.signal.aborted) return { kind: 'cancelled' };
       const check = checkCode(code, ctx.defined, analysis);
       if (check.ok) return { kind: 'ok', code: check.code };
       reason = check.reason;

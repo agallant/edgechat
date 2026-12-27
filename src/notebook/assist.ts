@@ -31,18 +31,24 @@ export function canSuggest(cell: string): boolean {
   return cell.trim().length >= 4;
 }
 
-export function codeRequest(ctx: NotebookContext, promptChars: number, system = '', narrow = false): CodeRequest {
+/**
+ * The request for a cell's code, or null when the cell itself doesn't fit: the reply replaces the
+ * whole cell, so the model must see all of it. Other cells are context, cut to the room left.
+ */
+export function codeRequest(ctx: NotebookContext, promptChars: number, system = '', narrow = false): CodeRequest | null {
   const head = system.trim() ? `${system.trim()}\n\n${CODE_RULES}` : CODE_RULES;
   const room = Math.max(200, promptChars - head.length - 600);
   const names = ctx.defined.length ? ctx.defined.slice(0, 40).join(', ') : '';
+  const cell = ctx.cell.trim();
+  if (cell.length > room) return null;
   // The cells right before matter most: keep the latest that fit.
   let others = '';
+  const space = Math.min(room / 2, room - cell.length);
   for (let i = ctx.others.length - 1; i >= 0; i--) {
     const block = `${ctx.others[i]!.trim()}\n\n`;
-    if (!block.trim() || others.length + block.length > room / 2) continue;
+    if (!block.trim() || others.length + block.length > space) continue;
     others = block + others;
   }
-  const cell = ctx.cell.trim().slice(0, Math.max(100, room - others.length));
   const ask =
     (others ? `Other cells of the notebook:\n<<<\n${others.trim()}\n>>>\n\n` : '') +
     (names
@@ -64,10 +70,12 @@ const LEAK = /<\|[a-z_]+\|>|<\/?s>|\[\/?INST\]|^(?:assistant|user|system)\s*:/im
 
 /** Reasoning, a preamble, Markdown fences or a sign-off taken off a reply, leaving the code. */
 export function cleanCode(raw: string): string {
-  let t = raw.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').replace(/\r\n?/g, '\n');
-  // The first fenced block, when there is one: models often explain around it.
-  const fence = /(`{3,}|~{3,})[ \t]*(?:python|py|python3)?[ \t]*\n([\s\S]*?)(?:\n\1|$)/i.exec(t);
-  if (fence?.[2] !== undefined) t = fence[2];
+  // Reasoning comes first, before any code; tags later on may be in the code's own strings.
+  let t = raw.replace(/\r\n?/g, '\n').replace(/^\s*<think>[\s\S]*?(?:<\/think>|$)/, '');
+  // The first fenced block, when there is one: models often explain around it. It closes on a
+  // line of its own, of the same character and at least as long as the opening.
+  const fence = /(([`~])\2{2,})[ \t]*(?:python|py|python3)?[ \t]*\n([\s\S]*?)(?:\n\1\2*[ \t]*(?=\n|$)|$)/i.exec(t);
+  if (fence?.[3] !== undefined) t = fence[3];
   else t = t.trim().replace(/^(?:sure|certainly|of course|here(?:'s| is)|below is)[^\n]*:\s*\n+/i, '');
   return t.replace(/^\s*\n/, '').trimEnd();
 }
@@ -77,7 +85,7 @@ export type CodeCheck = { ok: true; code: string } | { ok: false; reason: string
 /**
  * Whether a cleaned reply can be offered: some code, not too long, no chat-template text, valid
  * Python (`analysis`, from Python's own parser, when Python is running), and no name another
- * cell defines.
+ * cell defines (read with `roughDefs` when Python isn't running).
  */
 export function checkCode(code: string, defined: string[], analysis?: { defs: string[]; error?: string }): CodeCheck {
   const fail = (reason: string): CodeCheck => ({ ok: false, reason });
@@ -85,19 +93,19 @@ export function checkCode(code: string, defined: string[], analysis?: { defs: st
   if (code.length > 4000 || code.split('\n').length > 80) return fail('too long');
   if (LEAK.test(code)) return fail('prompt text in reply');
   if (analysis?.error) return fail(analysis.error);
-  const clash = analysis?.defs.filter((d) => defined.includes(d)) ?? [];
+  const clash = (analysis?.defs ?? roughDefs(code)).filter((d) => defined.includes(d));
   if (clash.length) return fail(`redefines ${clash.join(', ')}`);
   return { ok: true, code };
 }
 
-/** The reply as the cell's new text: the person's own comments kept on top when the model dropped them. */
+/** The reply as the cell's new text: any of the person's own comments the model dropped go back on top. */
 export function mergeWithCell(cell: string, code: string): string {
   const comments = cell
     .split('\n')
     .filter((l) => /^\s*#/.test(l))
     .map((l) => l.trim());
   const missing = comments.filter((c) => !code.includes(c));
-  return missing.length === comments.length && comments.length ? `${comments.join('\n')}\n${code}` : code;
+  return missing.length ? `${missing.join('\n')}\n${code}` : code;
 }
 
 /**

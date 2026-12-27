@@ -29,9 +29,16 @@ import { closeArtifact } from './nav';
 /** Code from the model needs a model that can write it: about a billion parameters. */
 const CODE_MIN_PARAMS = 1;
 
+/** Code in a Markdown fence longer than any run of backticks inside it, so nothing closes it early. */
+function fencedPython(code: string): string {
+  const longest = Math.max(0, ...(code.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return `${fence}python\n${code}\n${fence}`;
+}
+
 type CodeHelp =
   | { id: string; kind: 'working' }
-  | { id: string; kind: 'preview'; code: string; from: string }
+  | { id: string; kind: 'preview'; code: string; from: string; others: string }
   | { id: string; kind: 'note'; text: string };
 
 const OK_KEY = 'edgechat:python-ok';
@@ -67,6 +74,8 @@ export function NotebookView({ id }: { id: string }) {
   /** The latest notebook, so results arriving one by one don't overwrite each other. */
   const current = useRef<Notebook>({ cells: [] });
   const [help, setHelp] = useState<CodeHelp | null>(null);
+  /** Which Write request is current: an older one's answer never replaces a newer one's. */
+  const helpSeq = useRef(0);
   const params = paramsB(loadedModel.value?.params);
   const canHelp = engine.value.kind === 'ready' && params >= CODE_MIN_PARAMS;
   // Leaving the notebook stops code being written for it.
@@ -262,24 +271,49 @@ export function NotebookView({ id }: { id: string }) {
     const cell = cells.find((c) => c.id === id);
     if (!cell) return;
     const others = cells.filter((c) => c.id !== id);
+    const token = ++helpSeq.current;
+    const mine = () => helpSeq.current === token;
     setHelp({ id, kind: 'working' });
     try {
-      const r = await suggestCode({ cell: cell.code, defined: others.flatMap((c) => roughDefs(c.code)), others: others.map((c) => c.code) });
+      const defined = await definedBy(others);
+      if (!mine()) return;
+      const r = await suggestCode({ cell: cell.code, defined, others: others.map((c) => c.code) });
+      if (!mine()) return;
       setHelp((h) => {
         if (h?.id !== id || h.kind !== 'working') return h;
         if (r.kind === 'cancelled') return null;
         if (r.kind === 'busy') return { id, kind: 'note', text: 'The model is answering in the chat. Try again when it’s done.' };
         if (r.kind === 'none') return { id, kind: 'note', text: `No good suggestion this time${r.reason ? ` (${r.reason})` : ''}. Try again, or say more in a comment.` };
         const now = current.current?.cells.find((c) => c.id === id)?.code;
-        return now === cell.code ? { id, kind: 'preview', code: r.code, from: cell.code } : { id, kind: 'note', text: 'The cell changed while the code was being written. Ask again.' };
+        return now === cell.code
+          ? { id, kind: 'preview', code: r.code, from: cell.code, others: otherCode(id) }
+          : { id, kind: 'note', text: 'The cell changed while the code was being written. Ask again.' };
       });
     } catch (err) {
-      setHelp({ id, kind: 'note', text: err instanceof Error ? err.message : 'The model stopped unexpectedly.' });
+      if (!mine()) return;
+      setHelp((h) => (h?.id === id && h.kind === 'working' ? { id, kind: 'note', text: err instanceof Error ? err.message : 'The model stopped unexpectedly.' } : h));
     }
   };
-  const acceptCode = (h: { id: string; code: string; from: string }) => {
+  /** The other cells' code, to tell whether the names they define may have changed. */
+  const otherCode = (id: string) => JSON.stringify((current.current?.cells ?? []).filter((c) => c.id !== id).map((c) => c.code));
+  /** The names the other cells define: Python's own reading when it's running, else a close guess. */
+  const definedBy = async (others: { id: string; code: string }[]): Promise<string[]> => {
+    if (python.value.kind !== 'ready') return others.flatMap((c) => roughDefs(c.code));
+    const found = await analyzeCells(others.map((c) => ({ id: c.id, code: c.code })));
+    return others.flatMap((c, i) => {
+      const a = found[i];
+      return !a || a.error ? roughDefs(c.code) : a.defs.filter((d) => !d.startsWith('_'));
+    });
+  };
+  const stopHelp = () => {
+    helpSeq.current++;
+    cancelCodeSuggestion();
+    setHelp(null);
+  };
+  const acceptCode = (h: { id: string; code: string; from: string; others: string }) => {
     const now = current.current?.cells.find((c) => c.id === h.id)?.code;
     if (now !== h.from) return setHelp({ id: h.id, kind: 'note', text: 'The cell changed, so the suggestion was dropped. Ask again.' });
+    if (otherCode(h.id) !== h.others) return setHelp({ id: h.id, kind: 'note', text: 'Other cells changed, so the suggestion may clash with them. Ask again.' });
     patchCell(h.id, { code: h.code });
     setHelp(null);
   };
@@ -293,6 +327,7 @@ export function NotebookView({ id }: { id: string }) {
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(`[data-cell-code="${cell.id}"]`)?.focus());
   };
   const deleteCell = (cellId: string) => {
+    if (help?.id === cellId) stopHelp();
     // The cells that read its names lose their outputs with them. Before the first run (a
     // notebook just opened) what it defines and what they read aren't known yet, so any output
     // that might have come from it goes.
@@ -454,7 +489,7 @@ export function NotebookView({ id }: { id: string }) {
                   {help.kind === 'working' && (
                     <>
                       <span>Writing code…</span>
-                      <button type="button" class="btn small" onClick={() => (cancelCodeSuggestion(), setHelp(null))}>
+                      <button type="button" class="btn small" onClick={stopHelp}>
                         Stop
                       </button>
                     </>
@@ -464,7 +499,7 @@ export function NotebookView({ id }: { id: string }) {
                     <>
                       <p class="write-help-label">Suggested code: check it, then run the cell</p>
                       <div class="write-help-text md">
-                        <Markdown text={'```python\n' + help.code + '\n```'} />
+                        <Markdown text={fencedPython(help.code)} />
                       </div>
                       <div class="row">
                         <button type="button" class="btn small primary" onClick={() => acceptCode(help)}>
