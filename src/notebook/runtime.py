@@ -100,125 +100,164 @@ def _join(*states):
 
 
 class _Flow:
-    """How a block can end: falling through to the next statement (with the names then certainly
-    bound, or None if it never does), and the names bound at each break and continue in it."""
+    """How a block can end: falling through to the next statement with the names then certainly
+    bound (None if it never does), and the names bound at each break and continue in it (each
+    set once). A raise needs no record: what is certain where it's caught is worked out from
+    what the try or with started with."""
 
     def __init__(self, normal, breaks=(), continues=()):
-        self.normal, self.breaks, self.continues = normal, list(breaks), list(continues)
+        uniq = lambda states: [set(st) for st in {frozenset(st) for st in states}]
+        self.normal, self.breaks, self.continues = normal, uniq(breaks), uniq(continues)
+
+    def copy(self):
+        return _Flow(None if self.normal is None else set(self.normal), self.breaks, self.continues)
 
 
-def _class_body(stmts, bound, globals_, nonlocals, out):
-    """Walk class-body statements in order, following every way control can go. `x += 1` reads the
-    global x when the class hasn't certainly bound x yet (Python then falls back to the global),
-    unless the class declares x `nonlocal`. Code after a break, continue or raise never runs."""
-    state, breaks, continues = set(bound), [], []
+class _TooBig(Exception):
+    pass
 
-    def walk(body, entry):
-        flow = _class_body(body, entry, globals_, nonlocals, out)
-        breaks.extend(flow.breaks)
-        continues.extend(flow.continues)
-        return flow.normal
 
-    for stmt in stmts:
-        if state is None:
-            break
-        if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
-            name = stmt.target.id
-            if name in globals_ or (name not in nonlocals and name not in state):
-                out.add(name)
-            state.add(name)
-        elif isinstance(stmt, ast.Break):
-            breaks.append(state)
-            state = None
-        elif isinstance(stmt, ast.Continue):
-            continues.append(state)
-            state = None
-        elif isinstance(stmt, (ast.Raise, ast.Return)):
-            state = None
-        elif isinstance(stmt, ast.Delete):
-            for t in stmt.targets:
-                state -= _bound_names(t)
-        elif isinstance(stmt, ast.If):
-            state = _join(walk(stmt.body, set(state)), walk(stmt.orelse, set(state)))
-        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
-            # The loop's head is reached from before the loop and from the end of every pass or
-            # continue; repeat until what is certain there stops shrinking. The else runs from
-            # the head when the loop ends; a break leaves from wherever it is.
-            target = _bound_names(stmt.target) if not isinstance(stmt, ast.While) else set()
-            head = set(state)
-            while True:
-                inner = _class_body(stmt.body, head | target, globals_, nonlocals, out)
-                back = _join(inner.normal, *inner.continues)
-                nxt = head if back is None else head & back
-                if nxt == head:
-                    break
-                head = nxt
-            ended = walk(stmt.orelse, set(head))
-            state = _join(ended, *inner.breaks)
-        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
-            for item in stmt.items:
-                if item.optional_vars is not None:
-                    state |= _bound_names(item.optional_vars)
-            entry = set(state)
-            # A context manager can swallow an exception raised anywhere in the body, as a
-            # handler can, and go on after the with: so only what was bound before it and not
-            # deleted is certain after it, as with try/except.
-            state = _join(walk(stmt.body, state), entry - _deleted(stmt.body))
-        elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
-            # A handler may start anywhere in the body: before its bindings, after its dels.
-            # The else follows the whole body. Python deletes `except ... as e`'s name when the
-            # handler ends. finally runs after any of these, on their break or continue too, or
-            # partway through one on an exception.
-            def sub(body, entry):
-                return _class_body(body, entry, globals_, nonlocals, out)
+def _may_raise(stmts):
+    """Whether running these statements can raise: anything but pass, break and continue can."""
+    return any(not isinstance(n, (ast.Pass, ast.Break, ast.Continue)) for n in stmts)
 
-            done = sub(stmt.body, set(state))
-            flows = [done, sub(stmt.orelse, done.normal) if done.normal is not None else _Flow(None)]
-            ended = [flows[1].normal]
-            caught = set(state) - _deleted(stmt.body)
-            for h in stmt.handlers:
-                handled = sub(h.body, caught | ({h.name} if h.name else set()))
-                if handled.normal is not None:
-                    handled.normal.discard(h.name)
-                handled.breaks = [b - {h.name} for b in handled.breaks]
-                handled.continues = [c - {h.name} for c in handled.continues]
-                flows.append(handled)
-                ended.append(handled.normal)
-            after = _join(*ended)
-            pending_b = [b for f in flows for b in f.breaks]
-            pending_c = [c for f in flows for c in f.continues]
-            if not stmt.finalbody:
-                breaks.extend(pending_b)
-                continues.extend(pending_c)
-                state = after
+
+class _ClassWalk:
+    """Walk a class body in order, following every way control can go. `x += 1` reads the global x
+    when the class hasn't certainly bound x yet (Python then falls back to the global), unless the
+    class declares x `nonlocal`. Each block is walked once per set of names certainly bound on the
+    way in, so nested try/finally stays cheap, and a body too tangled to follow within a budget
+    is read the safe way: every `x += 1` in it may read the global."""
+
+    LIMIT = 20000
+
+    def __init__(self, globals_, nonlocals, out):
+        self.globals, self.nonlocals, self.out = globals_, nonlocals, out
+        self.memo, self.steps = {}, 0
+
+    def block(self, stmts, bound):
+        key = (id(stmts), frozenset(bound))
+        if key not in self.memo:
+            self.memo[key] = self._block(stmts, set(bound))
+        return self.memo[key].copy()
+
+    def _block(self, stmts, state):
+        breaks, continues = [], []
+
+        def take(flow):
+            breaks.extend(flow.breaks)
+            continues.extend(flow.continues)
+            return flow.normal
+
+        for stmt in stmts:
+            if state is None:
+                break
+            self.steps += 1
+            if self.steps > self.LIMIT:
+                raise _TooBig()
+            if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
+                name = stmt.target.id
+                if name in self.globals or (name not in self.nonlocals and name not in state):
+                    self.out.add(name)
+                _aug_targets([stmt.value], self.out, set())
+                state.add(name)
+            elif isinstance(stmt, ast.Break):
+                breaks.append(state)
+                state = None
+            elif isinstance(stmt, ast.Continue):
+                continues.append(state)
+                state = None
+            elif isinstance(stmt, (ast.Raise, ast.Return)):
+                state = None
+            elif isinstance(stmt, ast.Delete):
+                for t in stmt.targets:
+                    state -= _bound_names(t)
+            elif isinstance(stmt, ast.If):
+                state = _join(take(self.block(stmt.body, state)), take(self.block(stmt.orelse, state)))
+            elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+                # The loop's head is reached from before the loop and from the end of every pass or
+                # continue; repeat until what is certain there stops shrinking. The else runs from
+                # the head when the loop ends (never, for `while True`); a break leaves from where
+                # it is.
+                target = _bound_names(stmt.target) if not isinstance(stmt, ast.While) else set()
+                head = set(state)
+                while True:
+                    inner = self.block(stmt.body, head | target)
+                    back = _join(inner.normal, *inner.continues)
+                    nxt = head if back is None else head & back
+                    if nxt == head:
+                        break
+                    head = nxt
+                forever = isinstance(stmt, ast.While) and isinstance(stmt.test, ast.Constant) and bool(stmt.test.value)
+                ended = None if forever else take(self.block(stmt.orelse, head))
+                state = _join(ended, *inner.breaks)
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                for item in stmt.items:
+                    if item.optional_vars is not None:
+                        state |= _bound_names(item.optional_vars)
+                # A context manager can swallow an exception raised anywhere in the body, as a
+                # handler can, and go on after the with. A break or continue it can't stop.
+                swallowed = state - _deleted(stmt.body) if _may_raise(list(_walk_scope(stmt.body))) else None
+                state = _join(take(self.block(stmt.body, state)), swallowed)
+            elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+                state = self._try(stmt, state, take, breaks, continues)
+            elif isinstance(stmt, ast.Match):
+                # A case's pattern binds its captures; no case may match.
+                paths = [set(state)]
+                for case in stmt.cases:
+                    captures = {n for p in ast.walk(case.pattern) for n in (getattr(p, "name", None), getattr(p, "rest", None)) if n}
+                    paths.append(take(self.block(case.body, state | captures)))
+                state = _join(*paths)
             else:
-                # finally is walked once, from what is certain on every way into it (an exception
-                # partway included), for its reads. A way out of the try then leaves with what it
-                # had, less what finally may delete, plus what finally certainly binds; if finally
-                # can't fall through, its own exit replaces them.
-                partway = set(state) - _deleted(stmt.body + stmt.orelse + [n for h in stmt.handlers for n in h.body])
-                partway -= {h.name for h in stmt.handlers if h.name}
-                least = _join(partway, after, *pending_b, *pending_c)
-                fin = walk(stmt.finalbody, least)
-                if fin is None:
-                    state = None
-                else:
-                    gone = _deleted(stmt.finalbody)
-                    through = lambda st: (st - gone) | fin
-                    breaks.extend(through(b) for b in pending_b)
-                    continues.extend(through(c) for c in pending_c)
-                    state = through(after) if after is not None else None
-        elif isinstance(stmt, ast.Match):
-            # A case's pattern binds its captures; no case may match.
-            paths = [set(state)]
-            for case in stmt.cases:
-                captures = {n for p in ast.walk(case.pattern) for n in (getattr(p, "name", None), getattr(p, "rest", None)) if n}
-                paths.append(walk(case.body, set(state) | captures))
-            state = _join(*paths)
-        else:
-            _aug_targets([stmt], out, set())
-            state |= _assigned(stmt)
-    return _Flow(state, breaks, continues)
+                _aug_targets([stmt], self.out, set())
+                state |= _assigned(stmt)
+        return _Flow(state, breaks, continues)
+
+    def _try(self, stmt, state, take, breaks, continues):
+        """A handler may start anywhere in the body: before its bindings, after its dels. The
+        else follows the whole body. Python deletes `except ... as e`'s name when the handler
+        ends. finally runs on every way out of these, each walked from its own names: the
+        normal one, each break and continue, and an exception partway through (the least that
+        any raise can have bound)."""
+        done = self.block(stmt.body, state)
+        flows = [done, self.block(stmt.orelse, done.normal) if done.normal is not None else _Flow(None)]
+        caught = state - _deleted(stmt.body)
+        for h in stmt.handlers:
+            handled = self.block(h.body, caught | ({h.name} if h.name else set()))
+            if h.name:
+                for st in [handled.normal, *handled.breaks, *handled.continues]:
+                    if st is not None:
+                        st.discard(h.name)
+            flows.append(handled)
+        after = _join(*[f.normal for f in flows[1:]])
+        pending = {"b": [st for f in flows for st in f.breaks], "c": [st for f in flows for st in f.continues]}
+        if not stmt.finalbody:
+            breaks.extend(pending["b"])
+            continues.extend(pending["c"])
+            return after
+        partway = state - _deleted(stmt.body + stmt.orelse + [n for h in stmt.handlers for n in h.body])
+        partway -= {h.name for h in stmt.handlers if h.name}
+        # An exception partway through: finally runs, then the exception goes on.
+        take(self.block(stmt.finalbody, partway))
+        for kind, sink in (("b", breaks), ("c", continues)):
+            for st in pending[kind]:
+                left = take(self.block(stmt.finalbody, st))
+                if left is not None:
+                    sink.append(left)
+        return take(self.block(stmt.finalbody, after)) if after is not None else None
+
+
+def _class_reads(node, out):
+    """The globals a class body's `x += 1` statements may read."""
+    globals_, nonlocals = _own_decls(node, ast.Global), _own_decls(node, ast.Nonlocal)
+    try:
+        _ClassWalk(globals_, nonlocals, out).block(node.body, set())
+    except _TooBig:
+        for n in _walk_scope(node.body):
+            if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id not in nonlocals:
+                out.add(n.target.id)
+            elif isinstance(n, _SCOPES):
+                _aug_targets([n], out, set())
 
 
 def _aug_targets(nodes, out, declared=None):
@@ -230,7 +269,7 @@ def _aug_targets(nodes, out, declared=None):
             _aug_targets(ast.iter_child_nodes(node), out, _own_decls(node, ast.Global))
             continue
         if isinstance(node, ast.ClassDef):
-            _class_body(node.body, set(), _own_decls(node, ast.Global), _own_decls(node, ast.Nonlocal), out)
+            _class_reads(node, out)
             continue
         if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
             if declared is None or node.target.id in declared:

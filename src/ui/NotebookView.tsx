@@ -119,7 +119,10 @@ export function NotebookView({ id }: { id: string }) {
       for (const a of analysis) {
         const before = published.current.get(a.id) ?? [];
         const now = new Set(a.error ? [] : a.defs);
-        forgetNames(before.filter((d) => !now.has(d)));
+        const dropped = before.filter((d) => !now.has(d));
+        forgetNames(dropped);
+        // Python no longer holds what it ran, whatever its code is now.
+        if (dropped.length) ranCode.current.delete(a.id);
         published.current.set(a.id, before.filter((d) => now.has(d)));
         if (!a.error) lastDefs.current.set(a.id, a.defs.filter((d) => !d.startsWith('_')));
       }
@@ -144,19 +147,28 @@ export function NotebookView({ id }: { id: string }) {
       }
       // A cell reads what the cells above it hold in Python now: any of those whose code changed
       // since it last ran, or that hasn't run in this Python, runs first, as marimo does.
-      const asked = ids === 'all' ? [] : ids.filter((x) => !why[x]);
-      const outdated = new Set<string>();
-      const seen = new Set<string>();
-      const up = [...asked];
-      while (up.length) {
-        for (const p of graph.parents.get(up.pop()!) ?? []) {
-          if (seen.has(p)) continue;
-          seen.add(p);
-          up.push(p);
-          if (ranCode.current.get(p) !== code.get(p)) outdated.add(p);
+      // That holds for every cell the run takes in, so the plan grows until none of them reads
+      // an outdated cell that isn't in it.
+      let order = graph.order;
+      if (ids !== 'all') {
+        const seeds = new Set(ids.filter((x) => !why[x]));
+        const seen = new Set<string>();
+        for (;;) {
+          order = affected(graph, [...seeds]);
+          const up = order.filter((x) => !seen.has(x));
+          const before = seeds.size;
+          while (up.length) {
+            const cid = up.pop()!;
+            if (seen.has(cid)) continue;
+            seen.add(cid);
+            for (const p of graph.parents.get(cid) ?? []) {
+              if (ranCode.current.get(p) !== code.get(p)) seeds.add(p);
+              up.push(p);
+            }
+          }
+          if (seeds.size === before) break;
         }
       }
-      const order = ids === 'all' ? graph.order : affected(graph, [...asked, ...outdated]);
       // A cell that can't run shows why, never an output from before, whichever cells were asked for:
       // cleared in one update, and the reasons shown now, so a Stop partway still leaves them.
       // Cells about to run lose theirs too: a Stop partway restarts Python, and their outputs
@@ -226,11 +238,15 @@ export function NotebookView({ id }: { id: string }) {
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(`[data-cell-code="${cell.id}"]`)?.focus());
   };
   const deleteCell = (cellId: string) => {
-    // The cells that read its names lose their outputs with them.
-    const gone = new Set(published.current.get(cellId) ?? []);
-    const cells = current.current.cells
-      .filter((c) => c.id !== cellId)
-      .map((c) => (c.result && (names.current.get(c.id)?.refs ?? []).some((r) => gone.has(r)) ? { ...c, result: undefined } : c));
+    // The cells that read its names lose their outputs with them. Before the first run (a
+    // notebook just opened) what it defines and what they read aren't known yet, so any output
+    // that might have come from it goes.
+    const deleted = current.current.cells.find((c) => c.id === cellId);
+    const known = names.current.get(cellId);
+    const gone = new Set([...(published.current.get(cellId) ?? []), ...(known?.error ? [] : (known?.defs ?? []))]);
+    const unknown = !known && !!deleted?.code.trim();
+    const stale = (c: NotebookCell) => unknown || (names.current.get(c.id)?.refs ?? []).some((r) => gone.has(r));
+    const cells = current.current.cells.filter((c) => c.id !== cellId).map((c) => (c.result && stale(c) ? { ...c, result: undefined } : c));
     forgetNames([...gone]);
     ranCode.current.delete(cellId);
     published.current.delete(cellId);

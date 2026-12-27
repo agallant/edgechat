@@ -80,6 +80,15 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(analyze('class C:\n    for i in [1]:\n        try:\n            break\n        finally:\n            x = 1\n    else:\n        x = 0\n    x += 1').refs).toEqual([]);
     expect(analyze('class C:\n    with suppress(ValueError):\n        raise ValueError()\n    x += 1').refs).toEqual(['ValueError', 'suppress', 'x']);
     expect(analyze('class C:\n    with suppress(ValueError):\n        if c:\n            raise ValueError()\n        x = 1\n    x += 1').refs).toEqual(['ValueError', 'c', 'suppress', 'x']);
+    // A with can't swallow a break; finally's own raise doesn't undo what the try leaves bound;
+    // `while True` ends only by a break.
+    expect(analyze('class C:\n    for i in [1]:\n        with suppress(ValueError):\n            break\n        x += 1').refs).toEqual(['ValueError', 'suppress']);
+    expect(analyze('class C:\n    try:\n        x = 1\n    finally:\n        if abort:\n            del x\n            raise ValueError()\n    x += 1').refs).toEqual(['ValueError', 'abort']);
+    expect(analyze('class C:\n    while True:\n        x = 1\n        break\n    else:\n        pass\n    x += 1').refs).toEqual([]);
+    // A class body too big to follow is read the safe way: every `x += 1` may read the global.
+    // (Built in Python: the source is too long for a command line.)
+    const big = py(`runtime.analyze("class C:\\n" + "    if c:\\n        y = 1\\n" * 12000 + "    x = 1\\n    x += 1\\n")`) as { refs: string[] };
+    expect(big.refs).toContain('x');
     // Nested finally blocks are walked once each, not once per way in.
     let deep = 'class C:\n';
     for (let i = 0; i < 18; i++) {
