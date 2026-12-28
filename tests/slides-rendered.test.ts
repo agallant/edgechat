@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { slideRanges } from '../src/artifacts/slides';
-import { engine, inRenderedCode, renderedSlideRanges } from '../src/ui/artifacts/marp';
+import { blockEndAt, engine, renderedSlideRanges, touchesRenderedCode } from '../src/ui/artifacts/marp';
+import { bulletsAt } from '../src/artifacts/slides';
 
 const hd = '---\nmarp: true\nheadingDivider: 2\n---\n\n';
 // Lists, rules, quotes, code and heading dividers that a Markdown estimate can get wrong.
@@ -54,7 +55,19 @@ describe('slide ranges from the renderer', () => {
   it('has one range per rendered slide, for every deck', () => {
     for (const deck of decks) {
       const sections = (engine().render(deck).html.match(/<section/g) ?? []).length;
-      expect(renderedSlideRanges(deck).length, deck).toBe(sections);
+      const ranges = renderedSlideRanges(deck);
+      expect(ranges.length, deck).toBe(sections);
+      // In order, inside the deck, not overlapping, and each holding its slide's headings.
+      let last = 0;
+      ranges.forEach(([from, to], n) => {
+        expect(from, deck).toBeGreaterThanOrEqual(last);
+        expect(to, deck).toBeGreaterThanOrEqual(from);
+        expect(to, deck).toBeLessThanOrEqual(deck.length);
+        last = to;
+        const section = engine().render(deck).html.split('<section').slice(1)[n] ?? '';
+        for (const [, text] of section.matchAll(/<h[1-6][^>]*>([^<]*)</g))
+          for (const word of (text ?? '').split(/\s+/).filter(Boolean)) expect(deck.slice(from, to), deck).toContain(word);
+      });
     }
   });
 
@@ -74,19 +87,57 @@ describe('slide ranges from the renderer', () => {
     expect(renderedSlideRanges(listFenceDirective)).toHaveLength(1);
   });
 
-  it('knows when the cursor is in code', () => {
+  it('knows when the cursor or a selection is in code', () => {
+    const code = (deck: string, at: number, end = at) => touchesRenderedCode(deck, at, end);
     const deck = '# A\n\n```js\nconst a = 1;\n```\n\n- after\n\ntext\n\n    indented code\n';
-    expect(inRenderedCode(deck, deck.indexOf('const') + 3)).toBe(true);
-    expect(inRenderedCode(deck, deck.indexOf('- after') + 7)).toBe(false);
-    expect(inRenderedCode(deck, deck.indexOf('```\n\n') + 3)).toBe(false);
-    expect(inRenderedCode(deck, deck.indexOf('indented') + 3)).toBe(true);
-    expect(inRenderedCode('# A\n\n```\nopen', 12)).toBe(true);
+    expect(code(deck, deck.indexOf('const') + 3)).toBe(true);
+    expect(code(deck, deck.indexOf('- after') + 7)).toBe(false);
+    expect(code(deck, deck.indexOf('```\n\n') + 3)).toBe(false);
+    expect(code(deck, deck.indexOf('```js'))).toBe(true);
+    expect(code(deck, deck.indexOf('indented') + 3)).toBe(true);
+    // An open fence runs to the end, with or without a last line break.
+    expect(code('# A\n\n```\nopen', 12)).toBe(true);
+    expect(code('# A\n\n```\ncode\n', 14)).toBe(true);
+    // Text after a fence on its last line is code, so the fence is still open.
+    for (const open of ['# A\n\n```\ncode\n```tail', '# A\n\n```\ncode\n    ```']) expect(code(open, open.length), open).toBe(true);
+    expect(code('# A\n\n```\ncode\n```', 17)).toBe(false);
+    // A fence in a quote closes with the quote's marker.
+    const quoted = '# A\n\n> ```\n> code\n> ```';
+    expect(code(quoted, quoted.length)).toBe(false);
+    expect(code(quoted, quoted.indexOf('code'))).toBe(true);
+    // A selection from text into code, but not all of it, is turned down; all of it is fine.
+    const both = '# A\n\nIntro\n\n```\ncode\n```\n\n- b\n';
+    expect(code(both, both.indexOf('Intro'), both.indexOf('code') + 4)).toBe(true);
+    expect(code(both, both.indexOf('Intro'), both.indexOf('- b'))).toBe(false);
+    expect(code(both, both.indexOf('Intro'), both.indexOf('Intro') + 5)).toBe(false);
     // Comment openers in inline code or in code, and fences in speaker notes, are read as Marpit reads them.
     const inline = '# A\n\nUse `<!--` here\n\n```\ncode\n';
-    expect(inRenderedCode(inline, inline.length - 1)).toBe(true);
+    expect(code(inline, inline.length - 1)).toBe(true);
     const literal = '# A\n\n```\n<!--\n```\n\n- after';
-    expect(inRenderedCode(literal, literal.length)).toBe(false);
+    expect(code(literal, literal.length)).toBe(false);
     const noted = '# A\n\n<!--\n```\nexample\n-->\n\n- Existing bullet';
-    expect(inRenderedCode(noted, noted.length)).toBe(false);
+    expect(code(noted, noted.length)).toBe(false);
+  });
+
+  it('starts the first slide where the renderer ends the front matter', () => {
+    const deck = '---\nmarp: true\n...\n\n# A\n\n---\n\n# B\n';
+    const ranges = renderedSlideRanges(deck);
+    expect(ranges).toHaveLength((engine().render(deck).html.match(/<section/g) ?? []).length);
+    expect(ranges.map(([a, b]) => deck.slice(a, b)).join('|')).toContain('# A');
+  });
+
+  it('puts new bullets after the whole paragraph or heading the cursor is in', () => {
+    const after = (deck: string, cursor: string) => {
+      const at = deck.indexOf(cursor) + cursor.length;
+      const { from, to, newLine } = bulletsAt(deck, at, deck.length, blockEndAt(deck, at));
+      const out = deck.slice(0, from) + (newLine ? '\n- New' : '- New') + deck.slice(to);
+      // The deck keeps its slides, and the bullet is in it.
+      expect((engine().render(out).html.match(/<section/g) ?? []).length, out).toBe((engine().render(deck).html.match(/<section/g) ?? []).length);
+      return out;
+    };
+    expect(after('Title\nmore\n---\n\nbody', 'Title')).toBe('Title\nmore\n---\n- New\n\nbody');
+    expect(after('> Title\n> more\n> ---\n\nbody', '> Title')).toBe('> Title\n> more\n> ---\n- New\n\nbody');
+    expect(after('# A\n\nOne line\nand another\n\n- b', 'One line')).toBe('# A\n\nOne line\nand another\n- New\n\n- b');
+    expect(after('# A\n\n- b\n', '- b')).toBe('# A\n\n- b\n- New\n');
   });
 });

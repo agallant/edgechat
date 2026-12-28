@@ -20,8 +20,10 @@ export function splitFrontMatter(md: string): { front: string; body: string } {
  * How many slides a deck has, without loading the renderer: one more than its slide breaks.
  * A break is a rule (`---`, `***`, `___`) on a line of its own, outside code blocks and HTML
  * comments, unless it's a `---` right under a line of paragraph text, which underlines a heading.
- * It follows Marpit for decks written the usual way; the slide screens prefer the renderer's
- * count once it has loaded.
+ * It follows Marpit for decks written the usual way, but it is an estimate: it doesn't follow
+ * code fences opened behind quote or list markers, for one. The slide screens prefer the
+ * renderer's count once it has loaded, and writing help uses the renderer's slides
+ * (`renderedSlideRanges`).
  */
 export function countSlides(deck: string): number {
   return splitSlides(deck).length;
@@ -251,7 +253,13 @@ export function slideIndexAt(deck: string, offset: number, ranges = slideRanges(
  * under its text, so after a heading's text they go after the underline, if it's still on the
  * slide, which ends at `slideEnd`.
  */
-export function bulletsAt(text: string, at: number, slideEnd = text.length): { from: number; to: number; newLine: boolean } {
+export function bulletsAt(
+  text: string,
+  at: number,
+  slideEnd = text.length,
+  /** Where the renderer ends the block the cursor is in, when it has loaded; it then decides. */
+  blockEnd?: number,
+): { from: number; to: number; newLine: boolean } {
   const lineEnd = (i: number) => {
     const end = text.indexOf('\n', i);
     return end < 0 ? text.length : end;
@@ -260,6 +268,7 @@ export function bulletsAt(text: string, at: number, slideEnd = text.length): { f
   let end = lineEnd(at);
   const line = text.slice(start, end);
   if (/^\s*(?:[-*+]\s*)?$/.test(line)) return { from: start, to: end, newLine: false };
+  if (blockEnd !== undefined && blockEnd >= end && blockEnd <= slideEnd) return { from: blockEnd, to: blockEnd, newLine: true };
   // In a blockquote, the underline must be in the same quote as its text ("> Title\n> ---").
   const quoteOf = (l: string) => /^(?:[ \t]{0,3}>[ \t]?)*/.exec(l)?.[0] ?? '';
   const quote = quoteOf(line);

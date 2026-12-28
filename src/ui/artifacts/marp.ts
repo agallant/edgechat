@@ -10,7 +10,6 @@
 import { Marpit } from '@marp-team/marpit';
 import MarkdownIt from 'markdown-it';
 import type { Token } from 'markdown-it';
-import { splitFrontMatter } from '../../artifacts/slides';
 
 /** Named "default" so a deck that says `theme: default` looks like this here and like Marp's own in Marp. */
 const THEME = `
@@ -104,11 +103,17 @@ export function renderedSlideRanges(deck: string): [number, number][] {
     }
     const line = t.map[0];
     // A slide a heading starts (headingDivider) opens on that heading; one a rule starts opens on the rule.
-    const heading = tokens.slice(i + 1).find((n) => n.type === 'heading_open' || n.type === 'marpit_slide_close');
+    let heading: Token | undefined;
+    for (let n = i + 1; n < tokens.length && !heading; n++) {
+      const type = tokens[n]?.type;
+      if (type === 'heading_open' || type === 'marpit_slide_close') heading = tokens[n];
+    }
     starts.push({ line, isBreak: !(heading?.type === 'heading_open' && heading.map?.[0] === line) });
   });
   const ranges: [number, number][] = [];
-  let start = splitFrontMatter(deck).front.length;
+  // The first slide starts after the front matter, where the renderer ends it.
+  const front = tokens.find((t) => t.type === 'front_matter')?.map;
+  let start = front ? at(front[1]) : 0;
   for (const { line, isBreak } of starts) {
     const lineAt = at(line);
     ranges.push([start, Math.max(start, lineAt - 1)]);
@@ -118,20 +123,61 @@ export function renderedSlideRanges(deck: string): [number, number][] {
   return ranges;
 }
 
-/** Whether `offset` in `deck` is inside a code block (fenced or indented), as the renderer reads it. */
-export function inRenderedCode(deck: string, offset: number): boolean {
+/**
+ * Where the paragraph or heading the cursor at `offset` is in ends, as the renderer reads it: the
+ * end of its last line, so new lines after it leave it whole (a setext heading keeps its underline,
+ * a paragraph its later lines). Undefined when the cursor isn't in one.
+ */
+export function blockEndAt(deck: string, offset: number): number | undefined {
   const lines = lineStarts(deck);
   let line = 0;
   while ((lines[line + 1] ?? Infinity) <= offset) line++;
-  const text = (n: number) => deck.slice(lines[n] ?? deck.length, Math.max(0, (lines[n + 1] ?? deck.length) - 1));
-  return parse(deck).some((t) => {
-      if ((t.type !== 'fence' && t.type !== 'code_block') || !t.map) return false;
-      const [from, to] = t.map;
-      if (line < from || line >= to) return false;
-      // Past a fence's closing line, the cursor is after the code.
-      const closed = t.type === 'fence' && to - 1 > from && text(to - 1).trim().startsWith(t.markup) && line === to - 1;
-      return !closed || offset < (lines[line] ?? 0) + text(line).length;
-    });
+  let end: number | undefined;
+  for (const t of parse(deck)) {
+    if ((t.type !== 'paragraph_open' && t.type !== 'heading_open') || !t.map) continue;
+    // The innermost block on the line comes last.
+    if (t.map[0] <= line && line < t.map[1]) end = Math.min(deck.length, (lines[t.map[1]] ?? deck.length + 1) - 1);
+  }
+  return end;
+}
+
+/**
+ * Where each code block (fenced or indented) is in `deck`, as the renderer reads it: from the
+ * start of its first line to the end of its last, and whether a fence there closes it. A fence is
+ * closed when its lines are its opener, its content and one more, the closer: that holds in a
+ * quote or list too, where the lines carry the container's markers.
+ */
+export function codeRegions(deck: string): { from: number; to: number; closed: boolean }[] {
+  const lines = lineStarts(deck);
+  const at = (line: number) => Math.min(deck.length, lines[line] ?? deck.length);
+  const regions: { from: number; to: number; closed: boolean }[] = [];
+  for (const t of parse(deck)) {
+    if ((t.type !== 'fence' && t.type !== 'code_block') || !t.map) continue;
+    const [first, end] = t.map;
+    // Each content line ends in a line break, except a last one at the end of the deck.
+    const breaks = (t.content.match(/\n/g) ?? []).length;
+    const contentLines = t.content === '' || t.content.endsWith('\n') ? breaks : breaks + 1;
+    const closed = t.type === 'fence' && end - first === contentLines + 2;
+    // The end of its last line, before that line's break.
+    let to = Math.max(at(first), Math.min(deck.length, (lines[end] ?? deck.length + 1) - 1));
+    // An open fence runs to the end of the deck when nothing but blank lines follows it.
+    if (t.type === 'fence' && !closed && !/\S/.test(deck.slice(to))) to = deck.length;
+    regions.push({ from: at(first), to, closed });
+  }
+  return regions;
+}
+
+/**
+ * Whether writing help would edit code for a cursor or selection from `start` to `end`: a cursor
+ * anywhere on a code block's lines (new bullets go after its line), short of the end of a closing
+ * fence, or a selection that reaches into a code block without taking all of it.
+ */
+export function touchesRenderedCode(deck: string, start: number, end = start): boolean {
+  return codeRegions(deck).some(({ from, to, closed }) => {
+    if (start === end) return from <= start && (closed ? start < to : start <= to);
+    const overlaps = start < to + (closed ? 0 : 1) && end > from;
+    return overlaps && !(start <= from && end >= to);
+  });
 }
 
 export interface RenderedDeck {

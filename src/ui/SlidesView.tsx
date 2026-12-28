@@ -56,8 +56,8 @@ export function SlidesView({ id }: { id: string }) {
       while (e > s && /\s/.test(value[e - 1] ?? '')) e--;
       const ranges = marp.renderedSlideRanges(value);
       const [from, to] = ranges[slideIndexAt(value, s, ranges)] ?? [0, value.length];
-      // A selection across slides, or in the front matter, isn't one slide's text; nor is code.
-      if (s < from || e > to || marp.inRenderedCode(value, s)) return null;
+      // A selection across slides, or in the front matter, isn't one slide's text; nor is code, or part of it.
+      if (s < from || e > to || marp.touchesRenderedCode(value, s, e)) return null;
       const selected = value.slice(s, e);
       const heading = (s === 0 || value[s - 1] === '\n') && /^#{1,6}\s/.test(selected);
       return {
@@ -77,7 +77,7 @@ export function SlidesView({ id }: { id: string }) {
       let { from, to } = anchor;
       let put = insert;
       if (from === to && !inline) {
-        const at = bulletsAt(anchor.value, from, anchor.slideEnd);
+        const at = bulletsAt(anchor.value, from, anchor.slideEnd, marp?.blockEndAt(anchor.value, from));
         [from, to] = [at.from, at.to];
         if (at.newLine) put = `\n${insert}`;
       }
