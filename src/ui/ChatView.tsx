@@ -200,6 +200,8 @@ export function ChatView() {
         : 'Ask for math, weather, a definition…';
 
   const lastAssistant = messages.at(-1)?.role === 'assistant' ? messages.at(-1)?.id : undefined;
+  // A reply about a photo comes from the vision model, so it can be asked again with no chat model loaded.
+  const canRegenerate = s.kind === 'ready' || !!messages.at(-2)?.image;
 
   return (
     <div class="chat">
@@ -240,7 +242,7 @@ export function ChatView() {
               <MessageView
                 key={m.id}
                 message={m}
-                onRegenerate={m.id === lastAssistant && s.kind === 'ready' && !live ? () => void regenerate() : undefined}
+                onRegenerate={m.id === lastAssistant && canRegenerate && !live ? () => void regenerate() : undefined}
               />
             ))
           )}
@@ -257,12 +259,12 @@ export function ChatView() {
           disabled={false}
           busy={generating.value || !!live}
           placeholder={placeholder}
-          onSend={(t) => {
-            if (isHelpCommand(t)) return go('help');
+          onSend={(t, image) => {
+            if (!image && isHelpCommand(t)) return go('help');
             stick.current = true;
             const fresh = !convo;
             // "/weather Lisbon" is sent, and shown, as the question it stands for.
-            void send(expandSlash(t));
+            void send(image ? t : expandSlash(t), image);
             // send() names a new chat at once; the voice input already going belongs to it.
             if (fresh) born.current = activeId.value;
           }}

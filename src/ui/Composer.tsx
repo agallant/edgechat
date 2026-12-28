@@ -3,14 +3,17 @@ import { expandSlash, isUnfilled, pickedAlone, pickedText, slashMatches, type He
 import { primeTimerSound } from '../onebox/timers';
 import { caps } from '../llm/engine';
 import { acceptVoice, canRecord, hear, MAX_SECONDS, record, speechProgress, SPEECH_MODEL_MB, transcribe, voiceAccepted, VoiceTicket, type Recording } from '../voice/speech';
-import { CloseIcon, MicIcon, SendIcon, StopIcon } from './icons';
+import { shrinkPhoto } from '../vision/photo';
+import { confirmVision, VISION_MODEL_LABEL, visionProgress } from '../vision/vision';
+import { CloseIcon, MicIcon, PhotoIcon, SendIcon, StopIcon } from './icons';
 import { enterSends, isPhone } from './keys';
 
 interface Props {
   disabled: boolean;
   busy: boolean;
   placeholder: string;
-  onSend: (text: string) => void;
+  /** The message, and a photo it asks about (a small JPEG data URL), if one was attached. */
+  onSend: (text: string, image?: string) => void;
   onStop: () => void;
   /** Text to put in the box, e.g. from a suggestion chip, and what of it to select. */
   prefill?: { text: string; n: number; start?: number; end?: number };
@@ -45,6 +48,39 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
 
   useEffect(() => setActive(0), [matches.length, matches[0]?.command]);
 
+  // ---- A photo to ask about, answered by the vision model ----
+  /** The attached picture, with the chat scope it was picked in. */
+  const [attached, setAttached] = useState<{ url: string; scope: number } | null>(null);
+  const [photoError, setPhotoError] = useState('');
+  /** While a picked picture is being shrunk: Send and another pick wait for it. */
+  const [preparing, setPreparing] = useState(false);
+  /** Bumped when the chat changes, so a picture still being prepared isn't put in another chat. */
+  const photoScope = useRef(0);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const pickPhoto = () => {
+    setPhotoError('');
+    if (preparing || !confirmVision()) return;
+    photoInput.current?.click();
+  };
+  const attach = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (photoInput.current) photoInput.current.value = '';
+    if (!file || preparing) return;
+    const scope = photoScope.current;
+    setPreparing(true);
+    try {
+      const shrunk = await shrinkPhoto(file);
+      // Picked in a chat that has since been left: it isn't this chat's picture.
+      if (scope !== photoScope.current) return;
+      setAttached({ url: shrunk, scope });
+      ref.current?.focus();
+    } catch (err) {
+      if (scope === photoScope.current) setPhotoError(err instanceof Error ? err.message : 'That picture couldn’t be read.');
+    } finally {
+      if (scope === photoScope.current) setPreparing(false);
+    }
+  };
+
   // ---- Voice input: record, then Whisper on the device turns it into text in the box ----
   const [listening, setListening] = useState<'off' | 'recording' | 'transcribing'>('off');
   const [seconds, setSeconds] = useState(0);
@@ -53,6 +89,14 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   /** Whether a recording or its text still matters: not after a cancel, a chat switch or unmount. */
   const ticket = useRef(new VoiceTicket()).current;
   ticket.see(chatId, bornChatId);
+  // Counted while rendering, like the ticket, so a picture finishing just after a switch is dropped.
+  const seenSwitches = useRef(ticket.switches);
+  if (seenSwitches.current !== ticket.switches) {
+    seenSwitches.current = ticket.switches;
+    photoScope.current++;
+  }
+  // Only this chat's picture counts, from the very render that shows the new chat (the effect clearing it runs later).
+  const photo = attached && attached.scope === photoScope.current ? attached.url : null;
   /** Set while the microphone is being asked for, so a second tap doesn't open a second one. */
   const starting = useRef(false);
   useEffect(() => {
@@ -78,6 +122,10 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
       return;
     }
     dropVoice();
+    // A picture belongs to the chat it was picked in.
+    setAttached(null);
+    setPhotoError('');
+    setPreparing(false);
   }, [ticket.switches]);
 
   const startVoice = async () => {
@@ -175,7 +223,13 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   }, [prefill]);
 
   const submit = () => {
-    if (disabled || busy || !text.trim()) return;
+    if (disabled || busy || preparing || (!text.trim() && !photo)) return;
+    if (photo) {
+      onSend(text, photo);
+      setAttached(null);
+      setText('');
+      return;
+    }
     // A picked template with no subject typed into it, even after edits: wait for the subject.
     if (template.current && isUnfilled(text)) {
       ref.current?.focus();
@@ -275,20 +329,58 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
           }
         }}
       />
-      {(listening !== 'off' || voiceError) && (
-        <p class={`voice-status${voiceError ? ' error' : ''}`} role={voiceError ? 'alert' : 'status'}>
-          {voiceError ||
-            (listening === 'recording'
-              ? `Listening… ${seconds}s of ${MAX_SECONDS}s. Tap the square when you’re done.`
-              : speechProgress.value
-                ? `Downloading the speech model… ${speechProgress.value.total ? Math.floor((speechProgress.value.loaded / speechProgress.value.total) * 100) : 0}%`
-                : 'Turning speech into text…')}
-          {voiceError && (
-            <button type="button" class="link-btn inline" onClick={() => setVoiceError('')}>
+      <div class="composer-above">
+        {photo && (
+          <div class="photo-chip">
+            <img src={photo} alt="Picture to ask about" />
+            <span>{text.trim() ? 'Asking about this picture' : 'Ask about this picture, or send to describe it'}</span>
+            <button type="button" class="icon-btn" onClick={() => setAttached(null)} aria-label="Remove the picture">
+              <CloseIcon size={16} />
+            </button>
+          </div>
+        )}
+        {photoError && (
+          <p class="voice-status error" role="alert">
+            {photoError}{' '}
+            <button type="button" class="link-btn inline" onClick={() => setPhotoError('')}>
               Dismiss
             </button>
-          )}
-        </p>
+          </p>
+        )}
+        {busy && visionProgress.value && visionProgress.value.loaded < visionProgress.value.total && (
+          <p class="voice-status" role="status">
+            Downloading {VISION_MODEL_LABEL}…{' '}
+            {visionProgress.value.total ? Math.floor((visionProgress.value.loaded / visionProgress.value.total) * 100) : 0}%
+          </p>
+        )}
+        {preparing && (
+          <p class="voice-status" role="status">
+            Preparing the picture…
+          </p>
+        )}
+        {(listening !== 'off' || voiceError) && (
+          <p class={`voice-status${voiceError ? ' error' : ''}`} role={voiceError ? 'alert' : 'status'}>
+            {voiceError ||
+              (listening === 'recording'
+                ? `Listening… ${seconds}s of ${MAX_SECONDS}s. Tap the square when you’re done.`
+                : speechProgress.value
+                  ? `Downloading the speech model… ${speechProgress.value.total ? Math.floor((speechProgress.value.loaded / speechProgress.value.total) * 100) : 0}%`
+                  : 'Turning speech into text…')}
+            {voiceError && (
+              <button type="button" class="link-btn inline" onClick={() => setVoiceError('')}>
+                Dismiss
+              </button>
+            )}
+          </p>
+        )}
+      </div>
+      {!busy && listening === 'off' && (
+        <>
+          <button type="button" class="icon-btn voice-btn" onClick={pickPhoto} disabled={preparing} aria-label="Ask about a picture">
+            <PhotoIcon size={20} />
+          </button>
+          <input ref={photoInput} type="file" accept="image/*" hidden onChange={(e) => void attach(e.currentTarget.files)} />
+        </>
       )}
       {voice && listening === 'recording' && (
         <button type="button" class="icon-btn voice-cancel" onClick={cancelVoice} aria-label="Cancel recording">
@@ -313,7 +405,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
           <StopIcon />
         </button>
       ) : (
-        <button type="submit" class="send-btn" disabled={disabled || !text.trim()} aria-label="Send message">
+        <button type="submit" class="send-btn" disabled={disabled || preparing || (!text.trim() && !photo)} aria-label="Send message">
           <SendIcon />
         </button>
       )}
