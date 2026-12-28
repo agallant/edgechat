@@ -190,6 +190,8 @@ describe('where slides are', () => {
     // Setext: the underline stays under the title, so the slide isn't split.
     expect(after('Title\n---\n\ntext', 'Title')).toBe('Title\n---\n- New\n\ntext');
     expect(after('Title\n===\n', 'Title')).toBe('Title\n===\n- New\n');
+    // "#Title" (no space) is paragraph text, so --- under it is still its underline.
+    expect(after('#Title\n---\n\ntext', '#Title')).toBe('#Title\n---\n- New\n\ntext');
     // A bullet followed by a rule is not a heading: the rule stays a break after the new bullet.
     expect(after('- a\n---\n', '- a')).toBe('- a\n- New\n---\n');
     expect(after('## T\n- \n', '## T\n- ')).toBe('## T\n- New\n');

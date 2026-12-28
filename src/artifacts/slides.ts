@@ -200,7 +200,7 @@ export function bulletsAt(text: string, at: number, slideEnd = text.length): { f
   let end = lineEnd(at);
   const line = text.slice(start, end);
   if (/^\s*(?:[-*+]\s*)?$/.test(line)) return { from: start, to: end, newLine: false };
-  if (end < slideEnd && !/^\s{0,3}(?:#|[-*+]\s|\d{1,9}[.)]\s|>|`{3}|~{3})/.test(line) && !/^\s{4}/.test(line)) {
+  if (end < slideEnd && !/^\s{0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d{1,9}[.)]\s|>|`{3}|~{3})/.test(line) && !/^\s{4}/.test(line)) {
     const next = lineEnd(end + 1);
     // Only an underline that is part of this slide; a break after it starts the next slide.
     if (next <= slideEnd && /^\s{0,3}(?:=+|-+)\s*$/.test(text.slice(end + 1, next))) end = next;
