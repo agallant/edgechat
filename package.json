@@ -18,7 +18,9 @@
     "@preact/signals": "^2.12.0",
     "fzstd": "^0.1.1",
     "idb": "^8.0.4",
+    "jszip": "^3.10.2",
     "markdown-it": "^15.1.0",
+    "pptxgenjs": "4.0.1",
     "preact": "^11.3.0",
     "pyodide": "314.0.8"
   },
@@ -34,5 +36,10 @@
     "vite": "^8.4.3",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "pptxgenjs": {
+      "image-size": "^2.0.3"
+    }
   }
 }

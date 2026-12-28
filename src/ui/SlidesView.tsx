@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { downloadText, escapeHtml, fileName } from '../artifacts/export';
+import { downloadBlob, downloadText, escapeHtml, fileName } from '../artifacts/export';
 import { countSlides } from '../artifacts/slides';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import type { RenderedDeck } from './artifacts/marp';
@@ -67,9 +67,18 @@ export function SlidesView({ id }: { id: string }) {
   // The renderer's own count once it has drawn the deck; until then, the same rules read from the text.
   const count = deck ? Math.max(1, deck.notes.length) : countSlides(current().content);
 
-  const exportAs = (kind: 'md' | 'html' | 'pdf') => {
+  const exportAs = (kind: 'md' | 'html' | 'pdf' | 'pptx') => {
     const a = current();
     if (kind === 'md') return downloadText(fileName(a.title, 'md'), a.content, 'text/markdown;charset=utf-8');
+    if (kind === 'pptx') {
+      import('../artifacts/pptx')
+        .then(({ toPptx }) => toPptx(a.title, a.content))
+        .then(
+          (blob) => downloadBlob(fileName(a.title, 'pptx'), blob),
+          () => setMessage('The PowerPoint file couldn’t be made. Try again, or export as PDF.'),
+        );
+      return;
+    }
     if (!marp) return setMessage('The slide renderer is still loading. Try again in a moment.');
     const rendered = marp.renderDeck(a.content);
     if (kind === 'html') return downloadText(fileName(a.title, 'html'), marp.deckPage(a.title, rendered, escapeHtml), 'text/html;charset=utf-8');
@@ -124,6 +133,9 @@ export function SlidesView({ id }: { id: string }) {
         </button>
         <button type="button" onClick={() => exportAs('pdf')}>
           PDF (print)…
+        </button>
+        <button type="button" onClick={() => exportAs('pptx')}>
+          PowerPoint (.pptx)
         </button>
       </ArtifactBar>
       <div class="doc-modes slides-modes" role="group" aria-label="View">
