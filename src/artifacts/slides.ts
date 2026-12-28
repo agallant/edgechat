@@ -78,7 +78,7 @@ export function slideRanges(deck: string): [number, number][] {
       if (line.includes('-->')) comment = false;
       prevText = false;
     } else {
-      const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+      const f = fenceAt(line);
       if (fence) {
         const mark = f?.[1];
         if (f && mark && mark[0] === fence[0] && mark.length >= fence.length && !/\S/.test(line.slice(f[0].length))) fence = '';
@@ -141,7 +141,14 @@ export function slideRanges(deck: string): [number, number][] {
           }
           if (/\S/.test(line) && !line.trimStart().startsWith('<!--')) content = true;
           prevBlank = blank;
-          prevText = !ruleShape && !underline && !atx && /\S/.test(inner) && !/^(?:[ \t]{4}|[ \t]{0,3}<!--)/.test(inner);
+          // A rule behind a quote marker ("> ---") isn't text either, so a rule under it is no underline.
+          prevText =
+            !ruleShape &&
+            !underline &&
+            !atx &&
+            /\S/.test(inner) &&
+            !/^(?:[ \t]{4}|[ \t]{0,3}<!--)/.test(inner) &&
+            !/^[ \t]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(inner);
           prevQuotes = quotes;
         }
       }
@@ -152,6 +159,15 @@ export function slideRanges(deck: string): [number, number][] {
   }
   ranges.push([start, deck.length]);
   return ranges;
+}
+
+/**
+ * A code fence's marker on `line`, if it has one. A backtick fence's info string can't hold a
+ * backtick, so such a line is text (CommonMark).
+ */
+function fenceAt(line: string): RegExpExecArray | null {
+  const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+  return f && f[1]?.[0] === '`' && line.slice(f[0].length).includes('`') ? null : f;
 }
 
 /**
@@ -175,7 +191,7 @@ function comments(md: string): string[] {
       open = null;
       rest = rest.slice(close + 3);
     } else {
-      const f = /^\s{0,3}(`{3,}|~{3,})/.exec(rest);
+      const f = fenceAt(rest);
       const mark = f?.[1];
       if (fence) {
         if (mark && mark[0] === fence[0] && mark.length >= fence.length && !/\S/.test(rest.slice(f[0].length))) fence = '';
@@ -244,10 +260,17 @@ export function bulletsAt(text: string, at: number, slideEnd = text.length): { f
   let end = lineEnd(at);
   const line = text.slice(start, end);
   if (/^\s*(?:[-*+]\s*)?$/.test(line)) return { from: start, to: end, newLine: false };
-  if (end < slideEnd && !/^\s{0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d{1,9}[.)]\s|>|`{3}|~{3})/.test(line) && !/^\s{4}/.test(line)) {
+  // In a blockquote, the underline must be in the same quote as its text ("> Title\n> ---").
+  const quoteOf = (l: string) => /^(?:[ \t]{0,3}>[ \t]?)*/.exec(l)?.[0] ?? '';
+  const quote = quoteOf(line);
+  const inner = line.slice(quote.length);
+  if (end < slideEnd && !/^\s{0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d{1,9}[.)]\s|`{3}|~{3})/.test(inner) && !/^\s{4}/.test(inner) && /\S/.test(inner)) {
     const next = lineEnd(end + 1);
+    const under = text.slice(end + 1, next);
+    const underQuote = quoteOf(under);
     // Only an underline that is part of this slide; a break after it starts the next slide.
-    if (next <= slideEnd && /^\s{0,3}(?:=+|-+)\s*$/.test(text.slice(end + 1, next))) end = next;
+    const same = underQuote.replace(/\s/g, '') === quote.replace(/\s/g, '');
+    if (next <= slideEnd && same && /^\s{0,3}(?:=+|-+)\s*$/.test(under.slice(underQuote.length))) end = next;
   }
   return { from: end, to: end, newLine: true };
 }

@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadBlob, downloadText, escapeHtml, fileName } from '../artifacts/export';
-import { bulletsAt, countSlides, slideIndexAt, slideRanges, stripComments } from '../artifacts/slides';
+import { bulletsAt, countSlides, slideIndexAt } from '../artifacts/slides';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import type { RenderedDeck } from './artifacts/marp';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
 import { closeArtifact } from './nav';
-import { inCodeBlock } from '../artifacts/suggest';
 import { WriteHelp, type WriteTarget } from './WriteHelp';
 
 interface SlideAnchor {
@@ -43,19 +42,22 @@ export function SlidesView({ id }: { id: string }) {
   const preview = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLTextAreaElement>(null);
 
-  /** Writing help sees only the slide the cursor is on; new bullets go on the next line. */
+  /**
+   * Writing help sees only the slide the cursor is on, as the renderer splits the deck, so it waits
+   * for the renderer; new bullets go on the next line.
+   */
   const target: WriteTarget<SlideAnchor> = {
     context: () => {
       const t = text.current;
-      if (!t) return null;
+      if (!t || !marp) return null;
       const { value } = t;
       let { selectionStart: s, selectionEnd: e } = t;
       while (s < e && /\s/.test(value[s] ?? '')) s++;
       while (e > s && /\s/.test(value[e - 1] ?? '')) e--;
-      const ranges = slideRanges(value);
+      const ranges = marp.renderedSlideRanges(value);
       const [from, to] = ranges[slideIndexAt(value, s, ranges)] ?? [0, value.length];
       // A selection across slides, or in the front matter, isn't one slide's text; nor is code.
-      if (s < from || e > to || inCodeBlock(stripComments(value.slice(from, s)))) return null;
+      if (s < from || e > to || marp.inRenderedCode(value, s)) return null;
       const selected = value.slice(s, e);
       const heading = (s === 0 || value[s - 1] === '\n') && /^#{1,6}\s/.test(selected);
       return {

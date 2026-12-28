@@ -9,6 +9,8 @@
  */
 import { Marpit } from '@marp-team/marpit';
 import MarkdownIt from 'markdown-it';
+import type { Token } from 'markdown-it';
+import { splitFrontMatter } from '../../artifacts/slides';
 
 /** Named "default" so a deck that says `theme: default` looks like this here and like Marp's own in Marp. */
 const THEME = `
@@ -66,6 +68,70 @@ export function engine(): Marpit {
   marpit = new Marpit({ inlineSVG: true, markdown: new MarkdownIt({ html: false, breaks: false, linkify: false }) });
   marpit.themeSet.default = marpit.themeSet.add(THEME);
   return marpit;
+}
+
+/** Marpit's parse of `md`: its slides and their blocks, each with the lines it came from. */
+function parse(md: string): Token[] {
+  return (engine().markdown as InstanceType<typeof MarkdownIt>).parse(md, {});
+}
+
+/** Where each line of `md` starts, and one past its end. */
+function lineStarts(md: string): number[] {
+  const starts = [0];
+  for (let i = md.indexOf('\n'); i >= 0; i = md.indexOf('\n', i + 1)) starts.push(i + 1);
+  starts.push(md.length + 1);
+  return starts;
+}
+
+/**
+ * Where each slide's Markdown starts and ends in `deck`, as the renderer splits it: the same
+ * shape as `slideRanges` (the front matter and break lines belong to no slide), but exact, since
+ * it reads Marpit's own parse. Writing help uses these; `slideRanges` is the estimate for before
+ * the renderer loads.
+ */
+export function renderedSlideRanges(deck: string): [number, number][] {
+  const tokens = parse(deck);
+  const lines = lineStarts(deck);
+  const at = (line: number) => Math.min(deck.length, lines[line] ?? deck.length);
+  /** Each slide after the first: the line it starts on, and whether that line is a break. */
+  const starts: { line: number; isBreak: boolean }[] = [];
+  let first = true;
+  tokens.forEach((t, i) => {
+    if (t.type !== 'marpit_slide_open' || !t.map) return;
+    if (first) {
+      first = false;
+      return;
+    }
+    const line = t.map[0];
+    // A slide a heading starts (headingDivider) opens on that heading; one a rule starts opens on the rule.
+    const heading = tokens.slice(i + 1).find((n) => n.type === 'heading_open' || n.type === 'marpit_slide_close');
+    starts.push({ line, isBreak: !(heading?.type === 'heading_open' && heading.map?.[0] === line) });
+  });
+  const ranges: [number, number][] = [];
+  let start = splitFrontMatter(deck).front.length;
+  for (const { line, isBreak } of starts) {
+    const lineAt = at(line);
+    ranges.push([start, Math.max(start, lineAt - 1)]);
+    start = isBreak ? at(line + 1) : lineAt;
+  }
+  ranges.push([start, deck.length]);
+  return ranges;
+}
+
+/** Whether `offset` in `deck` is inside a code block (fenced or indented), as the renderer reads it. */
+export function inRenderedCode(deck: string, offset: number): boolean {
+  const lines = lineStarts(deck);
+  let line = 0;
+  while ((lines[line + 1] ?? Infinity) <= offset) line++;
+  const text = (n: number) => deck.slice(lines[n] ?? deck.length, Math.max(0, (lines[n + 1] ?? deck.length) - 1));
+  return parse(deck).some((t) => {
+      if ((t.type !== 'fence' && t.type !== 'code_block') || !t.map) return false;
+      const [from, to] = t.map;
+      if (line < from || line >= to) return false;
+      // Past a fence's closing line, the cursor is after the code.
+      const closed = t.type === 'fence' && to - 1 > from && text(to - 1).trim().startsWith(t.markup) && line === to - 1;
+      return !closed || offset < (lines[line] ?? 0) + text(line).length;
+    });
 }
 
 export interface RenderedDeck {

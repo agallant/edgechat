@@ -192,6 +192,9 @@ describe('where slides are', () => {
     expect(after('Title\n===\n', 'Title')).toBe('Title\n===\n- New\n');
     // "#Title" (no space) is paragraph text, so --- under it is still its underline.
     expect(after('#Title\n---\n\ntext', '#Title')).toBe('#Title\n---\n- New\n\ntext');
+    // In a quote, the underline stays with its text; a rule outside the quote isn't its underline.
+    expect(after('> Title\n> ---\n\ntext', '> Title')).toBe('> Title\n> ---\n- New\n\ntext');
+    expect(after('> Title\n---\n\ntext', '> Title')).toBe('> Title\n- New\n---\n\ntext');
     // A bullet followed by a rule is not a heading: the rule stays a break after the new bullet.
     expect(after('- a\n---\n', '- a')).toBe('- a\n- New\n---\n');
     expect(after('## T\n- \n', '## T\n- ')).toBe('## T\n- New\n');
@@ -246,6 +249,10 @@ describe('where slides are', () => {
     for (const code of ['    ## code', '- a\n      ## code', '>     ## code', '-     ## code'])
       expect(countSlides(`${fm('2')}# A\n\n${code}\n\nText\n`), code).toBe(1);
     expect(countSlides(`${fm('2')}# A\n\n- a\n     ## h\n`)).toBe(2);
+    // A rule in a quote isn't text, so a second one is no underline.
+    expect(countSlides(`${fm('2')}# A\n\n> ---\n> ---\n\n- Existing bullet\n`)).toBe(1);
+    // A backtick fence can't have a backtick in its info string, so this line opens no code.
+    expect(countSlides('# A\n\n## B\n\n```a`b\n\n<!-- headingDivider: 2 -->\n')).toBe(2);
     // A directive in a code block is only an example.
     expect(countSlides('```\n<!-- headingDivider: 2 -->\n```\n\n# A\n\n## B\n')).toBe(1);
     // Many unclosed comment openers (in code) are read in one pass.
