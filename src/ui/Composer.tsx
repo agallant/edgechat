@@ -49,7 +49,8 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   useEffect(() => setActive(0), [matches.length, matches[0]?.command]);
 
   // ---- A photo to ask about, answered by the vision model ----
-  const [photo, setPhoto] = useState<string | null>(null);
+  /** The attached picture, with the chat scope it was picked in. */
+  const [attached, setAttached] = useState<{ url: string; scope: number } | null>(null);
   const [photoError, setPhotoError] = useState('');
   /** While a picked picture is being shrunk: Send and another pick wait for it. */
   const [preparing, setPreparing] = useState(false);
@@ -71,7 +72,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
       const shrunk = await shrinkPhoto(file);
       // Picked in a chat that has since been left: it isn't this chat's picture.
       if (scope !== photoScope.current) return;
-      setPhoto(shrunk);
+      setAttached({ url: shrunk, scope });
       ref.current?.focus();
     } catch (err) {
       if (scope === photoScope.current) setPhotoError(err instanceof Error ? err.message : 'That picture couldn’t be read.');
@@ -94,6 +95,8 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     seenSwitches.current = ticket.switches;
     photoScope.current++;
   }
+  // Only this chat's picture counts, from the very render that shows the new chat (the effect clearing it runs later).
+  const photo = attached && attached.scope === photoScope.current ? attached.url : null;
   /** Set while the microphone is being asked for, so a second tap doesn't open a second one. */
   const starting = useRef(false);
   useEffect(() => {
@@ -120,7 +123,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     }
     dropVoice();
     // A picture belongs to the chat it was picked in.
-    setPhoto(null);
+    setAttached(null);
     setPhotoError('');
     setPreparing(false);
   }, [ticket.switches]);
@@ -223,7 +226,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     if (disabled || busy || preparing || (!text.trim() && !photo)) return;
     if (photo) {
       onSend(text, photo);
-      setPhoto(null);
+      setAttached(null);
       setText('');
       return;
     }
@@ -331,7 +334,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
           <div class="photo-chip">
             <img src={photo} alt="Picture to ask about" />
             <span>{text.trim() ? 'Asking about this picture' : 'Ask about this picture, or send to describe it'}</span>
-            <button type="button" class="icon-btn" onClick={() => setPhoto(null)} aria-label="Remove the picture">
+            <button type="button" class="icon-btn" onClick={() => setAttached(null)} aria-label="Remove the picture">
               <CloseIcon size={16} />
             </button>
           </div>
