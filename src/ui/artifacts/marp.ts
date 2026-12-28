@@ -188,43 +188,75 @@ export function touchesRenderedCode(deck: string, start: number, end = start): b
   });
 }
 
-/** What the reader sees of a deck: its slides, and each heading, paragraph and code block in order. */
-function structure(deck: string): string[] {
-  const tokens = parse(deck);
-  const out: string[] = [];
-  tokens.forEach((t, i) => {
-    if (t.type === 'marpit_slide_open') out.push('slide');
-    else if (t.type === 'heading_open' || t.type === 'paragraph_open') out.push(`${t.type}:${tokens[i + 1]?.content ?? ''}`);
-    else if (t.type === 'fence' || t.type === 'code_block') out.push(`code:${t.content}`);
-  });
-  return out;
+/** A token as the reader sees it: everything but where it is in the source. */
+function signature(t: Token): string {
+  const children = (t.children ?? []).map((c) => `${c.type}:${c.content}`).join(',');
+  return JSON.stringify([t.type, t.tag, t.hidden, t.attrs, t.info, t.content, children]);
+}
+
+/** Where the token opened at `i` closes: the next token back at its nesting level. */
+function closing(tokens: Token[], i: number): number {
+  let depth = 0;
+  for (let n = i; n < tokens.length; n++) {
+    depth += tokens[n]?.nesting ?? 0;
+    if (depth === 0) return n;
+  }
+  return tokens.length - 1;
+}
+
+/** The list items of `tokens` that sit in a list at the top: each item's tokens, as signatures. */
+function topItems(tokens: Token[]): string[][] {
+  const items: string[][] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t?.type !== 'list_item_open') continue;
+    const end = closing(tokens, i);
+    items.push(tokens.slice(i, end + 1).map(signature));
+    i = end;
+  }
+  return items;
 }
 
 /**
- * Whether `after` is `before` with only the bullets in `insert` added: the same slides, and the
- * same headings, paragraphs and code, in order, plus one paragraph for each new bullet.
+ * Whether `after` is `before` with only the bullets in `insert` added: every token of the deck as
+ * the renderer reads it (slides and their directives, lists and their numbering, paragraphs,
+ * headings and code) is unchanged and in order, and what's new is whole list items, the same ones
+ * `insert` makes by itself, perhaps in a list of their own.
  */
 export function onlyAddsBullets(before: string, after: string, insert: string): boolean {
-  const added = insert
-    .split('\n')
-    .filter((l) => l.trim())
-    .map((l) => `paragraph_open:${l.replace(/^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+/, '').trim()}`);
-  const was = structure(before);
-  const now = structure(after);
-  if (now.length !== was.length + added.length) return false;
+  const was = parse(before).map(signature);
+  const now = parse(after);
+  const fresh = parse(insert);
+  // The bullets on their own are one list, and nothing else (no heading, rule or directive).
+  const slide = fresh.find((t) => t.type === 'marpit_slide_open');
+  const list = fresh.filter((t) => slide && t.level === slide.level + 1);
+  if (fresh.filter((t) => t.type === 'marpit_slide_open').length !== 1) return false;
+  if (list.length !== 2 || !/^(?:bullet|ordered)_list_open$/.test(list[0]?.type ?? '')) return false;
+  const wanted = topItems(fresh.slice(fresh.indexOf(list[0] as Token) + 1, fresh.indexOf(list[1] as Token)));
+  const added: string[][] = [];
   let n = 0;
-  for (const item of now) {
-    if (item === was[n]) n++;
-    else if (added.includes(item)) added.splice(added.indexOf(item), 1);
+  for (let i = 0; i < now.length; i++) {
+    const t = now[i] as Token;
+    if (signature(t) === was[n]) {
+      n++;
+      continue;
+    }
+    // Skip what was added: a whole item, or a whole list of them.
+    const end = closing(now, i);
+    if (t.type === 'list_item_open') added.push(now.slice(i, end + 1).map(signature));
+    else if (/^(?:bullet|ordered)_list_open$/.test(t.type)) added.push(...topItems(now.slice(i + 1, end)));
     else return false;
+    i = end;
   }
-  return n === was.length && added.length === 0;
+  // Items match apart from their list's tightness, which the list they joined decides.
+  const loose = (item: string[]) => item.map((x) => x.replace(/^\["paragraph_(open|close)","p",(?:true|false)/, '["paragraph_$1","p",_'));
+  return n === was.length && JSON.stringify(added.map(loose)) === JSON.stringify(wanted.map(loose));
 }
 
 /**
  * Where to put new bullets for a cursor at `at` on the slide ending at `slideEnd`, and what to put
  * there: after the paragraph or heading the cursor is in (or on its blank line), else at the end
- * of the slide; the first place that leaves everything else on the slide as it was. Null if none.
+ * of the slide, in a list that ends it or after it; the first place that leaves everything else on the slide as it was. Null if none.
  */
 export function placeBullets(deck: string, at: number, slideEnd: number, insert: string): { from: number; to: number; text: string } | null {
   const first = bulletsAt(deck, at, slideEnd, blockEndAt(deck, at));
@@ -236,9 +268,14 @@ export function placeBullets(deck: string, at: number, slideEnd: number, insert:
     { from: first.from, to: first.to, text: first.newLine ? `\n${insert}` : insert },
     // A blank line stays, so the bullets don't run into what follows it.
     ...(blank ? [{ from: lineStart, to: lineStart, text: `${insert}\n` }] : []),
+    // At the end of the slide: in a list that ends it, or after the last block.
+    { from: contentEnd, to: contentEnd, text: `\n${insert}` },
     { from: contentEnd, to: contentEnd, text: `\n\n${insert}` },
   ];
-  return candidates.find((c) => onlyAddsBullets(deck, deck.slice(0, c.from) + c.text + deck.slice(c.to), insert)) ?? null;
+  // A place that replaces something (an empty bullet) is checked against the deck without it.
+  return (
+    candidates.find((c) => onlyAddsBullets(deck.slice(0, c.from) + deck.slice(c.to), deck.slice(0, c.from) + c.text + deck.slice(c.to), insert)) ?? null
+  );
 }
 
 export interface RenderedDeck {

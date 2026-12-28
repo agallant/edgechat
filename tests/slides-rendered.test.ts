@@ -138,17 +138,30 @@ describe('slide ranges from the renderer', () => {
     };
     expect(after('Title\nmore\n---\n\nbody', 'Title')).toBe('Title\nmore\n---\n- New\n\nbody');
     expect(after('> Title\n> more\n> ---\n\nbody', '> Title')).toBe('> Title\n> more\n> ---\n- New\n\nbody');
-    expect(after('# A\n\nOne line\nand another\n\n- b', 'One line')).toBe('# A\n\nOne line\nand another\n- New\n\n- b');
+    // Not where it would join a list and space its items out: at the end of that list.
+    expect(after('# A\n\nOne line\nand another\n\n- b', 'One line')).toBe('# A\n\nOne line\nand another\n\n- b\n- New');
     expect(after('# A\n\n- b\n', '- b')).toBe('# A\n\n- b\n- New\n');
     expect(after('# A\n\n- b\n- \n', '- b\n- ')).toBe('# A\n\n- b\n- New\n');
     // On a blank line before a heading, the blank line stays so the heading does too.
     expect(after('# A\n\nTitle\nmore\n---', '# A\n')).toBe('# A\n- New\n\nTitle\nmore\n---');
     // Indented code after the paragraph stays code: the bullets go after it.
     const coded = after('Title\n\n    code', 'Title') ?? '';
-    expect(coded).toBe('Title\n\n    code\n\n- New');
+    expect(coded).toBe('Title\n\n    code\n- New');
     expect(engine().render(coded).html).toContain('<pre');
     // Several bullets at once.
     expect(after('# A\n\n- b', '- b', '- c\n- d')).toBe('# A\n\n- b\n- c\n- d');
+    // Bullets with more in them than text.
+    expect(after('# A\n\n- Old', '- Old', '- > New')).toBe('# A\n\n- Old\n- > New');
+    expect(after('# A\n\n- Old', '- Old', '- - Nested')).toBe('# A\n\n- Old\n- - Nested');
+    // A new item doesn't take an old one's children, or break a numbered list in two.
+    const nested = after('- Old\n  - Child', 'Old');
+    expect(nested).toBe('- Old\n  - Child\n- New');
+    expect(engine().render(nested ?? '').html).toMatch(/<li>Old\s*<ul>\s*<li>Child<\/li>/);
+    // The bullet goes after the numbered list, which keeps its numbers.
+    expect(after('1. One\n1. Two', 'One')).toBe('1. One\n1. Two\n- New');
+    expect(engine().render('1. One\n1. Two\n- New').html).toMatch(/<ol>\s*<li>One<\/li>\s*<li>Two<\/li>\s*<\/ol>/);
+    // A bullet that changes the slide, as a directive does, has no place.
+    expect(after('# A\n\n- b', '- b', '- New <!-- header: Changed -->')).toBeNull();
   });
 
   it('accepts a selection of a whole code block with spaces after its fence', () => {
