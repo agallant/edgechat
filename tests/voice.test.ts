@@ -47,4 +47,18 @@ describe('voice input', () => {
     ticket.drop(); // cancel or unmount
     expect(again()).toBe(false);
   });
+
+  it('keeps voice input when sending from the empty draft creates the chat', () => {
+    const ticket = new VoiceTicket();
+    ticket.see(null);
+    const live = ticket.take();
+    const switches = ticket.switches;
+    ticket.see('new', 'new'); // the first message named the chat
+    expect(live()).toBe(true);
+    expect(ticket.switches).toBe(switches);
+    ticket.see(null, 'new'); // a new chat from the menu
+    ticket.see('old', 'new'); // and then picking an existing one is a switch
+    expect(live()).toBe(false);
+    expect(ticket.switches).toBe(switches + 2);
+  });
 });

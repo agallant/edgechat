@@ -41,11 +41,19 @@ export function acceptVoice(): void {
 export class VoiceTicket {
   private seq = 0;
   private chat: unknown = undefined;
-  /** The chat on screen now. */
-  see(chat: unknown): void {
+  /** How many times the chat on screen has changed to another one. */
+  switches = 0;
+  /**
+   * The chat on screen now. `born` is a chat just created by sending from the empty draft: the
+   * draft becoming it is the same chat, not a switch.
+   */
+  see(chat: unknown, born?: unknown): void {
     if (chat === this.chat) return;
+    const same = this.chat === null && chat != null && chat === born;
     this.chat = chat;
+    if (same) return;
     this.seq++;
+    this.switches++;
   }
   /** Everything taken so far stops counting (cancel, unmount). */
   drop(): void {
@@ -89,11 +97,14 @@ export async function record(onAutoStop: () => void, onError: (err: unknown) => 
     throw err;
   }
   const limit = setTimeout(onAutoStop, MAX_SECONDS * 1000);
+  /** A failure the recorder reported; `stop()` throws it rather than hand back partial audio. */
+  let failure: unknown = null;
   // Error events come later, never during start(), so listening from here misses none.
   recorder.addEventListener('error', (e) => {
+    failure = (e as Event & { error?: unknown }).error ?? new Error('the microphone failed');
     clearTimeout(limit);
     release();
-    onError((e as Event & { error?: unknown }).error ?? e);
+    onError(failure);
   });
   const finish = async () => {
     clearTimeout(limit);
@@ -104,6 +115,7 @@ export async function record(onAutoStop: () => void, onError: (err: unknown) => 
   return {
     async stop() {
       await finish();
+      if (failure) throw failure instanceof Error ? failure : new Error('the microphone failed');
       return toMono16k(new Blob(chunks, { type: recorder.mimeType }));
     },
     cancel() {

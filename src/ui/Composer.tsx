@@ -18,12 +18,14 @@ interface Props {
   onPrefilled?: () => void;
   /** The chat this box belongs to: switching chats stops a recording and drops its text. */
   chatId?: string | null;
+  /** A chat just created by sending from the empty draft: it's still this box's chat. */
+  bornChatId?: string | null;
 }
 
 const phone = isPhone();
 const voice = canRecord();
 
-export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill, onPrefilled, chatId }: Props) {
+export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill, onPrefilled, chatId, bornChatId }: Props) {
   const [text, setText] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
   /** What to select once the text is in the box. */
@@ -50,7 +52,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   const recording = useRef<Recording | null>(null);
   /** Whether a recording or its text still matters: not after a cancel, a chat switch or unmount. */
   const ticket = useRef(new VoiceTicket()).current;
-  ticket.see(chatId);
+  ticket.see(chatId, bornChatId);
   /** Set while the microphone is being asked for, so a second tap doesn't open a second one. */
   const starting = useRef(false);
   useEffect(() => {
@@ -76,7 +78,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
       return;
     }
     dropVoice();
-  }, [chatId]);
+  }, [ticket.switches]);
 
   const startVoice = async () => {
     setVoiceError('');
@@ -102,11 +104,13 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
       recording.current = rec;
       setListening('recording');
     } catch (err) {
-      setVoiceError(
-        err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'SecurityError')
-          ? 'EdgeChat isn’t allowed to use the microphone. Allow it in the browser’s site settings to speak a message.'
-          : 'The microphone couldn’t be started.',
-      );
+      // An attempt dropped meanwhile (chat switch, cancel) has nothing to say in this chat.
+      if (live())
+        setVoiceError(
+          err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'SecurityError')
+            ? 'EdgeChat isn’t allowed to use the microphone. Allow it in the browser’s site settings to speak a message.'
+            : 'The microphone couldn’t be started.',
+        );
     } finally {
       starting.current = false;
     }
