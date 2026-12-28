@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { expandSlash, isUnfilled, pickedAlone, pickedText, slashMatches, type HelpCommand } from '../onebox/help';
 import { primeTimerSound } from '../onebox/timers';
 import { caps } from '../llm/engine';
-import { acceptVoice, canRecord, cleanTranscript, MAX_SECONDS, record, speechProgress, SPEECH_MODEL_MB, transcribe, voiceAccepted, type Recording } from '../voice/speech';
+import { acceptVoice, canRecord, cleanTranscript, MAX_SECONDS, record, speechProgress, SPEECH_MODEL_MB, transcribe, voiceAccepted, VoiceTicket, type Recording } from '../voice/speech';
 import { CloseIcon, MicIcon, SendIcon, StopIcon } from './icons';
 import { enterSends, isPhone } from './keys';
 
@@ -48,8 +48,9 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   const [seconds, setSeconds] = useState(0);
   const [voiceError, setVoiceError] = useState('');
   const recording = useRef<Recording | null>(null);
-  /** Bumped whenever a recording or its text stops mattering (cancel, chat switch, unmount). */
-  const voiceSeq = useRef(0);
+  /** Whether a recording or its text still matters: not after a cancel, a chat switch or unmount. */
+  const ticket = useRef(new VoiceTicket()).current;
+  ticket.see(chatId);
   /** Set while the microphone is being asked for, so a second tap doesn't open a second one. */
   const starting = useRef(false);
   useEffect(() => {
@@ -61,7 +62,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
   }, [listening]);
   /** Stop the microphone and forget any text still coming from it. */
   const dropVoice = () => {
-    voiceSeq.current++;
+    ticket.drop();
     recording.current?.cancel();
     recording.current = null;
     setListening('off');
@@ -85,7 +86,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     }
     if (starting.current || recording.current) return;
     starting.current = true;
-    const seq = ++voiceSeq.current;
+    const live = ticket.take();
     try {
       const rec = await record(
         () => void stopVoice(),
@@ -97,7 +98,7 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
         },
       );
       // Cancelled, or the chat changed, while the microphone was being asked for.
-      if (seq !== voiceSeq.current) return rec.cancel();
+      if (!live()) return rec.cancel();
       recording.current = rec;
       setListening('recording');
     } catch (err) {
@@ -115,22 +116,21 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     const rec = recording.current;
     recording.current = null;
     if (!rec) return;
-    const seq = voiceSeq.current;
+    const live = ticket.take();
     setListening('transcribing');
     try {
       const heard = cleanTranscript(await transcribe(await rec.stop(), !!caps.value?.oldSafari));
       // The chat changed meanwhile: this text belongs to the one that was left.
-      if (seq !== voiceSeq.current) return;
+      if (!live()) return;
       if (!heard) setVoiceError('Nothing was heard. Try again, a little closer to the microphone.');
       else {
         setText((t) => (t.trim() ? `${t.replace(/\s+$/, '')} ${heard}` : heard));
         ref.current?.focus();
       }
     } catch (err) {
-      if (seq === voiceSeq.current)
-        setVoiceError(err instanceof Error ? `Speech couldn’t be turned into text: ${err.message}` : 'Speech couldn’t be turned into text.');
+      if (live()) setVoiceError(err instanceof Error ? `Speech couldn’t be turned into text: ${err.message}` : 'Speech couldn’t be turned into text.');
     } finally {
-      if (seq === voiceSeq.current) setListening('off');
+      if (live()) setListening('off');
     }
   };
 

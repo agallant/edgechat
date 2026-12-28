@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { canRecord, cleanTranscript } from '../src/voice/speech';
+import { canRecord, cleanTranscript, VoiceTicket } from '../src/voice/speech';
 
 describe('voice input', () => {
   it('drops Whisper’s markers for sounds that aren’t words', () => {
@@ -31,5 +31,20 @@ describe('voice input', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('drops text from a recording once the chat changes, even before any effect runs', () => {
+    const ticket = new VoiceTicket();
+    ticket.see('a');
+    const live = ticket.take();
+    ticket.see('a'); // re-render of the same chat
+    expect(live()).toBe(true);
+    ticket.see('b'); // render of another chat: the transcript that finishes now is dropped
+    expect(live()).toBe(false);
+    ticket.see('a'); // coming back doesn't revive it
+    expect(live()).toBe(false);
+    const again = ticket.take();
+    ticket.drop(); // cancel or unmount
+    expect(again()).toBe(false);
   });
 });

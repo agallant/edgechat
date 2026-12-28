@@ -34,6 +34,30 @@ export function acceptVoice(): void {
   }
 }
 
+/**
+ * Whether a recording, and the text it turns into, still belongs to the chat it was started in.
+ * `see` is called while rendering, so a switch of chat counts at once, before any effect runs.
+ */
+export class VoiceTicket {
+  private seq = 0;
+  private chat: unknown = undefined;
+  /** The chat on screen now. */
+  see(chat: unknown): void {
+    if (chat === this.chat) return;
+    this.chat = chat;
+    this.seq++;
+  }
+  /** Everything taken so far stops counting (cancel, unmount). */
+  drop(): void {
+    this.seq++;
+  }
+  /** A check that stays true until the chat changes or `drop` is called. */
+  take(): () => boolean {
+    const seq = this.seq;
+    return () => seq === this.seq;
+  }
+}
+
 export interface Recording {
   /** Stop and hand back the audio, mono at 16 kHz. */
   stop(): Promise<Float32Array>;
