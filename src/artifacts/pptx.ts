@@ -12,10 +12,10 @@ export type PptBlock =
       text: string;
       level: number;
       ordered: boolean;
-      /** On the first item of a numbered list: the number it starts at. */
-      startAt?: number;
+      /** A numbered item's own number. */
+      number?: number;
     }
-  /** Text, indented by `level` when it continues a list item. */
+  /** Text; `level` above 0 continues a list item at that depth, under its text. */
   | { kind: 'text'; text: string; level: number }
   | { kind: 'code'; text: string };
 
@@ -30,10 +30,13 @@ export interface PptSlide {
 /** The text of an inline token, without Markdown marks. */
 function inlineText(t: Token | undefined): string {
   if (!t) return '';
+  // A hard break stays a line break; other runs of space close up as they do on the slide.
   return (t.children ?? [])
-    .map((c) => (c.type === 'text' || c.type === 'code_inline' ? c.content : c.type === 'softbreak' || c.type === 'hardbreak' ? ' ' : ''))
+    .map((c) => (c.type === 'text' || c.type === 'code_inline' ? c.content : c.type === 'softbreak' ? ' ' : c.type === 'hardbreak' ? '\n' : ''))
     .join('')
-    .replace(/\s+/g, ' ')
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .join('\n')
     .trim();
 }
 
@@ -41,10 +44,10 @@ interface ListState {
   ordered: boolean;
   /** The next item's number, for numbered lists. */
   next: number;
-  /** Items seen so far in this list. */
-  items: number;
-  /** Whether the current item already has its bulleted paragraph. */
-  started: boolean;
+  /** The current item's number. */
+  number: number;
+  /** Whether the current item's first block (which carries its bullet or number) is still to come. */
+  pending: boolean;
 }
 
 /**
@@ -73,15 +76,23 @@ export function deckOutline(deck: string): PptSlide[] {
     if (t.type === 'marpit_slide_close') slide = null;
     else if (t.type === 'bullet_list_open' || t.type === 'ordered_list_open') {
       const start = Number(t.attrGet('start') ?? 1);
-      lists.push({ ordered: t.type === 'ordered_list_open', next: Number.isFinite(start) ? start : 1, items: 0, started: false });
+      lists.push({ ordered: t.type === 'ordered_list_open', next: Number.isFinite(start) ? start : 1, number: 0, pending: false });
     } else if (t.type === 'bullet_list_close' || t.type === 'ordered_list_close') lists.pop();
     else if (t.type === 'list_item_open') {
+      // Numbered per item, whatever the item starts with.
       const list = lists.at(-1);
-      if (list) list.started = false;
+      if (list) {
+        list.number = list.next++;
+        list.pending = true;
+      }
     } else if (t.type === 'heading_open') {
       const text = inlineText(tokens[i + 1]);
       if (!slide.title && !lists.length && (t.tag === 'h1' || t.tag === 'h2')) slide.title = text;
-      else if (text) slide.blocks.push({ kind: 'text', text, level: lists.length });
+      else if (text) push(slide, text);
+    } else if (t.type === 'inline' && (tokens[i - 1]?.type === 'marpit_header_open' || tokens[i - 1]?.type === 'marpit_footer_open')) {
+      // The deck's header and footer, as text on the slide.
+      const text = inlineText(t);
+      if (text) slide.blocks.push({ kind: 'text', text, level: 0 });
     } else if (t.type === 'tr_open') row = [];
     else if (t.type === 'tr_close') {
       if (row?.some(Boolean)) slide.blocks.push({ kind: 'text', text: row.join(' | '), level: lists.length });
@@ -89,20 +100,40 @@ export function deckOutline(deck: string): PptSlide[] {
     } else if (t.type === 'inline' && row && (tokens[i - 1]?.type === 'th_open' || tokens[i - 1]?.type === 'td_open')) row.push(inlineText(t));
     else if (t.type === 'inline' && tokens[i - 1]?.type === 'paragraph_open') {
       const text = inlineText(t);
-      if (!text) continue;
+      if (text) push(slide, text);
+    } else if (t.type === 'fence' || t.type === 'code_block') {
+      // Code keeps its own formatting; an item that starts with it has used its number.
       const list = lists.at(-1);
-      if (list && !list.started) {
-        // The item's first paragraph carries its bullet or number.
-        list.started = true;
-        const block: PptBlock = { kind: 'bullet', text, level: lists.length - 1, ordered: list.ordered };
-        if (list.ordered && list.items === 0) block.startAt = list.next;
-        list.items++;
-        list.next++;
-        slide.blocks.push(block);
-      } else slide.blocks.push({ kind: 'text', text, level: lists.length });
-    } else if (t.type === 'fence' || t.type === 'code_block') slide.blocks.push({ kind: 'code', text: t.content.replace(/\n$/, '') });
+      if (list) list.pending = false;
+      slide.blocks.push({ kind: 'code', text: t.content.replace(/\n$/, '') });
+    }
   }
   return slides;
+
+  /** Text from a paragraph or heading: an item's first block gets its bullet or number, later ones sit under it. */
+  function push(slide: PptSlide, text: string): void {
+    const list = lists.at(-1);
+    if (!list) slide.blocks.push({ kind: 'text', text, level: 0 });
+    else if (list.pending) {
+      list.pending = false;
+      const block: PptBlock = { kind: 'bullet', text, level: lists.length - 1, ordered: list.ordered };
+      if (list.ordered) block.number = list.number;
+      slide.blocks.push(block);
+    } else slide.blocks.push({ kind: 'text', text, level: lists.length });
+  }
+}
+
+/** A bullet that shows nothing: it gives text a list's indent without a mark. */
+const NO_MARK = { characterCode: '00A0' } as const;
+
+/** The text and paragraph options pptxgenjs is given for a block. */
+export function pptParagraph(b: PptBlock): { text: string; bullet: boolean | Record<string, unknown>; indentLevel: number } {
+  if (b.kind === 'code') return { text: b.text, bullet: false, indentLevel: 0 };
+  if (b.kind === 'text') return b.level > 0 ? { text: b.text, bullet: NO_MARK, indentLevel: b.level - 1 } : { text: b.text, bullet: false, indentLevel: 0 };
+  if (!b.ordered) return { text: b.text, bullet: true, indentLevel: b.level };
+  // The number is written out: exact in every app (PowerPoint's own numbering can't start at 0,
+  // and apps differ in how they continue it), with the list's hanging indent.
+  return { text: `${b.number ?? 1}. ${b.text}`, bullet: NO_MARK, indentLevel: b.level };
 }
 
 /** The deck as a .pptx file. */
@@ -113,16 +144,19 @@ export async function toPptx(title: string, deck: string): Promise<Blob> {
   pres.title = title;
   for (const s of deckOutline(deck)) {
     const slide = pres.addSlide();
-    const body = s.blocks.map((b, i) => ({
-      text: b.text,
-      options: {
-        bullet: b.kind === 'bullet' ? (b.ordered ? { type: 'number' as const, ...(b.startAt ? { startAt: b.startAt } : {}) } : true) : false,
-        indentLevel: b.kind === 'code' ? 0 : b.level,
-        fontFace: b.kind === 'code' ? 'Courier New' : undefined,
-        fontSize: b.kind === 'code' ? 14 : undefined,
-        breakLine: i < s.blocks.length - 1,
-      },
-    }));
+    const body = s.blocks.map((b, i) => {
+      const p = pptParagraph(b);
+      return {
+        text: p.text,
+        options: {
+          bullet: p.bullet as never,
+          indentLevel: p.indentLevel,
+          fontFace: b.kind === 'code' ? 'Courier New' : undefined,
+          fontSize: b.kind === 'code' ? 14 : undefined,
+          breakLine: i < s.blocks.length - 1,
+        },
+      };
+    });
     if (s.lead) {
       if (s.title) slide.addText(s.title, { x: 0.5, y: 1.6, w: 9, h: 1.2, fontSize: 40, bold: true, align: 'center', valign: 'middle' });
       if (body.length) slide.addText(body, { x: 0.75, y: 2.9, w: 8.5, h: 2, fontSize: 20, align: 'center', valign: 'top' });
