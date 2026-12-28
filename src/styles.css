@@ -1194,11 +1194,23 @@ a {
   }
 }
 
-.photo-chip {
+/* What sits above the message box (a photo, voice or download status), stacked, never overlapping. */
+.composer-above {
   position: absolute;
   left: 8px;
   right: 8px;
   bottom: calc(100% + 6px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.composer-above > * {
+  pointer-events: auto;
+}
+
+.photo-chip {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1231,10 +1243,6 @@ a {
 }
 
 .voice-status {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: calc(100% + 6px);
   margin: 0;
   padding: 8px 12px;
   border-radius: 10px;

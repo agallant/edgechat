@@ -364,14 +364,15 @@ async function look(req: Extract<WorkerRequest, { type: 'look' }>): Promise<void
         }
         post({ type: 'look-progress', id: req.id, loaded, total });
       };
-      const run = Promise.all([
-        AutoProcessor.from_pretrained(req.model, { progress_callback }),
-        AutoModelForVision2Seq.from_pretrained(req.model, {
+      // The small processor first: if it fails, no model is loaded and left behind in memory.
+      const run = AutoProcessor.from_pretrained(req.model, { progress_callback }).then(async (processor) => ({
+        processor,
+        model: await AutoModelForVision2Seq.from_pretrained(req.model, {
           dtype: { embed_tokens: 'q8', vision_encoder: 'q4', decoder_model_merged: 'q4' },
           device: 'wasm',
           progress_callback,
         }),
-      ]).then(([processor, model]) => ({ processor, model }));
+      }));
       vision = { model: req.model, run };
       run.catch(() => {
         if (vision?.run === run) vision = null;
@@ -387,8 +388,11 @@ async function look(req: Extract<WorkerRequest, { type: 'look' }>): Promise<void
     const streamer = new TextStreamer(processor.tokenizer!, {
       skip_prompt: true,
       skip_special_tokens: true,
+      // Text arrives when it decodes, which can take several tokens; tokens are counted as made.
+      token_callback_function: (made: bigint[]) => {
+        tokens += made.length;
+      },
       callback_function: (text: string) => {
-        tokens++;
         if (text) post({ type: 'look-token', id: req.id, text });
       },
     });

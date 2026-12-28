@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseExport } from '../src/chat/store';
 import { dataUrlToBlob, fitWithin, isPhotoDataUrl, MAX_PHOTO_CHARS } from '../src/vision/photo';
 
@@ -49,5 +49,31 @@ describe('photos in messages', () => {
     expect(c!.messages[0]!.image).toBe(tiny);
     expect(c!.messages[1]).not.toHaveProperty('image');
     expect(c!.messages[2]).not.toHaveProperty('image');
+  });
+});
+
+describe('the vision model’s download consent', () => {
+  it('starts even when storage is blocked, and asks again', async () => {
+    vi.resetModules();
+    const denied = () => {
+      throw new DOMException('denied', 'SecurityError');
+    };
+    vi.stubGlobal('localStorage', { getItem: denied, setItem: denied });
+    vi.stubGlobal('confirm', () => true);
+    try {
+      const vision = await import('../src/vision/vision');
+      expect(vision.visionAccepted.value).toBe(false);
+      expect(vision.confirmVision()).toBe(true);
+      expect(vision.visionAccepted.value).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('downloads nothing without a yes', async () => {
+    vi.resetModules();
+    const vision = await import('../src/vision/vision');
+    vision.visionAccepted.value = false;
+    await expect(vision.askAboutPhoto(tiny, 'What is it?', { onToken: () => {}, plainWasm: true })).rejects.toThrow(/allowed/);
   });
 });

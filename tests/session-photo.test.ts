@@ -19,6 +19,7 @@ vi.mock('../src/vision/vision', async (orig) => ({
 }));
 
 const session = await import('../src/chat/session');
+const vision = await import('../src/vision/vision');
 const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 
 beforeEach(() => {
@@ -47,10 +48,31 @@ describe('a question about a photo', () => {
   });
 
   it('regenerates with the photo', async () => {
+    vision.visionAccepted.value = true;
     await session.send('What is it?', photo);
     await session.regenerate();
     expect(asked.calls).toHaveLength(2);
     expect(asked.calls[1]?.image).toBe(photo);
+  });
+
+  it('asks before regenerating a photo the model was never allowed for, and keeps it on no', async () => {
+    // As after importing a backup: the photo is in the chat, the download was never agreed to.
+    await session.send('What is it?', photo);
+    vision.visionAccepted.value = false;
+    const ask = vi.fn(() => false);
+    vi.stubGlobal('confirm', ask);
+    try {
+      await session.regenerate();
+      expect(ask).toHaveBeenCalledOnce();
+      expect(asked.calls).toHaveLength(1);
+      expect(session.active.value!.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+      ask.mockReturnValue(true);
+      await session.regenerate();
+      expect(asked.calls).toHaveLength(2);
+      expect(vision.visionAccepted.value).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('says what went wrong', async () => {

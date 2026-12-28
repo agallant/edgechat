@@ -1,4 +1,4 @@
-import { askAboutPhoto, DEFAULT_QUESTION, LookStopped, VISION_MODEL_LABEL } from '../vision/vision';
+import { askAboutPhoto, confirmVision, DEFAULT_QUESTION, LookStopped, VISION_MODEL_LABEL } from '../vision/vision';
 import { computed, signal } from '@preact/signals';
 import { allowances, budgetScale, contextCap, lowerBudget, sourceChars } from '../llm/budget';
 import { caps, engine, generate, interrupt, loadedModel } from '../llm/engine';
@@ -826,6 +826,8 @@ export async function regenerate(): Promise<void> {
   const lastReply = msgs.at(-1)?.role === 'assistant' ? msgs.pop() : undefined;
   const lastUser = msgs.pop();
   if (lastUser?.role !== 'user') return;
+  // A photo (from an imported backup, say) needs the vision model's yes before the exchange is dropped.
+  if (lastUser.image && !confirmVision()) return;
   const dropped = lastReply ? [lastReply.id, lastUser.id] : [lastUser.id];
   // Remembered, so merging with a copy that still has them (stored, or another tab's) doesn't bring them back.
   const removed = [...(convo.removed ?? []), ...dropped].slice(-MAX_REMOVED);

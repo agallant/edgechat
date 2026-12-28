@@ -14,7 +14,27 @@ export const DEFAULT_QUESTION = 'Describe this picture.';
 
 const OK_KEY = 'edgechat:vision-ok';
 /** Whether the person has agreed to the one-time model download. */
-export const visionAccepted = signal(typeof localStorage !== 'undefined' && localStorage.getItem(OK_KEY) === '1');
+export const visionAccepted = signal(readAccepted());
+function readAccepted(): boolean {
+  // Storage can throw when it's blocked; that must not stop the app from starting.
+  try {
+    return localStorage.getItem(OK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+/**
+ * Whether the vision model may be used, asking the first time. Every way in (the picture button,
+ * Regenerate on an imported chat) goes through this before anything is downloaded.
+ */
+export function confirmVision(): boolean {
+  if (visionAccepted.value) return true;
+  const ok =
+    typeof confirm === 'function' &&
+    confirm(`Questions about a picture are answered on this device by ${VISION_MODEL_LABEL}, a small vision model of about ${VISION_MODEL_MB} MB, downloaded the first time. Go ahead?`);
+  if (ok) acceptVision();
+  return ok;
+}
 export function acceptVision(): void {
   visionAccepted.value = true;
   try {
@@ -92,6 +112,8 @@ export function askAboutPhoto(
   idle.start();
   return new Promise<void>((resolve, reject) => {
     if (stop?.aborted) return reject(new LookStopped('Stopped'));
+    // Nothing is downloaded without the person's yes.
+    if (!visionAccepted.value) return reject(new Error('The vision model hasn’t been allowed to download.'));
     waiting.set(id, { onToken, resolve, reject });
     stop?.addEventListener(
       'abort',
