@@ -179,4 +179,37 @@ describe('where slides are', () => {
     expect(slideIndexAt(deck, deck.length)).toBe(2);
     expect(slideRanges('no breaks')).toEqual([[0, 9]]);
   });
+
+  it('puts new bullets after the cursor’s line, after a heading’s underline, or in an empty bullet', async () => {
+    const { bulletsAt } = await import('../src/artifacts/slides');
+    const after = (text: string, cursor: string, insert = '- New') => {
+      const { from, to, newLine } = bulletsAt(text, text.indexOf(cursor) + cursor.length);
+      return text.slice(0, from) + (newLine ? `\n${insert}` : insert) + text.slice(to);
+    };
+    expect(after('## Results\n\ntext', '## Results')).toBe('## Results\n- New\n\ntext');
+    // Setext: the underline stays under the title, so the slide isn't split.
+    expect(after('Title\n---\n\ntext', 'Title')).toBe('Title\n---\n- New\n\ntext');
+    expect(after('Title\n===\n', 'Title')).toBe('Title\n===\n- New\n');
+    // A bullet followed by a rule is not a heading: the rule stays a break after the new bullet.
+    expect(after('- a\n---\n', '- a')).toBe('- a\n- New\n---\n');
+    expect(after('## T\n- \n', '## T\n- ')).toBe('## T\n- New\n');
+  });
+
+  it('starts a slide at each heading the headingDivider directive names, as Marpit does', async () => {
+    const { countSlides, splitSlides } = await import('../src/artifacts/slides');
+    const fm = (v: string) => `---\nmarp: true\nheadingDivider: ${v}\n---\n\n`;
+    expect(splitSlides(`${fm('2')}# Deck\n\n## One\n\n- a\n\n## Two\n- b\n`)).toEqual(['\n# Deck\n', '## One\n\n- a\n', '## Two\n- b\n']);
+    // After an explicit break too, leaving an empty slide between.
+    expect(countSlides(`${fm('2')}# Deck\n\n---\n\n## One\n`)).toBe(3);
+    // Not for a heading that only comments come before, nor one in code.
+    expect(countSlides(`${fm('2')}<!-- _class: lead -->\n\n# Deck\n\n\`\`\`\n## code\n\`\`\`\n`)).toBe(1);
+    expect(countSlides(`${fm('[2]')}# A\n\n## sub\n\n# B\n\n## c\n`)).toBe(3);
+    expect(countSlides(`${fm('3')}## A\n### B\n#### C\n`)).toBe(2);
+    // Setext headings, and the directive in a comment.
+    expect(splitSlides('<!-- headingDivider: 2 -->\n\n# A\n\ntext\n\nTitle\n---\n\nmore\n')).toEqual([
+      '<!-- headingDivider: 2 -->\n\n# A\n\ntext\n',
+      'Title\n---\n\nmore\n',
+    ]);
+    expect(countSlides('# A\n\n## B\n')).toBe(1);
+  });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadBlob, downloadText, escapeHtml, fileName } from '../artifacts/export';
-import { countSlides, slideIndexAt, slideRanges } from '../artifacts/slides';
+import { bulletsAt, countSlides, slideIndexAt, slideRanges } from '../artifacts/slides';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import type { RenderedDeck } from './artifacts/marp';
 import { useArtifact } from './artifacts/useArtifact';
@@ -16,12 +16,23 @@ interface SlideAnchor {
 
 type Marp = typeof import('./artifacts/marp');
 
+const WIDE = '(min-width: 900px)';
+
 const RENDER_DELAY = 250;
 
 /** A slide deck: Marp Markdown on one side, the slides on the other (or one at a time on a phone). */
 export function SlidesView({ id }: { id: string }) {
   const { doc, status, message, setMessage, version, latest, change, flush, deleteIt } = useArtifact(id);
   const [pane, setPane] = useState<'edit' | 'preview'>('edit');
+  // From this width the editor and the slides show side by side (see .slides-modes in styles.css).
+  const [wide, setWide] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(WIDE).matches);
+  useEffect(() => {
+    if (typeof matchMedia === 'undefined') return;
+    const mq = matchMedia(WIDE);
+    const on = () => setWide(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
   const [marp, setMarp] = useState<Marp | null>(null);
   const [deck, setDeck] = useState<RenderedDeck | null>(null);
   /** The deck being presented, rendered when Present was pressed, and the slide to start on. */
@@ -39,8 +50,8 @@ export function SlidesView({ id }: { id: string }) {
       while (s < e && /\s/.test(value[s] ?? '')) s++;
       while (e > s && /\s/.test(value[e - 1] ?? '')) e--;
       const [from, to] = slideRanges(value)[slideIndexAt(value, s)] ?? [0, value.length];
-      // A selection across slides isn't one slide's text.
-      if (e > to) return null;
+      // A selection across slides, or in the front matter, isn't one slide's text.
+      if (s < from || e > to) return null;
       const selected = value.slice(s, e);
       const heading = (s === 0 || value[s - 1] === '\n') && /^#{1,6}\s/.test(selected);
       return {
@@ -60,17 +71,9 @@ export function SlidesView({ id }: { id: string }) {
       let { from, to } = anchor;
       let put = insert;
       if (from === to && !inline) {
-        // After the line the cursor is on.
-        const end = anchor.value.indexOf('\n', from);
-        const lineEnd = end < 0 ? anchor.value.length : end;
-        const lineStart = anchor.value.lastIndexOf('\n', from - 1) + 1;
-        const line = anchor.value.slice(lineStart, lineEnd);
-        // An empty bullet ("- ") or empty line takes the suggestion in its place.
-        if (/^\s*(?:[-*+]\s*)?$/.test(line)) [from, to] = [lineStart, lineEnd];
-        else {
-          from = to = lineEnd;
-          put = `\n${insert}`;
-        }
+        const at = bulletsAt(anchor.value, from);
+        [from, to] = [at.from, at.to];
+        if (at.newLine) put = `\n${insert}`;
       }
       t.focus();
       t.setSelectionRange(from, to);
@@ -228,7 +231,7 @@ export function SlidesView({ id }: { id: string }) {
             defaultValue={current().content}
             onInput={(e) => change({ content: e.currentTarget.value })}
           />
-          <WriteHelp target={target} title={current().title} version={version} />
+          {(pane === 'edit' || wide) && !presenting && <WriteHelp target={target} title={current().title} version={version} />}
           <p class="hint slides-help">
             A line with <code>---</code> starts a new slide. <code>&lt;!-- _class: lead --&gt;</code> centers one, and other
             comments become speaker notes.

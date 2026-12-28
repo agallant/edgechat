@@ -244,4 +244,19 @@ describe('writing help on a slide', () => {
     expect(checkOutput('- a\n- b\n- c\n- d\n- e', 'continue', slide()).ok).toBe(false);
     expect(joinContinuation('- Churn down', slide())).toEqual({ text: '- Churn down', inline: false });
   });
+
+  it('turns down a rule dressed as a bullet, which would start a new slide', () => {
+    for (const line of ['- ---', '- - -', '* * *', '- ***']) expect(checkOutput(line, 'continue', slide()).ok).toBe(false);
+    expect(checkOutput('- Costs - flat', 'continue', slide()).ok).toBe(true);
+  });
+
+  it('keeps every bullet whole: they are phrases, not sentences', () => {
+    const heading = slide({ before: '## Results' });
+    expect(cleanOutput('- Revenue up 12%.\n- Costs flat', 'continue', heading, false)).toBe('- Revenue up 12%.\n- Costs flat');
+    expect(cleanOutput('- U.S. market expansion', 'continue', heading, false)).toBe('- U.S. market expansion');
+    // Cut off: the unfinished last bullet goes.
+    expect(cleanOutput('- Revenue up 12%\n- Costs fl', 'continue', heading, true)).toBe('- Revenue up 12%');
+    // A document still ends at a whole sentence.
+    expect(cleanOutput('Revenue rose. Costs fl', 'continue', ctx({ before: 'Intro.' }), true)).toBe('Revenue rose.');
+  });
 });

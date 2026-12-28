@@ -37,13 +37,26 @@ export function splitSlides(deck: string): string[] {
  * between slides belong to none).
  */
 export function slideRanges(deck: string): [number, number][] {
-  const { front } = splitFrontMatter(deck);
+  const { front, body } = splitFrontMatter(deck);
+  const divides = headingDivider(front, body);
   const ranges: [number, number][] = [];
   let start = front.length;
   let fence = '';
   let comment = false;
   /** The line before was paragraph text that a `---` would underline. */
   let prevText = false;
+  /**
+   * The deck shows something before this line, and before the line before it. As in Marpit, a
+   * heading divides wherever anything (a break included) comes before it, even an empty slide.
+   */
+  let content = false;
+  let contentBeforePrev = false;
+  let prevStart = front.length;
+  /** A break before a heading: the slide ends at `at`, before the heading's first line. */
+  const divide = (at: number) => {
+    ranges.push([start, Math.max(start, at - 1)]);
+    start = at;
+  };
   let at = front.length;
   while (at <= deck.length) {
     const nl = deck.indexOf('\n', at);
@@ -51,6 +64,7 @@ export function slideRanges(deck: string): [number, number][] {
     const line = deck.slice(at, end).replace(/\r$/, '');
     const lineStart = at;
     at = end + 1;
+    const hadContent = content;
     if (comment) {
       if (line.includes('-->')) comment = false;
       prevText = false;
@@ -63,6 +77,7 @@ export function slideRanges(deck: string): [number, number][] {
       } else if (f?.[1]) {
         fence = f[1];
         prevText = false;
+        content = true;
       } else {
         const open = line.lastIndexOf('<!--');
         if (open >= 0 && !line.includes('-->', open + 4)) {
@@ -70,11 +85,19 @@ export function slideRanges(deck: string): [number, number][] {
           prevText = false;
         } else {
           const rule = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line);
-          if (rule && !(prevText && /^\s{0,3}-+\s*$/.test(line))) {
+          const underline = prevText ? /^\s{0,3}(=+|-+)\s*$/.exec(line)?.[1] : undefined;
+          const atx = /^\s{0,3}(#{1,6})(?:\s|$)/.exec(line)?.[1];
+          if (rule && !(underline && underline[0] === '-')) {
             // The slide ends before the break line and its line ending.
             ranges.push([start, Math.max(start, lineStart - 1)]);
             start = Math.min(deck.length, end + 1);
+          } else if (underline && divides(underline[0] === '=' ? 1 : 2) && contentBeforePrev) {
+            divide(prevStart);
+            content = true;
+          } else if (atx && divides(atx.length) && hadContent) {
+            divide(lineStart);
           }
+          if (/\S/.test(line) && !line.trimStart().startsWith('<!--')) content = true;
           prevText =
             !rule &&
             /\S/.test(line) &&
@@ -83,10 +106,32 @@ export function slideRanges(deck: string): [number, number][] {
         }
       }
     }
+    contentBeforePrev = hadContent;
+    prevStart = lineStart;
     if (nl < 0) break;
   }
   ranges.push([start, deck.length]);
   return ranges;
+}
+
+/**
+ * Which heading levels start a new slide, from Marp's `headingDivider` directive in the front
+ * matter or a comment: a number means that level and above, a list means those levels.
+ */
+function headingDivider(front: string, body: string): (level: number) => boolean {
+  const found = [
+    /^headingDivider:[ \t]*([^\n#]*)/m.exec(front)?.[1],
+    ...[...body.matchAll(/<!--[\s\S]*?-->/g)].map((m) => /(?:^|\s)headingDivider:[ \t]*([^\n]*?)\s*(?:-->|$)/m.exec(m[0])?.[1]),
+  ].filter((v): v is string => v !== undefined);
+  const value = found.at(-1)?.trim();
+  if (!value) return () => false;
+  const list = /^\[([\d\s,]*)\]$/.exec(value);
+  if (list) {
+    const levels = new Set((list[1] ?? '').split(',').map((n) => Number(n.trim())));
+    return (level) => levels.has(level);
+  }
+  const n = Number(value);
+  return Number.isInteger(n) ? (level) => level <= n : () => false;
 }
 
 /** Which slide `offset` (a cursor position in `deck`) is on. */
@@ -97,6 +142,27 @@ export function slideIndexAt(deck: string, offset: number): number {
     if (from <= offset) i = n;
   });
   return i;
+}
+
+/**
+ * Where new bullet points go for a cursor at `at`: in place of an empty line or empty bullet
+ * (`- `) it is on, else on a new line after its line. A heading's underline (setext) stays right
+ * under its text, so after a heading's text they go after the underline.
+ */
+export function bulletsAt(text: string, at: number): { from: number; to: number; newLine: boolean } {
+  const lineEnd = (i: number) => {
+    const end = text.indexOf('\n', i);
+    return end < 0 ? text.length : end;
+  };
+  const start = text.lastIndexOf('\n', at - 1) + 1;
+  let end = lineEnd(at);
+  const line = text.slice(start, end);
+  if (/^\s*(?:[-*+]\s*)?$/.test(line)) return { from: start, to: end, newLine: false };
+  if (end < text.length && !/^\s{0,3}(?:#|[-*+]\s|\d{1,9}[.)]\s|>)/.test(line) && !/^\s{4}/.test(line)) {
+    const next = lineEnd(end + 1);
+    if (/^\s{0,3}(?:=+|-+)\s*$/.test(text.slice(end + 1, next))) end = next;
+  }
+  return { from: end, to: end, newLine: true };
 }
 
 export function oneLine(s: string): string {
