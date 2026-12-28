@@ -206,17 +206,23 @@ export function transcribe(audio: Float32Array, plainWasm: boolean): Promise<str
   idle.start();
   return new Promise<string>((resolve, reject) => {
     waiting.set(id, { resolve, reject });
-    getWorker().postMessage(
-      {
-        type: 'transcribe',
-        id,
-        model: SPEECH_MODEL,
-        audio,
-        ortBase: new URL(`${import.meta.env.BASE_URL}ort/`, location.href).href,
-        plainWasm,
-      } satisfies WorkerRequest,
-      [audio.buffer],
-    );
+    // A worker that can't start, or a message that can't be sent, leaves nothing waiting.
+    try {
+      getWorker().postMessage(
+        {
+          type: 'transcribe',
+          id,
+          model: SPEECH_MODEL,
+          audio,
+          ortBase: new URL(`${import.meta.env.BASE_URL}ort/`, location.href).href,
+          plainWasm,
+        } satisfies WorkerRequest,
+        [audio.buffer],
+      );
+    } catch (err) {
+      waiting.delete(id);
+      reject(err);
+    }
   }).finally(() => idle.finish());
 }
 
