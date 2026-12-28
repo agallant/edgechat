@@ -198,13 +198,12 @@ export function paragraphXml(b: PptBlock, centred = false, step = STEP): string 
 }
 
 /**
- * Stands in for a slide's body in pptxgenjs's output until the body's own paragraphs replace it.
- * Its private-use character is taken out of everything else pptxgenjs writes (titles, notes),
- * so nothing else can match it.
+ * A slide's body is a text box pptxgenjs writes with this name and a blank paragraph; the body's
+ * own paragraphs then take that paragraph's place. The box is found by its name, an attribute,
+ * which no slide text can make (pptxgenjs escapes quotes in text), so titles and notes are
+ * written exactly as they are.
  */
-const MARK = '\uE000';
-const marker = (n: number) => `${MARK}body${n}${MARK}`;
-const unmarked = (s: string) => s.replaceAll(MARK, '');
+const bodyName = (n: number) => `EdgeChat body ${n}`;
 
 /** The deck as a .pptx file. */
 export async function toPptx(title: string, deck: string): Promise<Blob> {
@@ -217,23 +216,25 @@ export async function toPptx(title: string, deck: string): Promise<Blob> {
     const slide = pres.addSlide();
     const step = listStep(s.blocks);
     if (s.blocks.length) bodies.push(s.blocks.map((b) => paragraphXml(b, s.lead, step)).join(''));
-    const heading = unmarked(s.title);
-    const body = s.blocks.length ? marker(bodies.length - 1) : '';
+    const body = s.blocks.length ? { objectName: bodyName(bodies.length - 1) } : null;
     if (s.lead) {
-      if (heading) slide.addText(heading, { x: 0.5, y: 1.6, w: 9, h: 1.2, fontSize: 40, bold: true, align: 'center', valign: 'middle' });
-      if (body) slide.addText(body, { x: 0.75, y: 2.9, w: 8.5, h: 2, fontSize: 20, align: 'center', valign: 'top' });
+      if (s.title) slide.addText(s.title, { x: 0.5, y: 1.6, w: 9, h: 1.2, fontSize: 40, bold: true, align: 'center', valign: 'middle' });
+      if (body) slide.addText(' ', { ...body, x: 0.75, y: 2.9, w: 8.5, h: 2, fontSize: 20, align: 'center', valign: 'top' });
     } else {
-      if (heading) slide.addText(heading, { x: 0.5, y: 0.3, w: 9, h: 0.9, fontSize: 30, bold: true, valign: 'middle' });
-      if (body) slide.addText(body, { x: 0.5, y: heading ? 1.3 : 0.5, w: 9, h: heading ? 4 : 4.8, fontSize: 20, valign: 'top' });
+      if (s.title) slide.addText(s.title, { x: 0.5, y: 0.3, w: 9, h: 0.9, fontSize: 30, bold: true, valign: 'middle' });
+      if (body) slide.addText(' ', { ...body, x: 0.5, y: s.title ? 1.3 : 0.5, w: 9, h: s.title ? 4 : 4.8, fontSize: 20, valign: 'top' });
     }
-    if (s.notes) slide.addNotes(unmarked(s.notes));
+    if (s.notes) slide.addNotes(s.notes);
   }
   const zip = await JSZip.loadAsync((await pres.write({ outputType: 'arraybuffer' })) as ArrayBuffer);
   for (const name of Object.keys(zip.files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))) {
     const xml = await zip.file(name)!.async('string');
-    // The paragraph pptxgenjs wrote around the marker gives way to the body's own; only a marker
-    // this export made counts.
-    const next = xml.replace(/<a:p>(?:(?!<\/a:p>).)*?\uE000body(\d+)\uE000(?:(?!<\/a:p>).)*?<\/a:p>/gs, (whole, n: string) => bodies[Number(n)] ?? whole);
+    // In each named body box, the paragraphs after the list style give way to the body's own.
+    const next = xml.replace(/<p:sp>(?:(?!<\/p:sp>).)*?<\/p:sp>/gs, (shape) => {
+      const n = /<p:cNvPr id="\d+" name="EdgeChat body (\d+)"/.exec(shape)?.[1];
+      const paragraphs = n === undefined ? undefined : bodies[Number(n)];
+      return paragraphs === undefined ? shape : shape.replace(/(<a:lstStyle\/>).*(<\/p:txBody>)/s, (_, open: string, close: string) => open + paragraphs + close);
+    });
     if (next !== xml) zip.file(name, next);
   }
   const bytes = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });

@@ -148,15 +148,21 @@ describe('PowerPoint export', () => {
     expect(margin(paragraphXml({ kind: 'text', text: 'more', level: 1 }, false, step))).toBe(step);
   });
 
-  it('keeps a title that looks like the export’s own placeholder', async () => {
-    const zip = await JSZip.loadAsync(await (await toPptx('T', '# \uE000body0\uE000 plan\n\n- one\n\n---\n\n# \uE000body99\uE000 later\n\n- two\n')).arrayBuffer());
-    const one = await zip.file('ppt/slides/slide1.xml')!.async('string');
-    const two = await zip.file('ppt/slides/slide2.xml')!.async('string');
-    expect(one).toContain('body0 plan');
+  it('writes titles and notes exactly, whatever they contain, and each body in its own box', async () => {
+    const deck = '# \uE000body0\uE000 plan\n\n- one\n\n<!-- note with name="EdgeChat body 1" -->\n\n---\n\n# EdgeChat body 0\n\n- two\n\n---\n\n# \uE000\n';
+    const zip = await JSZip.loadAsync(await (await toPptx('T', deck)).arrayBuffer());
+    const [one, two, three] = await Promise.all([1, 2, 3].map((n) => zip.file(`ppt/slides/slide${n}.xml`)!.async('string')));
+    expect(one).toContain('<a:t>\uE000body0\uE000 plan</a:t>');
     expect(one).toContain('<a:t>one</a:t>');
-    expect(two).toContain('body99 later');
+    expect(one).not.toContain('<a:t>two</a:t>');
+    expect(two).toContain('EdgeChat body 0</a:t>');
     expect(two).toContain('<a:t>two</a:t>');
-    expect(one + two).not.toContain('\uE000');
+    expect(two).not.toContain('<a:t>one</a:t>');
+    // A title of only that character is still written.
+    expect(three).toContain('<a:t>\uE000</a:t>');
+    const notes = Object.keys(zip.files).filter((f) => /notesSlide\d+\.xml$/.test(f));
+    const texts = await Promise.all(notes.map((f) => zip.file(f)!.async('string')));
+    expect(texts.join('')).toContain('note with name=&quot;EdgeChat body 1&quot;');
   });
 
   it('keeps hard line breaks, and the deck’s header and footer', () => {
