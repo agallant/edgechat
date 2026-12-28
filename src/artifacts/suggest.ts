@@ -202,7 +202,10 @@ const SIGNOFF = /\n+(?:i hope|let me know|feel free|hope this|this (?:version|re
  * unfinished last sentence.
  */
 export function cleanOutput(raw: string, action: WriteAction, ctx: WriteContext, truncated: boolean): string {
-  let t = raw.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').replace(/\r\n?/g, '\n').trim();
+  let t = raw.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').replace(/\r\n?/g, '\n');
+  // A reply cut off just after a line break still ends with a whole line.
+  const endsLine = /\n[ \t]*$/.test(t);
+  t = t.trim();
   for (let i = 0; i < 2; i++) t = t.replace(PREAMBLE, '').trim();
   t = t.replace(SIGNOFF, '').trim();
   const fence = /^(`{3,}|~{3,})[\w-]*\n([\s\S]*?)\n\1\s*$/.exec(t);
@@ -223,7 +226,7 @@ export function cleanOutput(raw: string, action: WriteAction, ctx: WriteContext,
     }
     if (ctx.kind === 'slides') {
       // Bullet points are phrases, not sentences: keep every line, except an unfinished last one.
-      if (truncated) t = t.replace(/\n?[^\n]*$/, '').trim();
+      if (truncated && !endsLine) t = t.replace(/\n?[^\n]*$/, '').trim();
     } else {
       // End at a complete sentence when there is one; a fragment that finishes the person's own
       // sentence may have none.
@@ -273,6 +276,11 @@ export function loops(text: string): boolean {
  * rejected if either reading leaves a block open: stricter than Markdown, which can only reject a
  * reply, never let a broken one through.
  */
+/** Whether `text` ends inside a fenced code block, read either way an indented fence can go. */
+export function inCodeBlock(text: string): boolean {
+  return unclosedFence(text, true) || unclosedFence(text, false);
+}
+
 function unclosedFence(text: string, deepIsFence: boolean): boolean {
   let open: { char: string; len: number; quotes: number; nested: boolean } | null = null;
   for (const line of text.split('\n')) {
@@ -302,7 +310,7 @@ function unclosedFence(text: string, deepIsFence: boolean): boolean {
 
 /** Markdown structure every suggestion must keep: closed code fences and closed links. */
 export function markdownProblem(text: string): string | null {
-  if (unclosedFence(text, true) || unclosedFence(text, false)) return 'unclosed code block';
+  if (inCodeBlock(text)) return 'unclosed code block';
   if (/\[[^\]\n]*\]\([^)\n]*$/m.test(text) || /\[[^\]\n]*$/m.test(text.replace(/\[[ xX]\]/g, '')))
     return 'unclosed link';
   if (/<\/?(?:script|iframe|style|object|embed|form)\b/i.test(text)) return 'raw HTML';
@@ -328,6 +336,8 @@ export function checkOutput(text: string, action: WriteAction, ctx: WriteContext
         // "- ---" or "- - -" is a rule, which would start a new slide; so is a bullet holding one.
         const rule = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
         if (lines.some((l) => rule.test(l) || rule.test(l.replace(/^\s{0,3}[-*+]\s+/, '')))) return fail('a rule, not bullet points');
+        // A heading in a bullet ("- ## Next") can start a new slide too (Marp's headingDivider).
+        if (lines.some((l) => /^\s{0,3}[-*+]\s+#{1,6}(?:\s|$)/.test(l))) return fail('a heading, not bullet points');
         if (lines.some((l) => l.length > 160)) return fail('bullet too long');
         return { ok: true, text: lines.map((l) => l.replace(/^\s{0,3}[*+]\s/, '- ')).join('\n') };
       }

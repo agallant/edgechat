@@ -193,6 +193,14 @@ describe('where slides are', () => {
     // A bullet followed by a rule is not a heading: the rule stays a break after the new bullet.
     expect(after('- a\n---\n', '- a')).toBe('- a\n- New\n---\n');
     expect(after('## T\n- \n', '## T\n- ')).toBe('## T\n- New\n');
+    // A break after a closing fence isn't an underline: the bullet stays on this slide.
+    const fenced = '## A\n```\ncode\n```\n---\n## B\n';
+    const [, end] = (await import('../src/artifacts/slides')).slideRanges(fenced)[0]!;
+    const at = bulletsAt(fenced, fenced.indexOf('```\n---') + 3, end);
+    expect(fenced.slice(0, at.from)).toBe('## A\n```\ncode\n```');
+    // Nor past the slide's end, whatever the line.
+    const deck = 'Title\n---\n## B\n';
+    expect(bulletsAt(deck, 5, 5)).toEqual({ from: 5, to: 5, newLine: true });
   });
 
   it('starts a slide at each heading the headingDivider directive names, as Marpit does', async () => {
@@ -211,5 +219,10 @@ describe('where slides are', () => {
       'Title\n---\n\nmore\n',
     ]);
     expect(countSlides('# A\n\n## B\n')).toBe(1);
+    // Many unclosed comment openers (in code) are read in one pass.
+    const many = `${fm('2')}\`\`\`\n${'<!-- x\n'.repeat(12000)}\`\`\`\n`;
+    const t0 = performance.now();
+    expect(countSlides(many)).toBe(1);
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 });

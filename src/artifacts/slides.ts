@@ -114,6 +114,18 @@ export function slideRanges(deck: string): [number, number][] {
   return ranges;
 }
 
+/** The text of each closed HTML comment in `md`, found in one pass: an unclosed one ends the search. */
+function comments(md: string): string[] {
+  const found: string[] = [];
+  for (let open = md.indexOf('<!--'); open >= 0; ) {
+    const close = md.indexOf('-->', open + 4);
+    if (close < 0) break;
+    found.push(md.slice(open + 4, close));
+    open = md.indexOf('<!--', close + 3);
+  }
+  return found;
+}
+
 /**
  * Which heading levels start a new slide, from Marp's `headingDivider` directive in the front
  * matter or a comment: a number means that level and above, a list means those levels.
@@ -121,7 +133,7 @@ export function slideRanges(deck: string): [number, number][] {
 function headingDivider(front: string, body: string): (level: number) => boolean {
   const found = [
     /^headingDivider:[ \t]*([^\n#]*)/m.exec(front)?.[1],
-    ...[...body.matchAll(/<!--[\s\S]*?-->/g)].map((m) => /(?:^|\s)headingDivider:[ \t]*([^\n]*?)\s*(?:-->|$)/m.exec(m[0])?.[1]),
+    ...comments(body).map((c) => /(?:^|\s)headingDivider:[ \t]*([^\n]*?)\s*$/m.exec(c)?.[1]),
   ].filter((v): v is string => v !== undefined);
   const value = found.at(-1)?.trim();
   if (!value) return () => false;
@@ -135,10 +147,10 @@ function headingDivider(front: string, body: string): (level: number) => boolean
 }
 
 /** Which slide `offset` (a cursor position in `deck`) is on. */
-export function slideIndexAt(deck: string, offset: number): number {
+export function slideIndexAt(deck: string, offset: number, ranges = slideRanges(deck)): number {
   // The last slide starting at or before it: a cursor on a break line is still on the slide above.
   let i = 0;
-  slideRanges(deck).forEach(([from], n) => {
+  ranges.forEach(([from], n) => {
     if (from <= offset) i = n;
   });
   return i;
@@ -147,9 +159,10 @@ export function slideIndexAt(deck: string, offset: number): number {
 /**
  * Where new bullet points go for a cursor at `at`: in place of an empty line or empty bullet
  * (`- `) it is on, else on a new line after its line. A heading's underline (setext) stays right
- * under its text, so after a heading's text they go after the underline.
+ * under its text, so after a heading's text they go after the underline, if it's still on the
+ * slide, which ends at `slideEnd`.
  */
-export function bulletsAt(text: string, at: number): { from: number; to: number; newLine: boolean } {
+export function bulletsAt(text: string, at: number, slideEnd = text.length): { from: number; to: number; newLine: boolean } {
   const lineEnd = (i: number) => {
     const end = text.indexOf('\n', i);
     return end < 0 ? text.length : end;
@@ -158,9 +171,10 @@ export function bulletsAt(text: string, at: number): { from: number; to: number;
   let end = lineEnd(at);
   const line = text.slice(start, end);
   if (/^\s*(?:[-*+]\s*)?$/.test(line)) return { from: start, to: end, newLine: false };
-  if (end < text.length && !/^\s{0,3}(?:#|[-*+]\s|\d{1,9}[.)]\s|>)/.test(line) && !/^\s{4}/.test(line)) {
+  if (end < slideEnd && !/^\s{0,3}(?:#|[-*+]\s|\d{1,9}[.)]\s|>|`{3}|~{3})/.test(line) && !/^\s{4}/.test(line)) {
     const next = lineEnd(end + 1);
-    if (/^\s{0,3}(?:=+|-+)\s*$/.test(text.slice(end + 1, next))) end = next;
+    // Only an underline that is part of this slide; a break after it starts the next slide.
+    if (next <= slideEnd && /^\s{0,3}(?:=+|-+)\s*$/.test(text.slice(end + 1, next))) end = next;
   }
   return { from: end, to: end, newLine: true };
 }

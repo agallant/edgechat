@@ -6,12 +6,15 @@ import type { RenderedDeck } from './artifacts/marp';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
 import { closeArtifact } from './nav';
+import { inCodeBlock } from '../artifacts/suggest';
 import { WriteHelp, type WriteTarget } from './WriteHelp';
 
 interface SlideAnchor {
   value: string;
   from: number;
   to: number;
+  /** Where the slide ends. */
+  slideEnd: number;
 }
 
 type Marp = typeof import('./artifacts/marp');
@@ -49,9 +52,10 @@ export function SlidesView({ id }: { id: string }) {
       let { selectionStart: s, selectionEnd: e } = t;
       while (s < e && /\s/.test(value[s] ?? '')) s++;
       while (e > s && /\s/.test(value[e - 1] ?? '')) e--;
-      const [from, to] = slideRanges(value)[slideIndexAt(value, s)] ?? [0, value.length];
-      // A selection across slides, or in the front matter, isn't one slide's text.
-      if (s < from || e > to) return null;
+      const ranges = slideRanges(value);
+      const [from, to] = ranges[slideIndexAt(value, s, ranges)] ?? [0, value.length];
+      // A selection across slides, or in the front matter, isn't one slide's text; nor is code.
+      if (s < from || e > to || inCodeBlock(value.slice(from, s))) return null;
       const selected = value.slice(s, e);
       const heading = (s === 0 || value[s - 1] === '\n') && /^#{1,6}\s/.test(selected);
       return {
@@ -62,7 +66,7 @@ export function SlidesView({ id }: { id: string }) {
           after: value.slice(e, to),
           inline: !selected.includes('\n') && !heading,
         },
-        anchor: { value, from: s, to: e },
+        anchor: { value, from: s, to: e, slideEnd: to },
       };
     },
     apply: (anchor, insert, inline) => {
@@ -71,7 +75,7 @@ export function SlidesView({ id }: { id: string }) {
       let { from, to } = anchor;
       let put = insert;
       if (from === to && !inline) {
-        const at = bulletsAt(anchor.value, from);
+        const at = bulletsAt(anchor.value, from, anchor.slideEnd);
         [from, to] = [at.from, at.to];
         if (at.newLine) put = `\n${insert}`;
       }
