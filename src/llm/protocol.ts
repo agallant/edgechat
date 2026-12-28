@@ -44,6 +44,16 @@ export type WorkerRequest =
       texts: string[];
       ortBase: string;
       plainWasm: boolean;
+    }
+  | {
+      /** Speech to text with Whisper, in a worker instance of its own (see `src/voice/speech.ts`). */
+      type: 'transcribe';
+      id: string;
+      model: string;
+      /** Mono audio at 16 kHz. */
+      audio: Float32Array;
+      ortBase: string;
+      plainWasm: boolean;
     };
 
 export type WorkerEvent =
@@ -56,4 +66,7 @@ export type WorkerEvent =
   | { type: 'generate-error'; id: string; message: string }
   | { type: 'embed-progress'; id: string; loaded: number; total: number }
   | { type: 'embedded'; id: string; vectors: Float32Array[] }
-  | { type: 'embed-error'; id: string; message: string };
+  | { type: 'embed-error'; id: string; message: string }
+  | { type: 'transcribe-progress'; id: string; loaded: number; total: number }
+  | { type: 'transcribed'; id: string; text: string }
+  | { type: 'transcribe-error'; id: string; message: string };

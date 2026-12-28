@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
-import { active, regenerate, saveError, send, stop, streaming } from '../chat/session';
+import { active, activeId, regenerate, saveError, send, stop, streaming } from '../chat/session';
 import { formatBytes } from '../llm/cache';
 import { CATALOG } from '../llm/catalog';
 import { recommendModel } from '../llm/device';
@@ -130,6 +130,8 @@ export function ChatView() {
   const s = engine.value;
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  /** The chat the last send from the empty draft created, so voice input carries over into it. */
+  const born = useRef<string | null>(null);
   const seeking = useRef<number | undefined>(undefined);
   const flash = useRef<{ el: HTMLElement; timer: number } | null>(null);
   // The jump has settled, or the reader took over: from here, where they are decides whether to follow.
@@ -258,12 +260,17 @@ export function ChatView() {
           onSend={(t) => {
             if (isHelpCommand(t)) return go('help');
             stick.current = true;
+            const fresh = !convo;
             // "/weather Lisbon" is sent, and shown, as the question it stands for.
             void send(expandSlash(t));
+            // send() names a new chat at once; the voice input already going belongs to it.
+            if (fresh) born.current = activeId.value;
           }}
           onStop={stop}
           prefill={composeRequest.value}
           onPrefilled={() => (composeRequest.value = undefined)}
+          chatId={convo?.id ?? null}
+          bornChatId={born.current}
         />
         <p class="footnote">
           {s.kind === 'ready'

@@ -210,11 +210,11 @@ and to be accurate or say plainly when it may not be.
 
 Ideas that came after the first plan, in the order they're expected to land.
 
-1. **Search across chats**: find an old answer by a word in it, from the chat list, on the
+1. ~~**Search across chats**~~ (done): find an old answer by a word in it, from the chat list, on the
    device.
-2. **Pinned chats and folders**, so a long list stays usable: pin a chat to the top, and file
+2. ~~**Pinned chats and folders**~~ (done), so a long list stays usable: pin a chat to the top, and file
    chats in folders that are kept in the backup file.
-3. **Voice input**: talk instead of typing, with a small speech-to-text model (Whisper, about
+3. ~~**Voice input**~~ (done): talk instead of typing, with a small speech-to-text model (Whisper, about
    40–75 MB) downloaded like the chat models and run in a worker, so it works offline and
    nothing leaves the device. Recording needs a tap (and the microphone permission); the
    transcript lands in the message box to check before sending. The browser's own speech

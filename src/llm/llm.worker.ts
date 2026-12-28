@@ -12,6 +12,7 @@ import {
   env,
   type DynamicCache,
   pipeline,
+  type AutomaticSpeechRecognitionPipeline,
   type FeatureExtractionPipeline,
   type PreTrainedModel,
   type PreTrainedTokenizer,
@@ -294,6 +295,48 @@ async function embed(req: Extract<WorkerRequest, { type: 'embed' }>): Promise<vo
   }
 }
 
+let asr: { model: string; run: Promise<AutomaticSpeechRecognitionPipeline> } | null = null;
+
+/**
+ * Speech to text with Whisper on the CPU, in a worker instance of its own, so it never competes
+ * with the chat model for GPU memory. The model downloads once (about 41 MB).
+ */
+async function transcribe(req: Extract<WorkerRequest, { type: 'transcribe' }>): Promise<void> {
+  try {
+    if (!asr || asr.model !== req.model) {
+      useLocalRuntime(req.ortBase, req.plainWasm);
+      const files = new Map<string, { loaded: number; total: number }>();
+      const run = pipeline('automatic-speech-recognition', req.model, {
+        dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' },
+        device: 'wasm',
+        progress_callback: (info: { status: string; file?: string; loaded?: number; total?: number }) => {
+          if (info.status !== 'progress' || !info.file) return;
+          files.set(info.file, { loaded: info.loaded ?? 0, total: info.total ?? 0 });
+          let loaded = 0;
+          let total = 0;
+          for (const f of files.values()) {
+            loaded += f.loaded;
+            total += f.total;
+          }
+          post({ type: 'transcribe-progress', id: req.id, loaded, total });
+        },
+      }) as Promise<AutomaticSpeechRecognitionPipeline>;
+      asr = { model: req.model, run };
+      // Forget a failed download so the next request tries again.
+      run.catch(() => {
+        if (asr?.run === run) asr = null;
+      });
+    }
+    const recognise = await asr.run;
+    // Whisper reads 30 seconds at a time; longer recordings go in overlapping pieces.
+    const long = req.audio.length > 16_000 * 30;
+    const out = (await recognise(req.audio, long ? { chunk_length_s: 30, stride_length_s: 5 } : {})) as { text: string } | { text: string }[];
+    post({ type: 'transcribed', id: req.id, text: (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text).trim() });
+  } catch (err) {
+    post({ type: 'transcribe-error', id: req.id, message: errorMessage(err) });
+  }
+}
+
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   return typeof err === 'string' ? err : 'Unknown error';
@@ -315,12 +358,14 @@ self.addEventListener('message', (e: MessageEvent<WorkerRequest>) => {
       else if (req.type === 'generate') await generate(req);
       else if (req.type === 'unload') await dispose();
       else if (req.type === 'embed') await embed(req);
+      else if (req.type === 'transcribe') await transcribe(req);
     })
     // One failed request must not stop the ones after it.
     .catch((err: unknown) => {
       if (req.type === 'load') post({ type: 'load-error', id: req.id, message: errorMessage(err) });
       else if (req.type === 'generate') post({ type: 'generate-error', id: req.id, message: errorMessage(err) });
       else if (req.type === 'embed') post({ type: 'embed-error', id: req.id, message: errorMessage(err) });
+      else if (req.type === 'transcribe') post({ type: 'transcribe-error', id: req.id, message: errorMessage(err) });
     });
 });
 
