@@ -31,16 +31,21 @@ export interface PptSlide {
   notes: string;
 }
 
+/** The text of inline tokens, without Markdown marks; an image gives its alt text, from its own parsed tokens. */
+function flatten(children: Token[] | null): string {
+  return (children ?? [])
+    .map((c) =>
+      c.type === 'text' || c.type === 'code_inline' ? c.content : c.type === 'image' ? flatten(c.children) : c.type === 'softbreak' ? ' ' : c.type === 'hardbreak' ? '\n' : '',
+    )
+    .join('');
+}
+
 /** The text of an inline token, without Markdown marks. */
 function inlineText(t: Token | undefined): string {
   if (!t) return '';
   // A hard break stays a line break; other runs of space close up as they do on the slide.
   // An image keeps its alt text, so a slide with only a picture isn't left blank.
-  return (t.children ?? [])
-    .map((c) =>
-      c.type === 'text' || c.type === 'code_inline' || c.type === 'image' ? c.content : c.type === 'softbreak' ? ' ' : c.type === 'hardbreak' ? '\n' : '',
-    )
-    .join('')
+  return flatten(t.children)
     .split('\n')
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .join('\n')
@@ -102,7 +107,8 @@ export function deckOutline(deck: string): PptSlide[] {
       if (text) slide.blocks.push({ kind: 'text', text, level: 0 });
     } else if (t.type === 'tr_open') row = [];
     else if (t.type === 'tr_close') {
-      if (row?.some(Boolean)) slide.blocks.push({ kind: 'text', text: row.join(' | '), level: lists.length });
+      // A row is text like a paragraph's: a table that starts a list item carries the item's mark.
+      if (row?.some(Boolean)) push(slide, row.join(' | '));
       row = null;
     } else if (t.type === 'inline' && row && (tokens[i - 1]?.type === 'th_open' || tokens[i - 1]?.type === 'td_open')) row.push(inlineText(t));
     else if (t.type === 'inline' && tokens[i - 1]?.type === 'paragraph_open') {
@@ -135,8 +141,24 @@ function mark(list: ListState): PptMark {
   return list.ordered ? { ordered: true, number: list.number } : { ordered: false };
 }
 
-/** One list level's indent, in EMU (half an inch): room for a number such as `10.` in the margin. */
+/** One list level's indent, in EMU: half an inch, or more when a slide's numbers need it. */
 const STEP = 457200;
+const EMU_PER_PT = 12700;
+
+/**
+ * The indent for a slide's lists: wide enough for its widest number (`1000.`) to hang in the
+ * margin, measured generously (a digit is at most 0.56em in the common sans fonts, a period
+ * 0.28em, at the body's 20pt) with room for a gap before the text.
+ */
+export function listStep(blocks: PptBlock[]): number {
+  let digits = 0;
+  for (const b of blocks) {
+    const item = b.kind === 'bullet' ? b : b.kind === 'code' ? b.item : undefined;
+    if (item?.ordered) digits = Math.max(digits, String(item.number ?? 1).length);
+  }
+  const pt = digits * 0.56 * 20 + 0.28 * 20 + 8;
+  return Math.max(STEP, Math.ceil(pt) * EMU_PER_PT);
+}
 const BODY_SIZE = 2000;
 const CODE_SIZE = 1400;
 
@@ -157,26 +179,32 @@ function run(text: string, code: boolean): string {
  * continue it differently), followed by a tab to the item's text. The item's wrapped lines, its
  * hard line breaks and its continuation paragraphs all line up with that text.
  */
-export function paragraphXml(b: PptBlock, centred = false): string {
+export function paragraphXml(b: PptBlock, centred = false, step = STEP): string {
   const code = b.kind === 'code';
   const item: PptMark | undefined = b.kind === 'bullet' ? b : b.kind === 'code' ? b.item : undefined;
   // An item's text sits one step in from its level; a continuation at `level` lines up with it.
-  const marL = item ? STEP * (b.level + 1) : STEP * b.level;
+  const marL = item ? step * (b.level + 1) : step * b.level;
   const algn = centred ? ' algn="ctr"' : '';
   let pPr: string;
   let lead = '';
   if (!item) pPr = `<a:pPr marL="${marL}" indent="0"${algn}><a:buNone/></a:pPr>`;
-  else if (!item.ordered) pPr = `<a:pPr marL="${marL}" indent="-${STEP}"${algn}><a:buFont typeface="Arial"/><a:buChar char="&#x2022;"/></a:pPr>`;
+  else if (!item.ordered) pPr = `<a:pPr marL="${marL}" indent="-${step}"${algn}><a:buFont typeface="Arial"/><a:buChar char="&#x2022;"/></a:pPr>`;
   else {
-    pPr = `<a:pPr marL="${marL}" indent="-${STEP}"${algn}><a:buNone/><a:tabLst><a:tab pos="${marL}" algn="l"/></a:tabLst></a:pPr>`;
+    pPr = `<a:pPr marL="${marL}" indent="-${step}"${algn}><a:buNone/><a:tabLst><a:tab pos="${marL}" algn="l"/></a:tabLst></a:pPr>`;
     lead = run(`${item.number ?? 1}.\t`, false);
   }
   const lines = b.text.split('\n').map((line) => run(line, code));
   return `<a:p>${pPr}${lead}${lines.join('<a:br/>')}</a:p>`;
 }
 
-/** Stands in for a slide's body in pptxgenjs's output until the body's own paragraphs replace it. */
-const marker = (n: number) => `\uE000body${n}\uE000`;
+/**
+ * Stands in for a slide's body in pptxgenjs's output until the body's own paragraphs replace it.
+ * Its private-use character is taken out of everything else pptxgenjs writes (titles, notes),
+ * so nothing else can match it.
+ */
+const MARK = '\uE000';
+const marker = (n: number) => `${MARK}body${n}${MARK}`;
+const unmarked = (s: string) => s.replaceAll(MARK, '');
 
 /** The deck as a .pptx file. */
 export async function toPptx(title: string, deck: string): Promise<Blob> {
@@ -187,22 +215,25 @@ export async function toPptx(title: string, deck: string): Promise<Blob> {
   const bodies: string[] = [];
   for (const s of deckOutline(deck)) {
     const slide = pres.addSlide();
-    if (s.blocks.length) bodies.push(s.blocks.map((b) => paragraphXml(b, s.lead)).join(''));
+    const step = listStep(s.blocks);
+    if (s.blocks.length) bodies.push(s.blocks.map((b) => paragraphXml(b, s.lead, step)).join(''));
+    const heading = unmarked(s.title);
     const body = s.blocks.length ? marker(bodies.length - 1) : '';
     if (s.lead) {
-      if (s.title) slide.addText(s.title, { x: 0.5, y: 1.6, w: 9, h: 1.2, fontSize: 40, bold: true, align: 'center', valign: 'middle' });
+      if (heading) slide.addText(heading, { x: 0.5, y: 1.6, w: 9, h: 1.2, fontSize: 40, bold: true, align: 'center', valign: 'middle' });
       if (body) slide.addText(body, { x: 0.75, y: 2.9, w: 8.5, h: 2, fontSize: 20, align: 'center', valign: 'top' });
     } else {
-      if (s.title) slide.addText(s.title, { x: 0.5, y: 0.3, w: 9, h: 0.9, fontSize: 30, bold: true, valign: 'middle' });
-      if (body) slide.addText(body, { x: 0.5, y: s.title ? 1.3 : 0.5, w: 9, h: s.title ? 4 : 4.8, fontSize: 20, valign: 'top' });
+      if (heading) slide.addText(heading, { x: 0.5, y: 0.3, w: 9, h: 0.9, fontSize: 30, bold: true, valign: 'middle' });
+      if (body) slide.addText(body, { x: 0.5, y: heading ? 1.3 : 0.5, w: 9, h: heading ? 4 : 4.8, fontSize: 20, valign: 'top' });
     }
-    if (s.notes) slide.addNotes(s.notes);
+    if (s.notes) slide.addNotes(unmarked(s.notes));
   }
   const zip = await JSZip.loadAsync((await pres.write({ outputType: 'arraybuffer' })) as ArrayBuffer);
   for (const name of Object.keys(zip.files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))) {
     const xml = await zip.file(name)!.async('string');
-    // The paragraph pptxgenjs wrote around the marker gives way to the body's own.
-    const next = xml.replace(/<a:p>(?:(?!<\/a:p>).)*?\uE000body(\d+)\uE000(?:(?!<\/a:p>).)*?<\/a:p>/gs, (_, n: string) => bodies[Number(n)] ?? '');
+    // The paragraph pptxgenjs wrote around the marker gives way to the body's own; only a marker
+    // this export made counts.
+    const next = xml.replace(/<a:p>(?:(?!<\/a:p>).)*?\uE000body(\d+)\uE000(?:(?!<\/a:p>).)*?<\/a:p>/gs, (whole, n: string) => bodies[Number(n)] ?? whole);
     if (next !== xml) zip.file(name, next);
   }
   const bytes = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });

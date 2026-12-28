@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { deckOutline, paragraphXml, toPptx } from '../src/artifacts/pptx';
+import { deckOutline, listStep, paragraphXml, toPptx } from '../src/artifacts/pptx';
 
 const deck = `---
 marp: true
@@ -117,9 +117,46 @@ describe('PowerPoint export', () => {
     ]);
   });
 
-  it('keeps an image’s alt text', () => {
-    const [s] = deckOutline('# A\n\n![Sales by region](chart.png)\n');
-    expect(s!.blocks).toEqual([{ kind: 'text', text: 'Sales by region', level: 0 }]);
+  it('keeps an image’s alt text, as text', () => {
+    const [s] = deckOutline('# A\n\n![Sales by region](chart.png)\n\n![**Sales** &amp; `costs`](chart.png)\n');
+    expect(s!.blocks).toEqual([
+      { kind: 'text', text: 'Sales by region', level: 0 },
+      { kind: 'text', text: 'Sales & costs', level: 0 },
+    ]);
+  });
+
+  it('gives a table that starts a list item the item’s number', () => {
+    const [s] = deckOutline('# A\n\n1. | Name | Count |\n   | --- | --- |\n   | Alpha | 42 |\n\n   after\n2. Next\n');
+    expect(s!.blocks).toEqual([
+      { kind: 'bullet', text: 'Name | Count', level: 0, ordered: true, number: 1 },
+      { kind: 'text', text: 'Alpha | 42', level: 1 },
+      { kind: 'text', text: 'after', level: 1 },
+      { kind: 'bullet', text: 'Next', level: 0, ordered: true, number: 2 },
+    ]);
+  });
+
+  it('widens a slide’s list indent for long numbers', () => {
+    const item = (number: number) => ({ kind: 'bullet' as const, text: 'x', level: 0, ordered: true, number });
+    expect(listStep([item(1), item(99)])).toBe(457200);
+    expect(listStep([item(1000)])).toBeGreaterThan(457200);
+    // Wide enough at 20pt for four digits and a period, with a gap: over 50pt.
+    expect(listStep([item(1000)])).toBeGreaterThanOrEqual(50 * 12700);
+    const step = listStep([item(1000)]);
+    const margin = (xml: string) => Number(/marL="(\d+)"/.exec(xml)![1]);
+    // The item and its continuation use the same, wider margin.
+    expect(margin(paragraphXml(item(1000), false, step))).toBe(step);
+    expect(margin(paragraphXml({ kind: 'text', text: 'more', level: 1 }, false, step))).toBe(step);
+  });
+
+  it('keeps a title that looks like the export’s own placeholder', async () => {
+    const zip = await JSZip.loadAsync(await (await toPptx('T', '# \uE000body0\uE000 plan\n\n- one\n\n---\n\n# \uE000body99\uE000 later\n\n- two\n')).arrayBuffer());
+    const one = await zip.file('ppt/slides/slide1.xml')!.async('string');
+    const two = await zip.file('ppt/slides/slide2.xml')!.async('string');
+    expect(one).toContain('body0 plan');
+    expect(one).toContain('<a:t>one</a:t>');
+    expect(two).toContain('body99 later');
+    expect(two).toContain('<a:t>two</a:t>');
+    expect(one + two).not.toContain('\uE000');
   });
 
   it('keeps hard line breaks, and the deck’s header and footer', () => {
