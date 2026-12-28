@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { deckOutline, pptParagraph, toPptx } from '../src/artifacts/pptx';
+import { deckOutline, paragraphXml, toPptx } from '../src/artifacts/pptx';
 
 const deck = `---
 marp: true
@@ -56,7 +56,7 @@ describe('PowerPoint export', () => {
     ]);
     expect(b!.notes).toBe('Mention the churn number first.');
     expect(c!.title).toBe('Setext title');
-    expect(c!.blocks).toEqual([{ kind: 'code', text: 'print("---")\n---' }]);
+    expect(c!.blocks).toEqual([{ kind: 'code', text: 'print("---")\n---', level: 0 }]);
   });
 
   it('breaks slides where the app does: heading dividers, but not a rule inside a list item', () => {
@@ -81,7 +81,7 @@ describe('PowerPoint export', () => {
     const [s] = deckOutline('# A\n\n```html\n<!-- hello -->\n```\n\n- after\n');
     expect(s!.notes).toBe('');
     expect(s!.blocks).toEqual([
-      { kind: 'code', text: '<!-- hello -->' },
+      { kind: 'code', text: '<!-- hello -->', level: 0 },
       { kind: 'bullet', text: 'after', level: 0, ordered: false },
     ]);
   });
@@ -104,14 +104,22 @@ describe('PowerPoint export', () => {
   });
 
   it('numbers each item, whatever it starts with, from 0 too', () => {
-    const [s] = deckOutline('# A\n\n0. zero\n1. ### Heading\n2. ```\n   code\n   ```\n\n   after the code\n3. Last\n');
+    const [s] = deckOutline('# A\n\n0. zero\n1. ### Heading\n2. ```\n   code\n   ```\n\n   after the code\n\n   ```\n   more code\n   ```\n3. Last\n   - ```\n     nested\n     ```\n');
     expect(s!.blocks).toEqual([
       { kind: 'bullet', text: 'zero', level: 0, ordered: true, number: 0 },
       { kind: 'bullet', text: 'Heading', level: 0, ordered: true, number: 1 },
-      { kind: 'code', text: 'code' },
+      // Code that starts an item carries its number; later code in the item sits under it.
+      { kind: 'code', text: 'code', level: 0, item: { ordered: true, number: 2 } },
       { kind: 'text', text: 'after the code', level: 1 },
+      { kind: 'code', text: 'more code', level: 1 },
       { kind: 'bullet', text: 'Last', level: 0, ordered: true, number: 3 },
+      { kind: 'code', text: 'nested', level: 1, item: { ordered: false } },
     ]);
+  });
+
+  it('keeps an image’s alt text', () => {
+    const [s] = deckOutline('# A\n\n![Sales by region](chart.png)\n');
+    expect(s!.blocks).toEqual([{ kind: 'text', text: 'Sales by region', level: 0 }]);
   });
 
   it('keeps hard line breaks, and the deck’s header and footer', () => {
@@ -123,29 +131,58 @@ describe('PowerPoint export', () => {
     ]);
   });
 
-  it('writes numbers out and indents continuations under their item', () => {
-    expect(pptParagraph({ kind: 'bullet', text: 'zero', level: 0, ordered: true, number: 0 })).toMatchObject({ text: '0. zero', indentLevel: 0 });
-    const more = pptParagraph({ kind: 'text', text: 'more', level: 2 });
-    expect(more.indentLevel).toBe(1);
-    expect(more.bullet).toBeTruthy();
+  it('hangs an item’s mark in the margin, with its text, breaks and continuations lined up', () => {
+    const margin = (xml: string) => Number(/marL="(\d+)"/.exec(xml)![1]);
+    const zero = paragraphXml({ kind: 'bullet', text: 'zero', level: 0, ordered: true, number: 0 });
+    // The number, then a tab to the item's text; the paragraph hangs it in the margin.
+    expect(zero).toContain('<a:t>0.\t</a:t>');
+    expect(zero).toMatch(/marL="(\d+)" indent="-\1"/);
+    expect(zero).toContain(`<a:tab pos="${margin(zero)}"`);
+    expect(zero).toContain('<a:buNone/>');
+    // A continuation and a code block under the item start where its text does.
+    expect(margin(paragraphXml({ kind: 'text', text: 'more', level: 1 }))).toBe(margin(zero));
+    expect(margin(paragraphXml({ kind: 'code', text: 'x', level: 1 }))).toBe(margin(zero));
+    // A nested item's text sits one level further in.
+    expect(margin(paragraphXml({ kind: 'bullet', text: 'sub', level: 1, ordered: false }))).toBeGreaterThan(margin(zero));
+    // A hard break stays inside the one paragraph, with the item's single bullet.
+    const broken = paragraphXml({ kind: 'bullet', text: 'first\nsecond', level: 0, ordered: false });
+    expect(broken.match(/<a:p>/g)).toHaveLength(1);
+    expect(broken.match(/<a:buChar /g)).toHaveLength(1);
+    expect(broken).toContain('<a:t>first</a:t></a:r><a:br/><a:r>');
+    // Code that starts an item: its number, then the code, in code type.
+    const code = paragraphXml({ kind: 'code', text: 'a & b\nc', level: 0, item: { ordered: true, number: 2 } });
+    expect(code).toContain('<a:t>2.\t</a:t>');
+    expect(code).toContain('<a:t>a &amp; b</a:t></a:r><a:br/>');
+    expect(code).toContain('Courier New');
   });
 
   it('puts the written numbers and an indent for continuations into the file', async () => {
     const blob = await toPptx('Lists', '# A\n\n0. zero\n\n   more about zero\n\n1. one\n');
     const zip = await JSZip.loadAsync(await blob.arrayBuffer());
     const xml = await zip.file('ppt/slides/slide1.xml')!.async('string');
-    expect(xml).toContain('0. zero');
-    expect(xml).toContain('1. one');
+    expect(xml).toContain('<a:t>0.\t</a:t>');
+    expect(xml).toContain('<a:t>zero</a:t>');
+    expect(xml).toContain('<a:t>1.\t</a:t>');
     expect(xml).not.toContain('buAutoNum');
     // A list that starts at 3 shows 3 and 4 in the file, not PowerPoint's own count from 1.
     const later = await JSZip.loadAsync(await (await toPptx('Later', '# B\n\n3. three\n4. four\n')).arrayBuffer());
     const xml3 = await later.file('ppt/slides/slide1.xml')!.async('string');
-    expect(xml3).toContain('3. three');
-    expect(xml3).toContain('4. four');
+    expect(xml3).toContain('<a:t>3.\t</a:t><');
+    expect(xml3).toContain('<a:t>4.\t</a:t><');
     expect(xml3).not.toContain('buAutoNum');
-    // The continuation has a left margin, as its item's text does, rather than starting at the edge.
-    const para = xml.split('<a:p>').find((p) => p.includes('more about zero'))!;
-    expect(para).toMatch(/marL="[1-9]\d*"/);
+    // The numbers hang in the margin and the continuation lines up with the item's text.
+    const paras = xml.split('<a:p>');
+    const margin = (text: string) => /marL="(\d+)"/.exec(paras.find((p) => p.includes(text))!)![1];
+    expect(Number(margin('more about zero'))).toBeGreaterThan(0);
+    expect(margin('more about zero')).toBe(margin('<a:t>0.\t</a:t>'));
+    expect(xml).not.toContain('\uE000');
+    // A hard break in an item stays in its paragraph.
+    const broken = await JSZip.loadAsync(await (await toPptx('Breaks', '# C\n\n- first\\\n  second\n- next\n')).arrayBuffer());
+    const xmlb = await broken.file('ppt/slides/slide1.xml')!.async('string');
+    const item = xmlb.split('<a:p>').find((p) => p.includes('first'))!;
+    expect(item).toContain('<a:br/>');
+    expect(item).toContain('second');
+    expect(item.match(/<a:pPr/g)).toHaveLength(1);
   });
 
   it('reads a quoted directive key and a flow map as Marpit does', () => {
