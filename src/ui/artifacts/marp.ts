@@ -9,7 +9,7 @@
  */
 import { Marpit } from '@marp-team/marpit';
 import MarkdownIt from 'markdown-it';
-import type { Token } from 'markdown-it';
+import type { Env, Token } from 'markdown-it';
 import { bulletsAt } from '../../artifacts/slides';
 
 /** Named "default" so a deck that says `theme: default` looks like this here and like Marp's own in Marp. */
@@ -71,8 +71,8 @@ export function engine(): Marpit {
 }
 
 /** Marpit's parse of `md`: its slides and their blocks, each with the lines it came from. */
-function parse(md: string): Token[] {
-  return (engine().markdown as InstanceType<typeof MarkdownIt>).parse(md, {});
+function parse(md: string, env: Env = {}): Token[] {
+  return (engine().markdown as InstanceType<typeof MarkdownIt>).parse(md, env);
 }
 
 /** Where each line of `md` starts, and one past its end. */
@@ -190,7 +190,8 @@ export function touchesRenderedCode(deck: string, start: number, end = start): b
 
 /** A token as the reader sees it: everything but where it is in the source. */
 function signature(t: Token): string {
-  const children = (t.children ?? []).map((c) => `${c.type}:${c.content}`).join(',');
+  // Inline children with their attributes, so a link that now points elsewhere counts.
+  const children = (t.children ?? []).map((c) => [c.type, c.tag, c.attrs, c.content]);
   return JSON.stringify([t.type, t.tag, t.hidden, t.attrs, t.info, t.content, children]);
 }
 
@@ -223,16 +224,31 @@ function topItems(tokens: Token[]): string[][] {
  * headings and code) is unchanged and in order, and what's new is whole list items, the same ones
  * `insert` makes by itself, perhaps in a list of their own.
  */
-export function onlyAddsBullets(before: string, after: string, insert: string): boolean {
-  const was = parse(before).map(signature);
+export function onlyAddsBullets(
+  before: string,
+  after: string,
+  insert: string,
+  /** The line of an empty bullet in `before` that the new bullets replace. */
+  replaces?: number,
+): boolean {
+  const old = parse(before);
+  const empty = old.findIndex((t, i) => t.type === 'list_item_open' && t.map?.[0] === replaces && old[i + 1]?.type === 'list_item_close');
+  if (replaces !== undefined && empty < 0) return false;
+  // The empty bullet's place in its list stays (as does the list's spacing); the new ones fill it.
+  const was = (empty < 0 ? old : [...old.slice(0, empty), ...old.slice(empty + 2)]).map(signature);
   const now = parse(after);
-  const fresh = parse(insert);
+  const env: Env = {};
+  const fresh = parse(insert, env);
+  // Bullets that define link references aren't bullets: they could change where links point.
+  if (Object.keys(env.references ?? {}).length) return false;
   // The bullets on their own are one list, and nothing else (no heading, rule or directive).
   const slide = fresh.find((t) => t.type === 'marpit_slide_open');
   const list = fresh.filter((t) => slide && t.level === slide.level + 1);
   if (fresh.filter((t) => t.type === 'marpit_slide_open').length !== 1) return false;
   if (list.length !== 2 || !/^(?:bullet|ordered)_list_open$/.test(list[0]?.type ?? '')) return false;
   const wanted = topItems(fresh.slice(fresh.indexOf(list[0] as Token) + 1, fresh.indexOf(list[1] as Token)));
+  // Every new bullet says something.
+  if (!wanted.length || wanted.some((item) => item.length <= 2)) return false;
   const added: string[][] = [];
   let n = 0;
   for (let i = 0; i < now.length; i++) {
@@ -272,9 +288,12 @@ export function placeBullets(deck: string, at: number, slideEnd: number, insert:
     { from: contentEnd, to: contentEnd, text: `\n${insert}` },
     { from: contentEnd, to: contentEnd, text: `\n\n${insert}` },
   ];
-  // A place that replaces something (an empty bullet) is checked against the deck without it.
+  // A place that replaces an empty bullet is checked against the deck with that bullet taken out.
+  const lineOf = (at: number) => (deck.slice(0, at).match(/\n/g) ?? []).length;
   return (
-    candidates.find((c) => onlyAddsBullets(deck.slice(0, c.from) + deck.slice(c.to), deck.slice(0, c.from) + c.text + deck.slice(c.to), insert)) ?? null
+    candidates.find((c) =>
+      onlyAddsBullets(deck, deck.slice(0, c.from) + c.text + deck.slice(c.to), insert, c.from < c.to ? lineOf(c.from) : undefined),
+    ) ?? null
   );
 }
 

@@ -160,6 +160,11 @@ describe('slide ranges from the renderer', () => {
     // The bullet goes after the numbered list, which keeps its numbers.
     expect(after('1. One\n1. Two', 'One')).toBe('1. One\n1. Two\n- New');
     expect(engine().render('1. One\n1. Two\n- New').html).toMatch(/<ol>\s*<li>One<\/li>\s*<li>Two<\/li>\s*<\/ol>/);
+    // An empty bullet is filled in a loose list as in a tight one.
+    expect(after('# A\n\n- Old\n\n- \n', '- Old\n\n- ')).toBe('# A\n\n- Old\n\n- New\n');
+    expect(after('# A\n\n- Old\n- \n', '- Old\n- ')).toBe('# A\n\n- Old\n- New\n');
+    // A "bullet" that redefines a link the slide uses has no place.
+    expect(after('# A\n\n[label][x]\n\n[x]: https://old.example', '# A', '- [x]: https://new.example')).toBeNull();
     // A bullet that changes the slide, as a directive does, has no place.
     expect(after('# A\n\n- b', '- b', '- New <!-- header: Changed -->')).toBeNull();
   });
