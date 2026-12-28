@@ -220,5 +220,6 @@ Ideas that came after the first plan, in the order they're expected to land.
    transcript lands in the message box to check before sending. The browser's own speech
    recognition sends audio to a server on most browsers, so it isn't used.
 4. ~~**Ask about a photo**~~ (done): a small vision-language model for "what's in this picture?" or "read
-   this receipt", offered only on devices with the memory for it, with the photo kept on the
-   device.
+   this receipt", with the photo kept on the device. SmolVLM 256M (about 180 MB) is no bigger
+   than the smallest chat model, so it's offered on every device; its worker leaves memory a
+   minute after the last question, so it doesn't crowd out the chat model.
