@@ -66,6 +66,15 @@ export class VoiceTicket {
   }
 }
 
+/**
+ * Stop a recording and turn it into text. Null when it stopped mattering meanwhile (the chat
+ * changed, or it was cancelled), however late in the work that happened.
+ */
+export async function hear(rec: Recording, live: () => boolean, toText: (audio: Float32Array) => Promise<string>): Promise<string | null> {
+  const text = cleanTranscript(await toText(await rec.stop()));
+  return live() ? text : null;
+}
+
 export interface Recording {
   /** Stop and hand back the audio, mono at 16 kHz. */
   stop(): Promise<Float32Array>;

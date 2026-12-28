@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { canRecord, cleanTranscript, VoiceTicket } from '../src/voice/speech';
+import { canRecord, cleanTranscript, hear, VoiceTicket, type Recording } from '../src/voice/speech';
 
 describe('voice input', () => {
   it('drops Whisper’s markers for sounds that aren’t words', () => {
@@ -60,5 +60,35 @@ describe('voice input', () => {
     ticket.see('old', 'new'); // and then picking an existing one is a switch
     expect(live()).toBe(false);
     expect(ticket.switches).toBe(switches + 2);
+  });
+
+  describe('a transcript that finishes after a chat switch renders', () => {
+    const recording = (): Recording => ({ stop: async () => new Float32Array(16), cancel: () => {} });
+    /** A transcription that finishes only when the test says so. */
+    const pending = () => {
+      let finish!: (text: string) => void;
+      const work = new Promise<string>((resolve) => (finish = resolve));
+      return { work, finish };
+    };
+
+    it('is dropped when another chat was rendered meanwhile, with no effect run', async () => {
+      const ticket = new VoiceTicket();
+      ticket.see('a');
+      const t = pending();
+      const heard = hear(recording(), ticket.take(), () => t.work);
+      ticket.see('b'); // the render of the other chat; its cleanup effect hasn't run
+      t.finish(' hello there ');
+      expect(await heard).toBeNull();
+    });
+
+    it('lands when the chat stayed, or was just created by the first message', async () => {
+      const ticket = new VoiceTicket();
+      ticket.see(null);
+      const t = pending();
+      const heard = hear(recording(), ticket.take(), () => t.work);
+      ticket.see('new', 'new');
+      t.finish(' hello [BLANK_AUDIO] there ');
+      expect(await heard).toBe('hello there');
+    });
   });
 });

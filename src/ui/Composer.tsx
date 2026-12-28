@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { expandSlash, isUnfilled, pickedAlone, pickedText, slashMatches, type HelpCommand } from '../onebox/help';
 import { primeTimerSound } from '../onebox/timers';
 import { caps } from '../llm/engine';
-import { acceptVoice, canRecord, cleanTranscript, MAX_SECONDS, record, speechProgress, SPEECH_MODEL_MB, transcribe, voiceAccepted, VoiceTicket, type Recording } from '../voice/speech';
+import { acceptVoice, canRecord, hear, MAX_SECONDS, record, speechProgress, SPEECH_MODEL_MB, transcribe, voiceAccepted, VoiceTicket, type Recording } from '../voice/speech';
 import { CloseIcon, MicIcon, SendIcon, StopIcon } from './icons';
 import { enterSends, isPhone } from './keys';
 
@@ -123,9 +123,9 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
     const live = ticket.take();
     setListening('transcribing');
     try {
-      const heard = cleanTranscript(await transcribe(await rec.stop(), !!caps.value?.oldSafari));
+      const heard = await hear(rec, live, (audio) => transcribe(audio, !!caps.value?.oldSafari));
       // The chat changed meanwhile: this text belongs to the one that was left.
-      if (!live()) return;
+      if (heard === null) return;
       if (!heard) setVoiceError('Nothing was heard. Try again, a little closer to the microphone.');
       else {
         setText((t) => (t.trim() ? `${t.replace(/\s+$/, '')} ${heard}` : heard));
