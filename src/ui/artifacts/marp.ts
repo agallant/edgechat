@@ -60,7 +60,8 @@ section[data-marpit-pagination]::after {
 
 let marpit: Marpit | null = null;
 
-function engine(): Marpit {
+/** The Marpit the app renders decks with. The PowerPoint export reads decks with it too, so both agree on slides and notes. */
+export function engine(): Marpit {
   if (marpit) return marpit;
   marpit = new Marpit({ inlineSVG: true, markdown: new MarkdownIt({ html: false, breaks: false, linkify: false }) });
   marpit.themeSet.default = marpit.themeSet.add(THEME);
