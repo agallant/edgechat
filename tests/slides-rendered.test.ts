@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { slideRanges } from '../src/artifacts/slides';
-import { blockEndAt, engine, renderedSlideRanges, touchesRenderedCode } from '../src/ui/artifacts/marp';
-import { bulletsAt } from '../src/artifacts/slides';
+import { engine, placeBullets, renderedSlideRanges, touchesRenderedCode } from '../src/ui/artifacts/marp';
 
 const hd = '---\nmarp: true\nheadingDivider: 2\n---\n\n';
 // Lists, rules, quotes, code and heading dividers that a Markdown estimate can get wrong.
 const decks = [
+  '# **Bold** and *em* words\n\ntext\n\n---\n\n## Next `code` title\n',
   '# A\n\n- item\n  ***\n\n# B\n',
   '# A\n\n- item\n\n  ***\n\n# B\n',
   '# A\n\n- item\n***\n\n# B\n',
@@ -65,8 +65,8 @@ describe('slide ranges from the renderer', () => {
         expect(to, deck).toBeLessThanOrEqual(deck.length);
         last = to;
         const section = engine().render(deck).html.split('<section').slice(1)[n] ?? '';
-        for (const [, text] of section.matchAll(/<h[1-6][^>]*>([^<]*)</g))
-          for (const word of (text ?? '').split(/\s+/).filter(Boolean)) expect(deck.slice(from, to), deck).toContain(word);
+        for (const [, text] of section.matchAll(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/g))
+          for (const word of (text ?? '').replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean)) expect(deck.slice(from, to), deck).toContain(word);
       });
     }
   });
@@ -126,11 +126,12 @@ describe('slide ranges from the renderer', () => {
     expect(ranges.map(([a, b]) => deck.slice(a, b)).join('|')).toContain('# A');
   });
 
-  it('puts new bullets after the whole paragraph or heading the cursor is in', () => {
-    const after = (deck: string, cursor: string) => {
+  it('puts new bullets where they leave the rest of the slide as it was', () => {
+    const after = (deck: string, cursor: string, insert = '- New') => {
       const at = deck.indexOf(cursor) + cursor.length;
-      const { from, to, newLine } = bulletsAt(deck, at, deck.length, blockEndAt(deck, at));
-      const out = deck.slice(0, from) + (newLine ? '\n- New' : '- New') + deck.slice(to);
+      const place = placeBullets(deck, at, deck.length, insert);
+      if (!place) return null;
+      const out = deck.slice(0, place.from) + place.text + deck.slice(place.to);
       // The deck keeps its slides, and the bullet is in it.
       expect((engine().render(out).html.match(/<section/g) ?? []).length, out).toBe((engine().render(deck).html.match(/<section/g) ?? []).length);
       return out;
@@ -139,5 +140,33 @@ describe('slide ranges from the renderer', () => {
     expect(after('> Title\n> more\n> ---\n\nbody', '> Title')).toBe('> Title\n> more\n> ---\n- New\n\nbody');
     expect(after('# A\n\nOne line\nand another\n\n- b', 'One line')).toBe('# A\n\nOne line\nand another\n- New\n\n- b');
     expect(after('# A\n\n- b\n', '- b')).toBe('# A\n\n- b\n- New\n');
+    expect(after('# A\n\n- b\n- \n', '- b\n- ')).toBe('# A\n\n- b\n- New\n');
+    // On a blank line before a heading, the blank line stays so the heading does too.
+    expect(after('# A\n\nTitle\nmore\n---', '# A\n')).toBe('# A\n- New\n\nTitle\nmore\n---');
+    // Indented code after the paragraph stays code: the bullets go after it.
+    const coded = after('Title\n\n    code', 'Title') ?? '';
+    expect(coded).toBe('Title\n\n    code\n\n- New');
+    expect(engine().render(coded).html).toContain('<pre');
+    // Several bullets at once.
+    expect(after('# A\n\n- b', '- b', '- c\n- d')).toBe('# A\n\n- b\n- c\n- d');
+  });
+
+  it('accepts a selection of a whole code block with spaces after its fence', () => {
+    const deck = '# A\n\nIntro\n\n```\ncode\n```  \n\n- b\n';
+    expect(touchesRenderedCode(deck, deck.indexOf('Intro'), deck.indexOf('```  ') + 3)).toBe(false);
+    expect(touchesRenderedCode(deck, deck.indexOf('Intro'), deck.indexOf('code') + 2)).toBe(true);
+  });
+
+  it('ends an open fence in a quote where the quote ends', () => {
+    const deck = '# A\n\n> ```\n> code\n\n';
+    expect(touchesRenderedCode(deck, deck.length)).toBe(false);
+    expect(touchesRenderedCode(deck, deck.indexOf('code'))).toBe(true);
+  });
+
+  it('checks heading words through nested markup', () => {
+    const deck = '# **Bold** and *em* words\n\ntext\n\n---\n\n## Next `code` title\n';
+    const ranges = renderedSlideRanges(deck);
+    expect(deck.slice(...(ranges[0] ?? [0, 0]))).toContain('**Bold** and *em* words');
+    expect(deck.slice(...(ranges[1] ?? [0, 0]))).toContain('Next `code` title');
   });
 });

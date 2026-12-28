@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadBlob, downloadText, escapeHtml, fileName } from '../artifacts/export';
-import { bulletsAt, countSlides, slideIndexAt } from '../artifacts/slides';
+import { countSlides, slideIndexAt } from '../artifacts/slides';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import type { RenderedDeck } from './artifacts/marp';
 import { useArtifact } from './artifacts/useArtifact';
@@ -77,9 +77,10 @@ export function SlidesView({ id }: { id: string }) {
       let { from, to } = anchor;
       let put = insert;
       if (from === to && !inline) {
-        const at = bulletsAt(anchor.value, from, anchor.slideEnd, marp?.blockEndAt(anchor.value, from));
-        [from, to] = [at.from, at.to];
-        if (at.newLine) put = `\n${insert}`;
+        // New bullets go where they leave the rest of the slide as it was.
+        const at = marp?.placeBullets(anchor.value, from, anchor.slideEnd, insert);
+        if (!at) return "There's no place on this slide for these bullets that keeps the rest of it as it is.";
+        [from, to, put] = [at.from, at.to, at.text];
       }
       t.focus();
       t.setSelectionRange(from, to);

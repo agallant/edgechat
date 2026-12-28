@@ -10,6 +10,7 @@
 import { Marpit } from '@marp-team/marpit';
 import MarkdownIt from 'markdown-it';
 import type { Token } from 'markdown-it';
+import { bulletsAt } from '../../artifacts/slides';
 
 /** Named "default" so a deck that says `theme: default` looks like this here and like Marp's own in Marp. */
 const THEME = `
@@ -147,11 +148,15 @@ export function blockEndAt(deck: string, offset: number): number | undefined {
  * closed when its lines are its opener, its content and one more, the closer: that holds in a
  * quote or list too, where the lines carry the container's markers.
  */
-export function codeRegions(deck: string): { from: number; to: number; closed: boolean }[] {
+export function codeRegions(deck: string): { from: number; to: number; closed: boolean; text: number }[] {
   const lines = lineStarts(deck);
   const at = (line: number) => Math.min(deck.length, lines[line] ?? deck.length);
-  const regions: { from: number; to: number; closed: boolean }[] = [];
+  const regions: { from: number; to: number; closed: boolean; text: number }[] = [];
+  /** How many quotes and lists the current token is in. */
+  let containers = 0;
   for (const t of parse(deck)) {
+    if (/^(?:blockquote|bullet_list|ordered_list)_open$/.test(t.type)) containers++;
+    if (/^(?:blockquote|bullet_list|ordered_list)_close$/.test(t.type)) containers--;
     if ((t.type !== 'fence' && t.type !== 'code_block') || !t.map) continue;
     const [first, end] = t.map;
     // Each content line ends in a line break, except a last one at the end of the deck.
@@ -160,9 +165,12 @@ export function codeRegions(deck: string): { from: number; to: number; closed: b
     const closed = t.type === 'fence' && end - first === contentLines + 2;
     // The end of its last line, before that line's break.
     let to = Math.max(at(first), Math.min(deck.length, (lines[end] ?? deck.length + 1) - 1));
-    // An open fence runs to the end of the deck when nothing but blank lines follows it.
-    if (t.type === 'fence' && !closed && !/\S/.test(deck.slice(to))) to = deck.length;
-    regions.push({ from: at(first), to, closed });
+    // Where its text ends, before spaces after a closing fence.
+    const text = at(first) + deck.slice(at(first), to).trimEnd().length;
+    // An open fence runs to the end of the deck when nothing but blank lines follows it, unless it
+    // is in a quote or list, which a blank line ends.
+    if (t.type === 'fence' && !closed && containers === 0 && !/\S/.test(deck.slice(to))) to = deck.length;
+    regions.push({ from: at(first), to, closed, text });
   }
   return regions;
 }
@@ -173,11 +181,64 @@ export function codeRegions(deck: string): { from: number; to: number; closed: b
  * fence, or a selection that reaches into a code block without taking all of it.
  */
 export function touchesRenderedCode(deck: string, start: number, end = start): boolean {
-  return codeRegions(deck).some(({ from, to, closed }) => {
+  return codeRegions(deck).some(({ from, to, closed, text }) => {
     if (start === end) return from <= start && (closed ? start < to : start <= to);
     const overlaps = start < to + (closed ? 0 : 1) && end > from;
-    return overlaps && !(start <= from && end >= to);
+    return overlaps && !(start <= from && end >= text);
   });
+}
+
+/** What the reader sees of a deck: its slides, and each heading, paragraph and code block in order. */
+function structure(deck: string): string[] {
+  const tokens = parse(deck);
+  const out: string[] = [];
+  tokens.forEach((t, i) => {
+    if (t.type === 'marpit_slide_open') out.push('slide');
+    else if (t.type === 'heading_open' || t.type === 'paragraph_open') out.push(`${t.type}:${tokens[i + 1]?.content ?? ''}`);
+    else if (t.type === 'fence' || t.type === 'code_block') out.push(`code:${t.content}`);
+  });
+  return out;
+}
+
+/**
+ * Whether `after` is `before` with only the bullets in `insert` added: the same slides, and the
+ * same headings, paragraphs and code, in order, plus one paragraph for each new bullet.
+ */
+export function onlyAddsBullets(before: string, after: string, insert: string): boolean {
+  const added = insert
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => `paragraph_open:${l.replace(/^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+/, '').trim()}`);
+  const was = structure(before);
+  const now = structure(after);
+  if (now.length !== was.length + added.length) return false;
+  let n = 0;
+  for (const item of now) {
+    if (item === was[n]) n++;
+    else if (added.includes(item)) added.splice(added.indexOf(item), 1);
+    else return false;
+  }
+  return n === was.length && added.length === 0;
+}
+
+/**
+ * Where to put new bullets for a cursor at `at` on the slide ending at `slideEnd`, and what to put
+ * there: after the paragraph or heading the cursor is in (or on its blank line), else at the end
+ * of the slide; the first place that leaves everything else on the slide as it was. Null if none.
+ */
+export function placeBullets(deck: string, at: number, slideEnd: number, insert: string): { from: number; to: number; text: string } | null {
+  const first = bulletsAt(deck, at, slideEnd, blockEndAt(deck, at));
+  const lineStart = deck.lastIndexOf('\n', at - 1) + 1;
+  const lineEnd = deck.indexOf('\n', at);
+  const blank = !/\S/.test(deck.slice(lineStart, lineEnd < 0 ? deck.length : lineEnd));
+  const contentEnd = deck.slice(0, slideEnd).trimEnd().length;
+  const candidates = [
+    { from: first.from, to: first.to, text: first.newLine ? `\n${insert}` : insert },
+    // A blank line stays, so the bullets don't run into what follows it.
+    ...(blank ? [{ from: lineStart, to: lineStart, text: `${insert}\n` }] : []),
+    { from: contentEnd, to: contentEnd, text: `\n\n${insert}` },
+  ];
+  return candidates.find((c) => onlyAddsBullets(deck, deck.slice(0, c.from) + c.text + deck.slice(c.to), insert)) ?? null;
 }
 
 export interface RenderedDeck {
