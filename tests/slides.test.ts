@@ -239,6 +239,15 @@ describe('where slides are', () => {
     expect(countSlides('# A\n\n## B\n')).toBe(1);
     // Marpit divides at headings in list items too.
     expect(countSlides(`${fm('2')}# A\n\n- item\n  ## nested\n`)).toBe(2);
+    // ...and behind blockquote or list markers, and under a setext underline in a quote.
+    for (const nested of ['- > ## Next', '- - ## Next', '> ## Next', '1. ## Next', '>> ## Next', '- >    ## Next', '> text\n> ---'])
+      expect(countSlides(`${fm('2')}# A\n\n${nested}\n`), nested).toBe(2);
+    // Indented four columns past where a heading could start, it's code.
+    for (const code of ['    ## code', '- a\n      ## code', '>     ## code', '-     ## code'])
+      expect(countSlides(`${fm('2')}# A\n\n${code}\n\nText\n`), code).toBe(1);
+    expect(countSlides(`${fm('2')}# A\n\n- a\n     ## h\n`)).toBe(2);
+    // A directive in a code block is only an example.
+    expect(countSlides('```\n<!-- headingDivider: 2 -->\n```\n\n# A\n\n## B\n')).toBe(1);
     // Many unclosed comment openers (in code) are read in one pass.
     const many = `${fm('2')}\`\`\`\n${'<!-- x\n'.repeat(12000)}\`\`\`\n`;
     const t0 = performance.now();

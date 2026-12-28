@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadBlob, downloadText, escapeHtml, fileName } from '../artifacts/export';
-import { bulletsAt, countSlides, slideIndexAt, slideRanges } from '../artifacts/slides';
+import { bulletsAt, countSlides, slideIndexAt, slideRanges, stripComments } from '../artifacts/slides';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import type { RenderedDeck } from './artifacts/marp';
 import { useArtifact } from './artifacts/useArtifact';
@@ -55,7 +55,7 @@ export function SlidesView({ id }: { id: string }) {
       const ranges = slideRanges(value);
       const [from, to] = ranges[slideIndexAt(value, s, ranges)] ?? [0, value.length];
       // A selection across slides, or in the front matter, isn't one slide's text; nor is code.
-      if (s < from || e > to || inCodeBlock(value.slice(from, s))) return null;
+      if (s < from || e > to || inCodeBlock(stripComments(value.slice(from, s)))) return null;
       const selected = value.slice(s, e);
       const heading = (s === 0 || value[s - 1] === '\n') && /^#{1,6}\s/.test(selected);
       return {

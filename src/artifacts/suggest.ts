@@ -338,8 +338,9 @@ export function checkOutput(text: string, action: WriteAction, ctx: WriteContext
         // Checked as given and as they will be written ("* - -" becomes "- - -").
         const written = lines.map((l) => l.replace(/^\s{0,3}[*+]\s/, '- '));
         if ([...lines, ...written].some((l) => rule.test(l) || rule.test(l.replace(/^\s{0,3}[-*+]\s+/, '')))) return fail('a rule, not bullet points');
-        // A heading in a bullet ("- ## Next") can start a new slide too (Marp's headingDivider).
-        if (lines.some((l) => /^\s{0,3}[-*+]\s+#{1,6}(?:\s|$)/.test(l))) return fail('a heading, not bullet points');
+        // A heading in a bullet ("- ## Next", "- > ## Next", "- - ## Next") can start a new slide
+        // too (Marp's headingDivider).
+        if (lines.some((l) => /^\s{0,3}[-*+]\s+(?:(?:>|[-*+]\s|\d{1,9}[.)]\s)\s*)*#{1,6}(?:\s|$)/.test(l))) return fail('a heading, not bullet points');
         if (lines.some((l) => l.length > 160)) return fail('bullet too long');
         return { ok: true, text: written.join('\n') };
       }

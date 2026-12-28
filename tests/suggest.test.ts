@@ -15,6 +15,7 @@ import {
   tail,
   type WriteContext,
 } from '../src/artifacts/suggest';
+import { stripComments } from '../src/artifacts/slides';
 
 const ctx = (over: Partial<WriteContext> = {}): WriteContext => ({
   title: 'Trip plan',
@@ -233,6 +234,10 @@ describe('writing help on a slide', () => {
   it('knows when the cursor is inside a code block', () => {
     expect(inCodeBlock('## Code\n\n```js\nconst a = 1;\n')).toBe(true);
     expect(inCodeBlock('## Code\n\n```js\nconst a = 1;\n```\n')).toBe(false);
+    // A fence in a speaker note isn't code on the slide, once the notes are taken out.
+    const noted = '# A\n\n<!--\n```\nexample\n-->\n\n- Existing bullet';
+    expect(inCodeBlock(stripComments(noted))).toBe(false);
+    expect(inCodeBlock(stripComments(`${noted}\n\n\`\`\`\ncode`))).toBe(true);
     expect(inCodeBlock('## Plain\n\n- a\n')).toBe(false);
   });
 
@@ -256,7 +261,8 @@ describe('writing help on a slide', () => {
     for (const line of ['- ---', '- - -', '* * *', '- ***', '* - -', '+ - -']) expect(checkOutput(line, 'continue', slide()).ok).toBe(false);
     expect(checkOutput('- Costs - flat', 'continue', slide()).ok).toBe(true);
     // A heading in a bullet would start a slide under headingDivider.
-    expect(checkOutput('- ## New heading', 'continue', slide()).ok).toBe(false);
+    for (const line of ['- ## New heading', '- > ## Next', '- - ## Next', '* 1. ## Next'])
+      expect(checkOutput(line, 'continue', slide()).ok, line).toBe(false);
     expect(checkOutput('- #1 priority', 'continue', slide()).ok).toBe(true);
   });
 

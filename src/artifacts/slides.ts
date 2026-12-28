@@ -59,6 +59,8 @@ export function slideRanges(deck: string): [number, number][] {
    */
   const items: number[] = [];
   let prevBlank = true;
+  /** How many blockquotes the previous text line was in: an underline must be in as many. */
+  let prevQuotes = 0;
   /** A break before a heading: the slide ends at `at`, before the heading's first line. */
   const divide = (at: number) => {
     ranges.push([start, Math.max(start, at - 1)]);
@@ -103,14 +105,26 @@ export function slideRanges(deck: string): [number, number][] {
           // a lazy continuation line, `---` is a rule.
           const underlineFits = !items.length || indent >= (items.at(-1) ?? 0);
           if (!blank) {
-            const breaksOut = prevBlank || ruleShape || item !== null || /^\s*#{1,6}(?:\s|$)/.test(line);
+            const breaksOut = prevBlank || ruleShape || item !== null || /^\s*(?:#{1,6}(?:\s|$)|>)/.test(line);
             while (items.length && indent < (items.at(-1) ?? 0) && breaksOut) items.pop();
           }
           const nested = items.length > 0;
           const rule = !nested && indent <= 3 && ruleShape;
-          const underline = prevText && underlineFits ? /^\s*(=+|-+)\s*$/.exec(line)?.[1] : undefined;
-          // Marpit's headingDivider divides at headings in list items too.
-          const atx = /^\s*(#{1,6})(?:\s|$)/.exec(line)?.[1];
+          // The line's content inside the list item it's in and behind any blockquote or list
+          // markers on it: Marpit's headingDivider divides at headings there too. Indented four
+          // columns past where it could start, it is code.
+          const expanded = line.replace(/^[ \t]*/, (ws) => ws.replace(/\t/g, '    '));
+          let inner = ruleShape ? line : expanded.slice(Math.min(indent, items.at(-1) ?? 0));
+          let quotes = 0;
+          let markers = 0;
+          for (let m; !ruleShape && (m = /^[ \t]{0,3}(?:(>)[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]{1,4}(?=\S))/.exec(inner)); ) {
+            if (m[1]) quotes++;
+            else markers++;
+            inner = inner.slice(m[0].length);
+          }
+          const underline: string | undefined =
+            prevText && underlineFits && !markers && quotes === prevQuotes ? /^[ \t]{0,3}(=+|-+)[ \t]*$/.exec(inner)?.[1] : undefined;
+          const atx = ruleShape ? undefined : /^[ \t]{0,3}(#{1,6})(?:[ \t]|$)/.exec(inner)?.[1];
           if (item) {
             const gap = (item[3] ?? ' ').replace(/\t/g, '    ').length;
             items.push(indent + (item[2] ?? '-').length + (gap > 4 ? 1 : gap));
@@ -127,11 +141,8 @@ export function slideRanges(deck: string): [number, number][] {
           }
           if (/\S/.test(line) && !line.trimStart().startsWith('<!--')) content = true;
           prevBlank = blank;
-          prevText =
-            !rule &&
-            /\S/.test(line) &&
-            !/^\s{0,3}(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d{1,9}[.)]\s|<!--)/.test(line) &&
-            !/^\s{4}/.test(line);
+          prevText = !ruleShape && !underline && !atx && /\S/.test(inner) && !/^(?:[ \t]{4}|[ \t]{0,3}<!--)/.test(inner);
+          prevQuotes = quotes;
         }
       }
     }
@@ -143,14 +154,47 @@ export function slideRanges(deck: string): [number, number][] {
   return ranges;
 }
 
-/** The text of each closed HTML comment in `md`, found in one pass: an unclosed one ends the search. */
+/**
+ * The text of each closed HTML comment in `md` outside fenced code, where Marp reads directives,
+ * found in one pass: an unclosed one ends the search.
+ */
 function comments(md: string): string[] {
   const found: string[] = [];
-  for (let open = md.indexOf('<!--'); open >= 0; ) {
-    const close = md.indexOf('-->', open + 4);
-    if (close < 0) break;
-    found.push(md.slice(open + 4, close));
-    open = md.indexOf('<!--', close + 3);
+  let fence = '';
+  let open: string[] | null = null;
+  for (const line of md.split('\n')) {
+    let rest = line;
+    if (open) {
+      const close = rest.indexOf('-->');
+      if (close < 0) {
+        open.push(rest);
+        continue;
+      }
+      open.push(rest.slice(0, close));
+      found.push(open.join('\n'));
+      open = null;
+      rest = rest.slice(close + 3);
+    } else {
+      const f = /^\s{0,3}(`{3,}|~{3,})/.exec(rest);
+      const mark = f?.[1];
+      if (fence) {
+        if (mark && mark[0] === fence[0] && mark.length >= fence.length && !/\S/.test(rest.slice(f[0].length))) fence = '';
+        continue;
+      }
+      if (mark) {
+        fence = mark;
+        continue;
+      }
+    }
+    for (let at = rest.indexOf('<!--'); at >= 0; at = rest.indexOf('<!--')) {
+      const close = rest.indexOf('-->', at + 4);
+      if (close < 0) {
+        open = [rest.slice(at + 4)];
+        break;
+      }
+      found.push(rest.slice(at + 4, close));
+      rest = rest.slice(close + 3);
+    }
   }
   return found;
 }
