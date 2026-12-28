@@ -253,7 +253,7 @@ describe('writing help on a slide', () => {
   });
 
   it('turns down a rule dressed as a bullet, which would start a new slide', () => {
-    for (const line of ['- ---', '- - -', '* * *', '- ***']) expect(checkOutput(line, 'continue', slide()).ok).toBe(false);
+    for (const line of ['- ---', '- - -', '* * *', '- ***', '* - -', '+ - -']) expect(checkOutput(line, 'continue', slide()).ok).toBe(false);
     expect(checkOutput('- Costs - flat', 'continue', slide()).ok).toBe(true);
     // A heading in a bullet would start a slide under headingDivider.
     expect(checkOutput('- ## New heading', 'continue', slide()).ok).toBe(false);

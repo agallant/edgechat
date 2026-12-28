@@ -52,6 +52,13 @@ export function slideRanges(deck: string): [number, number][] {
   let content = false;
   let contentBeforePrev = false;
   let prevStart = front.length;
+  /**
+   * Where the content of each open list item starts (its column), innermost last. A rule
+   * indented to an item's content belongs to the item, so it divides no slide (Marpit only
+   * divides at top-level rules).
+   */
+  const items: number[] = [];
+  let prevBlank = true;
   /** A break before a heading: the slide ends at `at`, before the heading's first line. */
   const divide = (at: number) => {
     ranges.push([start, Math.max(start, at - 1)]);
@@ -84,9 +91,30 @@ export function slideRanges(deck: string): [number, number][] {
           comment = true;
           prevText = false;
         } else {
-          const rule = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line);
-          const underline = prevText ? /^\s{0,3}(=+|-+)\s*$/.exec(line)?.[1] : undefined;
-          const atx = /^\s{0,3}(#{1,6})(?:\s|$)/.exec(line)?.[1];
+          const blank = !/\S/.test(line);
+          const indent = (/^[ \t]*/.exec(line)?.[0] ?? '').replace(/\t/g, '    ').length;
+          const ruleShape = /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line);
+          // A list item, empty ones too (but a lone `-` under text underlines it).
+          const item =
+            ruleShape || (prevText && /^\s*-+\s*$/.test(line)) ? null : /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)\S|[ \t]*$)/.exec(line);
+          // Leaving an item: a line less indented than its content, after a gap or when it is a
+          // block that can't continue a paragraph (a rule, heading or new item).
+          // A heading underline (setext) can't be less indented than the item its text is in: under
+          // a lazy continuation line, `---` is a rule.
+          const underlineFits = !items.length || indent >= (items.at(-1) ?? 0);
+          if (!blank) {
+            const breaksOut = prevBlank || ruleShape || item !== null || /^\s*#{1,6}(?:\s|$)/.test(line);
+            while (items.length && indent < (items.at(-1) ?? 0) && breaksOut) items.pop();
+          }
+          const nested = items.length > 0;
+          const rule = !nested && indent <= 3 && ruleShape;
+          const underline = prevText && underlineFits ? /^\s*(=+|-+)\s*$/.exec(line)?.[1] : undefined;
+          // Marpit's headingDivider divides at headings in list items too.
+          const atx = /^\s*(#{1,6})(?:\s|$)/.exec(line)?.[1];
+          if (item) {
+            const gap = (item[3] ?? ' ').replace(/\t/g, '    ').length;
+            items.push(indent + (item[2] ?? '-').length + (gap > 4 ? 1 : gap));
+          }
           if (rule && !(underline && underline[0] === '-')) {
             // The slide ends before the break line and its line ending.
             ranges.push([start, Math.max(start, lineStart - 1)]);
@@ -98,6 +126,7 @@ export function slideRanges(deck: string): [number, number][] {
             divide(lineStart);
           }
           if (/\S/.test(line) && !line.trimStart().startsWith('<!--')) content = true;
+          prevBlank = blank;
           prevText =
             !rule &&
             /\S/.test(line) &&

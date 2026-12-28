@@ -335,11 +335,13 @@ export function checkOutput(text: string, action: WriteAction, ctx: WriteContext
         if (lines.some((l) => !/^\s{0,3}[-*+]\s+\S/.test(l))) return fail('not bullet points');
         // "- ---" or "- - -" is a rule, which would start a new slide; so is a bullet holding one.
         const rule = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
-        if (lines.some((l) => rule.test(l) || rule.test(l.replace(/^\s{0,3}[-*+]\s+/, '')))) return fail('a rule, not bullet points');
+        // Checked as given and as they will be written ("* - -" becomes "- - -").
+        const written = lines.map((l) => l.replace(/^\s{0,3}[*+]\s/, '- '));
+        if ([...lines, ...written].some((l) => rule.test(l) || rule.test(l.replace(/^\s{0,3}[-*+]\s+/, '')))) return fail('a rule, not bullet points');
         // A heading in a bullet ("- ## Next") can start a new slide too (Marp's headingDivider).
         if (lines.some((l) => /^\s{0,3}[-*+]\s+#{1,6}(?:\s|$)/.test(l))) return fail('a heading, not bullet points');
         if (lines.some((l) => l.length > 160)) return fail('bullet too long');
-        return { ok: true, text: lines.map((l) => l.replace(/^\s{0,3}[*+]\s/, '- ')).join('\n') };
+        return { ok: true, text: written.join('\n') };
       }
       if (text.length < 15) return fail('too short');
       if (text.length > 1500) return fail('too long');

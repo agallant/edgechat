@@ -203,6 +203,22 @@ describe('where slides are', () => {
     expect(bulletsAt(deck, 5, 5)).toEqual({ from: 5, to: 5, newLine: true });
   });
 
+  it('keeps a rule inside a list item on its slide, as Marpit does', async () => {
+    const { countSlides, slideRanges } = await import('../src/artifacts/slides');
+    const deck = '# A\n\n- item\n  ***\n\n# B\n';
+    expect(slideRanges(deck)).toEqual([[0, deck.length]]);
+    expect(countSlides('# A\n\n- item\n\n  ***\n')).toBe(1);
+    expect(countSlides('# A\n\n1. item\n   ---\n')).toBe(1);
+    expect(countSlides('# A\n\n- \n  ***\n')).toBe(1);
+    expect(countSlides('# A\n\n- a\n  - b\n    ***\n  ***\n')).toBe(1);
+    // Less indented than the item's text, it is a top-level rule again.
+    expect(countSlides('# A\n\n1. item\n  ---\n')).toBe(2);
+    expect(countSlides('# A\n\n- item\n***\n')).toBe(2);
+    expect(countSlides('# A\n\n- item\n\n***\n')).toBe(2);
+    // Under a lazy continuation line, --- is a rule, not a heading underline.
+    expect(countSlides('# A\n\n- a\nlazy\n---\n')).toBe(2);
+  });
+
   it('starts a slide at each heading the headingDivider directive names, as Marpit does', async () => {
     const { countSlides, splitSlides } = await import('../src/artifacts/slides');
     const fm = (v: string) => `---\nmarp: true\nheadingDivider: ${v}\n---\n\n`;
@@ -219,6 +235,8 @@ describe('where slides are', () => {
       'Title\n---\n\nmore\n',
     ]);
     expect(countSlides('# A\n\n## B\n')).toBe(1);
+    // Marpit divides at headings in list items too.
+    expect(countSlides(`${fm('2')}# A\n\n- item\n  ## nested\n`)).toBe(2);
     // Many unclosed comment openers (in code) are read in one pass.
     const many = `${fm('2')}\`\`\`\n${'<!-- x\n'.repeat(12000)}\`\`\`\n`;
     const t0 = performance.now();
