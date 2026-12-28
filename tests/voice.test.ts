@@ -62,6 +62,16 @@ describe('voice input', () => {
     expect(ticket.switches).toBe(switches + 2);
   });
 
+  it('lets a created chat take over from the draft only once', () => {
+    const ticket = new VoiceTicket();
+    ticket.see(null);
+    ticket.see('a', 'a'); // the first message created chat a
+    ticket.see(null, 'a'); // New chat
+    const live = ticket.take(); // a recording in the new draft
+    ticket.see('a', 'a'); // picking chat a from the list is a switch, not a creation
+    expect(live()).toBe(false);
+  });
+
   describe('a transcript that finishes after a chat switch renders', () => {
     const recording = (): Recording => ({ stop: async () => new Float32Array(16), cancel: () => {} });
     /** A transcription that finishes only when the test says so. */

@@ -93,7 +93,8 @@ export function Composer({ disabled, busy, placeholder, onSend, onStop, prefill,
       const rec = await record(
         () => void stopVoice(),
         (err) => {
-          if (recording.current !== rec) return;
+          // Not this recording any more, or the chat changed (its cleanup stops the microphone).
+          if (recording.current !== rec || !live()) return;
           recording.current = null;
           setListening('off');
           setVoiceError(`Recording stopped: ${err instanceof Error ? err.message : 'the microphone failed'}.`);

@@ -41,17 +41,23 @@ export function acceptVoice(): void {
 export class VoiceTicket {
   private seq = 0;
   private chat: unknown = undefined;
+  /** The created chat already taken over from the draft: that exception is used once. */
+  private adopted: unknown = undefined;
   /** How many times the chat on screen has changed to another one. */
   switches = 0;
   /**
    * The chat on screen now. `born` is a chat just created by sending from the empty draft: the
-   * draft becoming it is the same chat, not a switch.
+   * draft becoming it is the same chat, not a switch. Only the first time: coming back to that
+   * chat later, from a new draft, is a switch like any other.
    */
   see(chat: unknown, born?: unknown): void {
     if (chat === this.chat) return;
-    const same = this.chat === null && chat != null && chat === born;
+    const same = this.chat === null && chat != null && chat === born && born !== this.adopted;
     this.chat = chat;
-    if (same) return;
+    if (same) {
+      this.adopted = born;
+      return;
+    }
     this.seq++;
     this.switches++;
   }
