@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
-import { emptyNotebook, fromIpynb, newCellId, parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
+import { emptyNotebook, fromIpynb, isStale, newCellId, parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
 import { affected, buildGraph, readersOf } from '../notebook/graph';
 import type { CellResult } from '../notebook/protocol';
 import {
@@ -257,7 +257,7 @@ export function NotebookView({ id }: { id: string }) {
         published.current.set(cid, a.defs.filter((d) => !d.startsWith('_')));
         delete why[cid];
         // The result belongs to the code that ran: if the cell was edited meanwhile, it isn't shown.
-        if (current.current.cells.find((c) => c.id === cid)?.code === source) patchCell(cid, { result });
+        if (current.current.cells.find((c) => c.id === cid)?.code === source) patchCell(cid, { result, ran: source });
       }
       setBlocked(why);
     } catch (err) {
@@ -526,7 +526,7 @@ export function NotebookView({ id }: { id: string }) {
                   )}
                 </div>
               )}
-              <CellOutput result={c.result} blocked={blocked[c.id]} />
+              <CellOutput result={c.result} blocked={blocked[c.id]} stale={isStale(c)} />
               <button type="button" class="link-btn add-cell" onClick={() => addCell(i)}>
                 <PlusIcon size={14} /> Cell
               </button>
@@ -538,11 +538,12 @@ export function NotebookView({ id }: { id: string }) {
   );
 }
 
-function CellOutput({ result, blocked }: { result?: CellResult; blocked?: string }) {
+function CellOutput({ result, blocked, stale }: { result?: CellResult; blocked?: string; stale: boolean }) {
   if (blocked) return <p class="cell-blocked">{blocked}</p>;
   if (!result) return null;
   return (
-    <div class="cell-out">
+    <div class={`cell-out${stale ? ' stale' : ''}`}>
+      {stale && <p class="cell-stale">Edited since this ran: Run to update it.</p>}
       {result.stdout && <pre class="cell-stdout">{result.stdout}</pre>}
       {result.output && <pre class="cell-value">{result.output.text}</pre>}
       {result.error && <pre class="cell-error">{result.error}</pre>}

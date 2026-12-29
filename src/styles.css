@@ -2737,6 +2737,17 @@ table.sheet {
   font-size: 0.85rem;
 }
 
+/* An output from code the cell no longer has: still readable (full contrast), but marked. */
+.cell-out.stale pre {
+  border-left: 3px dashed var(--text-soft);
+}
+
+.cell-stale {
+  margin: 6px 0 0;
+  color: var(--text-soft);
+  font-size: 0.85rem;
+}
+
 .add-cell {
   display: inline-flex;
   align-items: center;
