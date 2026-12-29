@@ -1,8 +1,11 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 
-// No search model: notes stay unindexed, which these tests don't need.
-vi.mock('../src/llm/engine', () => ({ embed: () => Promise.reject(new Error('no model')) }));
+/** The search model: none by default, so notes stay unindexed; a test may set one. */
+const model: { embed?: (texts: string[]) => Promise<number[][]> } = {};
+vi.mock('../src/llm/engine', () => ({
+  embed: (_model: string, texts: string[]) => model.embed?.(texts) ?? Promise.reject(new Error('no model')),
+}));
 
 /**
  * One tab's control over its stored notes. While `open` is set, the tab's reads wait for it after
@@ -157,5 +160,26 @@ describe('notes in two tabs', () => {
     await clearing;
     await settle();
     expect(texts(a)).toEqual(['Second version.', 'Untouched.']);
+  });
+
+  it('never indexes an older revision over a later one another tab stored', async () => {
+    await clearAll();
+    let finish = () => {};
+    model.embed = (texts) => new Promise((r) => (finish = () => r(texts.map(() => [1, 0]))));
+    try {
+      const [a] = await tab();
+      const note = a.addNote('Draft', 'First version.')!;
+      await settle();
+      // While tab A embeds the first version, the second is stored without tab A hearing of it
+      // (as when its delete failed and the stored copy couldn't be read back).
+      const store = await import('../src/notes/store');
+      await store.saveNote({ ...note, text: 'Second version.', updatedAt: note.updatedAt + 1, chunks: [{ text: 'Second version.' }] });
+      finish();
+      await settle();
+      expect((await store.getNote(note.id))?.text).toBe('Second version.');
+      expect(texts(a)).toEqual(['Second version.']);
+    } finally {
+      model.embed = undefined;
+    }
   });
 });

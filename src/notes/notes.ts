@@ -8,7 +8,7 @@ import { signal } from '@preact/signals';
 import { embed } from '../llm/engine';
 import { chunkText } from './chunk';
 import { EXPLICIT_THRESHOLDS, searchPassages, type Hit, type Passage } from './search';
-import { clearNotes, deleteNote, getNote, listNotes, saveNote, toExport, type Note, type NoteExport } from './store';
+import { clearNotes, deleteNote, getNote, listNotes, saveNote, saveUnlessNewer, toExport, type Note, type NoteExport } from './store';
 
 export const EMBED_MODEL = 'Xenova/all-MiniLM-L6-v2';
 export const MAX_NOTE_CHARS = 200_000;
@@ -146,12 +146,25 @@ async function storedNotesRead(): Promise<boolean> {
   }
 }
 
-/** Show the note and save it. Rejects (and sets `notesError`) when it couldn't be saved. */
-async function put(note: Note): Promise<void> {
-  putAt.set(note.id, ++tick);
+/**
+ * Show the note and save it. Rejects (and sets `notesError`) when it couldn't be saved. With
+ * `unlessNewer`, a later revision already stored (saved by another tab) is kept, and shown here
+ * in its place.
+ */
+async function put(note: Note, { unlessNewer = false } = {}): Promise<void> {
+  const mine = ++tick;
+  putAt.set(note.id, mine);
   notes.value = [note, ...notes.value.filter((n) => n.id !== note.id)].sort((a, b) => b.updatedAt - a.updatedAt);
   try {
-    await saveNote(note);
+    if (unlessNewer) {
+      const newer = await saveUnlessNewer(note);
+      if (newer) {
+        // Unless the note was changed, deleted or cleared here meanwhile.
+        if (notes.value.includes(note) && !goneSince(note.id, mine)) notes.value = [newer, ...notes.value.filter((n) => n !== note)].sort(byNewest);
+        unsaved.delete(note.id);
+        return;
+      }
+    } else await saveNote(note);
     unsaved.delete(note.id);
     notesError.value = null;
     announce({ type: 'changed', id: note.id });
@@ -198,7 +211,6 @@ export async function removeNote(id: string): Promise<void> {
     announce({ type: 'removed', id });
   } catch {
     removedWhileLoading.delete(id);
-    notesError.value = "Couldn't delete that note on this device. Try again.";
     // Still stored: put it back rather than have it reappear after a reload. Another tab may
     // have saved it while the delete ran (a save this tab's delete kept from showing), so the
     // stored copy is read again, and the later revision of the two comes back.
@@ -206,6 +218,7 @@ export async function removeNote(id: string): Promise<void> {
     const back = fresher(before.find((n) => n.id === id), stored);
     // Unless it was deleted or cleared again here meanwhile, or saved here since.
     if (back && !goneSince(id, mine) && !notes.value.some((n) => n.id === id)) notes.value = [back, ...notes.value].sort(byNewest);
+    notesError.value = "Couldn't delete that note on this device. Try again.";
   }
 }
 
@@ -221,7 +234,6 @@ export async function removeAllNotes(): Promise<void> {
     announce({ type: 'cleared' });
   } catch {
     clearedWhileLoading = false;
-    notesError.value = "Couldn't delete your notes on this device. Try again.";
     // Still stored: bring them back, next to any note added while the clear ran. The stored
     // notes are read again, since another tab may have saved some meanwhile; for each note the
     // later revision comes back. If they can't be read, the notes from before come back.
@@ -231,6 +243,7 @@ export async function removeAllNotes(): Promise<void> {
     const shown = new Set(notes.value.map((n) => n.id));
     const restored = [...back.values()].filter((n) => !shown.has(n.id) && !goneSince(n.id, mine));
     notes.value = [...notes.value, ...restored].sort(byNewest);
+    notesError.value = "Couldn't delete your notes on this device. Try again.";
   }
 }
 
@@ -307,11 +320,16 @@ async function runIndex(): Promise<void> {
       // only the revision that was embedded gets these vectors (a replacement is picked up next).
       const current = notes.value.find((n) => n.id === note.id);
       if (!current || current.updatedAt !== note.updatedAt || current.text !== note.text) continue;
-      await put({
-        ...current,
-        embedModel: EMBED_MODEL,
-        chunks: current.chunks.map((c, i) => ({ ...c, vector: vectors[i] })),
-      }).catch(() => undefined);
+      // Never over a later revision that's stored: this tab may not have heard of it (a delete
+      // that failed, and couldn't read the stored copy back, shows the copy from before).
+      await put(
+        {
+          ...current,
+          embedModel: EMBED_MODEL,
+          chunks: current.chunks.map((c, i) => ({ ...c, vector: vectors[i] })),
+        },
+        { unlessNewer: true },
+      ).catch(() => undefined);
     }
   } catch (err) {
     semanticError.value = err instanceof Error ? err.message : String(err);

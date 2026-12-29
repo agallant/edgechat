@@ -49,6 +49,19 @@ export async function saveNote(note: Note): Promise<void> {
   await (await db()).put('notes', note);
 }
 
+/**
+ * Save the note unless the stored copy is a later revision of it (or the same revision with other
+ * text), in one transaction; returns that stored copy instead when it is.
+ */
+export async function saveUnlessNewer(note: Note): Promise<Note | null> {
+  const tx = (await db()).transaction('notes', 'readwrite');
+  const stored = await tx.store.get(note.id);
+  const newer = stored && (stored.updatedAt > note.updatedAt || (stored.updatedAt === note.updatedAt && stored.text !== note.text)) ? stored : null;
+  if (!newer) await tx.store.put(note);
+  await tx.done;
+  return newer;
+}
+
 export async function deleteNote(id: string): Promise<void> {
   await (await db()).delete('notes', id);
 }
