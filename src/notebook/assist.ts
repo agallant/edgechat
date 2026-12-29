@@ -117,7 +117,8 @@ function namesLine(defined: string[], chars: number): string {
   let line = '';
   for (const name of defined.slice(0, 40)) {
     const next = line ? `${line}, ${name}` : name;
-    if (lead.length + next.length + tail.length > chars) break;
+    // A long name that doesn't fit is skipped; a shorter one after it may still fit.
+    if (lead.length + next.length + tail.length > chars) continue;
     line = next;
   }
   return line ? `${lead}${line}${tail}` : '';
@@ -141,14 +142,19 @@ export function cleanExplanation(raw: string): string {
   return t.length > 1200 ? `${t.slice(0, 1200).replace(/\s+\S*$/, '')}…` : t;
 }
 
+/** A period that ends one of these doesn't end the sentence: "e.g. Counter". */
+const ABBREVIATION = /(?:^|[^a-z])(?:e\.g|i\.e|etc|vs|cf|incl|approx|fig|eq|no|mr|mrs|ms|dr)$/i;
+
 /**
  * The text up to the end of its `n`th sentence. A sentence ends at . ! or ? followed by a space
- * and a capital letter, a backtick or a bracket; code in backticks or a fenced block doesn't count.
+ * and more text (models often start one with a lowercase name); an abbreviation such as e.g. and
+ * code in backticks or a fenced block don't count.
  */
 export function firstSentences(text: string, n: number): string {
   const masked = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (m) => 'x'.repeat(m.length));
-  const end = /[.!?](?=\s+[A-Z`([])/g;
+  const end = /[.!?](?=\s+\S)/g;
   for (let i = 0, m = end.exec(masked); m; m = end.exec(masked)) {
+    if (m[0] === '.' && ABBREVIATION.test(masked.slice(0, m.index))) continue;
     if (++i === n) return text.slice(0, m.index + 1);
   }
   return text;
