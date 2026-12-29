@@ -1,6 +1,8 @@
+import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { cleanFormats, FORMAT_CHOICES, formatNumberAs, parseFormat, withFormat } from '../src/sheets/numfmt';
-import { parseArtifacts, toExport, newDoc } from '../src/artifacts/store';
+import { createDoc, duplicate } from '../src/artifacts/artifacts';
+import { getArtifact, parseArtifacts, toExport, newDoc } from '../src/artifacts/store';
 
 describe('sheet number formats', () => {
   it('shows a number through each format offered', () => {
@@ -46,5 +48,14 @@ describe('sheet number formats', () => {
     expect(back!.formats).toEqual({ B1: '$#,##0.00' });
     // A document never carries formats, whatever the file says.
     expect(parseArtifacts([{ ...toExport(newDoc('D', 'x', 1, 'doc')), formats: { A1: '0' } }])[0]!.formats).toBeUndefined();
+  });
+
+  it('stays with a sheet that is duplicated, and is never given to a document', async () => {
+    const sheet = await createDoc('Budget', 'a,1', 'sheet', { B1: '0%' });
+    expect((await getArtifact(sheet.id))?.formats).toEqual({ B1: '0%' });
+    const copy = await duplicate(sheet.id);
+    expect((await getArtifact(copy!.id))?.formats).toEqual({ B1: '0%' });
+    const doc = await createDoc('Notes', 'x', 'doc', { B1: '0%' });
+    expect((await getArtifact(doc.id))?.formats).toBeUndefined();
   });
 });
