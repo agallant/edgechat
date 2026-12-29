@@ -14,6 +14,7 @@ import json
 import re
 import symtable
 import sys
+import tokenize
 import traceback
 
 GLOBALS = {}
@@ -337,17 +338,7 @@ def imports(code):
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        for line in code.splitlines():
-            m = re.match(r"\\s*from\\s+([A-Za-z_]\\w*)[\\w.]*\\s+import\\b", line)
-            if m:
-                found.add(m.group(1))
-                continue
-            m = re.match(r"\\s*import\\s+(.+)", line)
-            if m:
-                for part in m.group(1).split("#")[0].split(","):
-                    name = re.match(r"\\s*([A-Za-z_]\\w*)", part)
-                    if name:
-                        found.add(name.group(1))
+        found = _scan_imports(code)
     else:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -356,6 +347,39 @@ def imports(code):
                 found.add(node.module.split(".")[0])
     std = set(sys.stdlib_module_names)
     return json.dumps(sorted(m for m in found if m not in std and m not in _PYODIDE_ONLY and not m.startswith("_")))
+
+
+def _scan_imports(code):
+    """The imports of code that doesn't parse, read from its tokens, so strings and comments don't count."""
+    found = set()
+
+    def take(stmt):
+        if len(stmt) > 1 and stmt[0] == "from" and stmt[1].isidentifier() and "import" in stmt:
+            found.add(stmt[1])
+        elif stmt and stmt[0] == "import":
+            first = True
+            for word in stmt[1:]:
+                if word == ",":
+                    first = True
+                    continue
+                if first and word.isidentifier():
+                    found.add(word)
+                first = False
+
+    stmt = []
+    ignore = {tokenize.COMMENT, tokenize.NL, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING}
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(code).readline):
+            if tok.type == tokenize.NEWLINE or (tok.type == tokenize.OP and tok.string == ";"):
+                take(stmt)
+                stmt = []
+            elif tok.type not in ignore:
+                # Strings (and f-string pieces) stand in as a placeholder, never as words.
+                stmt.append(tok.string if tok.type in (tokenize.NAME, tokenize.OP) else "<value>")
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    take(stmt)
+    return found
 
 
 def _last_expr(code):
