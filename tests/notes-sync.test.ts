@@ -18,6 +18,8 @@ interface Gate {
   open?: Promise<void>;
   reached?: (read: Read) => void;
   refuse?: boolean;
+  /** Saves fail (an index write still goes through). */
+  refuseSaves?: boolean;
 }
 /** A store module for one tab, its reads and deletes going through that tab's gate. */
 const gatedStore = (gate: Gate) => async (original: () => Promise<typeof import('../src/notes/store')>) => {
@@ -33,6 +35,7 @@ const gatedStore = (gate: Gate) => async (original: () => Promise<typeof import(
     ...real,
     listNotes: () => held(real.listNotes(), 'list'),
     getNote: (id: string) => held(real.getNote(id), 'get'),
+    saveNote: (note: Parameters<typeof real.saveNote>[0]) => (gate.refuseSaves ? refused() : real.saveNote(note)),
     deleteNote: (id: string) => (gate.refuse ? refused() : real.deleteNote(id)),
     clearNotes: () => (gate.refuse ? refused() : real.clearNotes()),
   };
@@ -289,6 +292,51 @@ describe('notes in two tabs', () => {
       await settle();
       expect(titles(a)).toEqual([]);
       expect(await (await import('../src/notes/store')).listNotes()).toEqual([]);
+    } finally {
+      model.embed = undefined;
+    }
+  });
+
+  it('never brings back a deleted note whose last save here failed, once it is indexed', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    const note = a.addNote('Draft', 'First version.')!;
+    await settle();
+    let finish = () => {};
+    model.embed = (texts) => new Promise((r) => (finish = () => r(texts.map(() => [1, 0]))));
+    try {
+      // The note is stored; a replacement here fails to save, and is being indexed.
+      ga.refuseSaves = true;
+      await expect(a.importNotes([{ id: note.id, title: 'Draft', text: 'Second version.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }])).rejects.toThrow();
+      ga.refuseSaves = false;
+      void a.indexPending();
+      await settle();
+      // Another tab deletes it before tab A hears; then A's embedding finishes.
+      const store = await import('../src/notes/store');
+      await store.deleteNote(note.id);
+      finish();
+      await settle();
+      expect(await store.getNote(note.id)).toBeUndefined();
+      expect(titles(a)).toEqual([]);
+    } finally {
+      model.embed = undefined;
+    }
+  });
+
+  it('still stores a note that never saved, once it is indexed', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    let finish = () => {};
+    model.embed = (texts) => new Promise((r) => (finish = () => r(texts.map(() => [1, 0]))));
+    try {
+      ga.refuseSaves = true;
+      const note = a.addNote('Draft', 'Never saved.')!;
+      await settle();
+      ga.refuseSaves = false;
+      finish();
+      await settle();
+      expect((await (await import('../src/notes/store')).getNote(note.id))?.text).toBe('Never saved.');
+      expect(titles(a)).toEqual(['Draft']);
     } finally {
       model.embed = undefined;
     }
