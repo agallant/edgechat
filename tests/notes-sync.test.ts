@@ -457,8 +457,72 @@ describe('notes in two tabs', () => {
       // bring it back.
       await store.deleteNote(note.id);
       finish();
-      await settle();
+      await a.indexPending();
       expect(await store.getNote(note.id)).toBeUndefined();
+    } finally {
+      model.embed = undefined;
+    }
+  });
+
+  it('keeps a replacement whose save failed during another tab’s clear read', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    const [b] = await tab();
+    const note = a.addNote('Draft', 'First version.')!;
+    await settle();
+    let finish = () => {};
+    model.embed = (texts) => new Promise((r) => (finish = () => r(texts.map(() => [1, 0]))));
+    try {
+      void a.indexPending();
+      await settle();
+      // While A embeds the stored note, tab B clears; during A's read of that, A's replacement
+      // fails to save.
+      const { release, reached } = hold(ga, 'list');
+      await b.removeAllNotes();
+      await reached;
+      ga.refuseSaves = true;
+      await expect(a.importNotes([{ id: note.id, title: 'Draft', text: 'Second version.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }])).rejects.toThrow();
+      ga.refuseSaves = false;
+      release();
+      await settle();
+      finish(); // the first revision: stale, so the replacement is embedded next
+      await settle();
+      finish();
+      await a.indexPending();
+      expect(texts(a)).toEqual(['Second version.']);
+      expect((await a.exportNotes())?.map((n) => n.text)).toEqual(['Second version.']);
+    } finally {
+      model.embed = undefined;
+      ga.refuseSaves = false;
+    }
+  });
+
+  it('lets another tab’s clear remove a stored copy adopted in place of a failed save', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    const [b] = await tab();
+    ga.refuseSaves = true;
+    const note = a.addNote('Draft', 'First version.')!;
+    await settle();
+    ga.refuseSaves = false;
+    let finish = () => {};
+    model.embed = (texts) => new Promise((r) => (finish = () => r(texts.map(() => [1, 0]))));
+    try {
+      void a.indexPending();
+      await settle();
+      // Another tab stores a later revision, which A's index write adopts.
+      const store = await import('../src/notes/store');
+      await store.saveNote({ ...note, text: 'Second version.', updatedAt: note.updatedAt + 1 });
+      finish();
+      await settle();
+      expect(texts(a)).toEqual(['Second version.']);
+      // While A embeds the adopted copy, tab B clears.
+      await b.removeAllNotes();
+      await settle();
+      finish();
+      await a.indexPending();
+      expect(await store.getNote(note.id)).toBeUndefined();
+      expect(titles(a)).toEqual([]);
     } finally {
       model.embed = undefined;
     }

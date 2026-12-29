@@ -40,6 +40,16 @@ const unsaved = new Set<string>();
  */
 const storedIds = new Set<string>();
 /**
+ * When the latest write or read that found a note in storage began (a tick). One that began after
+ * a clear was announced shows the note was stored after the clear; a save attempt alone doesn't.
+ */
+const storedAt = new Map<string, number>();
+/** Note that `id` was found in (or written to) storage by an operation that began at `since`. */
+function markStored(id: string, since: number): void {
+  storedIds.add(id);
+  storedAt.set(id, Math.max(storedAt.get(id) ?? 0, since));
+}
+/**
  * When this tab last showed a note it saved (`putAt`), or this or another tab deleted one
  * (`deletedAt`) or cleared them all (`clearedAt`), on a counter that only goes up: a read of the stored notes that started
  * before such a change doesn't undo it when it lands.
@@ -104,8 +114,8 @@ async function receive(m: NotesMessage): Promise<void> {
       const stored = await listNotes();
       // Notes saved here since the read began stay known as stored: their saves came after the
       // clear.
-      for (const id of [...storedIds]) if ((putAt.get(id) ?? 0) <= start) storedIds.delete(id);
-      for (const n of stored) storedIds.add(n.id);
+      for (const id of [...storedIds]) if ((storedAt.get(id) ?? 0) <= start) storedIds.delete(id);
+      for (const n of stored) markStored(n.id, start);
       // The stored notes, less any deleted here meanwhile; then notes saved here while the read
       // ran (whether or not that save has finished) and notes that failed to save here, which
       // stay shown as they would have before.
@@ -118,7 +128,7 @@ async function receive(m: NotesMessage): Promise<void> {
       const stored = await getNote(m.id);
       // Deleted here while it was read: the read doesn't bring it back.
       if (!stored || goneSince(m.id, start)) return;
-      storedIds.add(m.id);
+      markStored(m.id, start);
       const here = notes.value.find((n) => n.id === m.id);
       if (here && (here.updatedAt > stored.updatedAt || (here.updatedAt === stored.updatedAt && indexed(here) && !indexed(stored)))) return;
       unsaved.delete(m.id);
@@ -174,11 +184,12 @@ async function storedNotesRead(): Promise<boolean> {
 
 /** Show the note and save it. Rejects (and sets `notesError`) when it couldn't be saved. */
 async function put(note: Note): Promise<void> {
-  putAt.set(note.id, ++tick);
+  const mine = ++tick;
+  putAt.set(note.id, mine);
   notes.value = [note, ...notes.value.filter((n) => n.id !== note.id)].sort((a, b) => b.updatedAt - a.updatedAt);
   try {
     await saveNote(note);
-    storedIds.add(note.id);
+    markStored(note.id, mine);
     unsaved.delete(note.id);
     notesError.value = null;
     announce({ type: 'changed', id: note.id });
@@ -307,9 +318,10 @@ async function putIndexed(note: Note): Promise<void> {
   const start = ++tick;
   const same = (n: Note | undefined) => n !== undefined && n.updatedAt === note.updatedAt && n.text === note.text;
   /** Show `next` (or nothing) in place of the note, if it's still the revision that was embedded. */
-  const replace = (next: Note | null) => {
-    if (goneSince(note.id, start) || !same(notes.value.find((n) => n.id === note.id))) return;
+  const replace = (next: Note | null): boolean => {
+    if (goneSince(note.id, start) || !same(notes.value.find((n) => n.id === note.id))) return false;
     notes.value = [...(next ? [next] : []), ...notes.value.filter((n) => n.id !== note.id)].sort(byNewest);
+    return true;
   };
   // Shown indexed straight away (and kept so if the write fails, so it isn't embedded again and
   // again); put right below if the stored copy is newer or gone.
@@ -317,13 +329,15 @@ async function putIndexed(note: Note): Promise<void> {
   try {
     const r = await saveIndexed(note, storedIds.has(note.id));
     if (r.kind === 'newer') {
-      storedIds.add(note.id);
-      replace(r.note);
+      markStored(note.id, start);
+      // The stored copy takes the place of this revision, and of its failed save if it had one;
+      // a later revision here (not replaced) keeps its own.
+      if (replace(r.note)) unsaved.delete(note.id);
     } else if (r.kind === 'gone') {
       storedIds.delete(note.id);
       replace(null);
     } else {
-      storedIds.add(note.id);
+      markStored(note.id, start);
       unsaved.delete(note.id);
       notesError.value = null;
       announce({ type: 'changed', id: note.id });
