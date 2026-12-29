@@ -355,12 +355,16 @@ def _scan_imports(code):
     quotes itself: whatever else is broken, an `import` inside a string or comment never counts.
     """
     found = set()
-    for stmt in re.split(r"[\n;]", _blank_strings(code)):
-        m = re.match(r"\s*from\s+([A-Za-z_]\w*)[\w.]*\s+import\b", stmt)
+    # A backslash at the end of a line continues the statement; a header such as `if x:` or
+    # `try:` can have its body on the same line.
+    code = re.sub(r"\\\r?\n", " ", _blank_strings(code))
+    header = r"\s*(?:(?:if|elif|else|try|except|finally|while|for|with|def|class)\b[^:\n]*:\s*)*"
+    for stmt in re.split(r"[\n;]", code):
+        m = re.match(header + r"from\s+([A-Za-z_]\w*)[\w.]*\s+import\b", stmt)
         if m:
             found.add(m.group(1))
             continue
-        m = re.match(r"\s*import\s+(.+)", stmt)
+        m = re.match(header + r"import\s+(.+)", stmt)
         if m:
             for part in m.group(1).split(","):
                 name = re.match(r"\s*([A-Za-z_]\w*)", part)

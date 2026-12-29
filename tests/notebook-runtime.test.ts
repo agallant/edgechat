@@ -31,6 +31,9 @@ describe('notebook runtime: the modules a cell imports', () => {
     // An unclosed bracket or a bad indent earlier in the cell doesn\u2019t hide later imports.
     expect(imports('x = (\nimport numpy')).toEqual(['numpy']);
     expect(imports('if True:\n    pass\n  x = 1\nimport numpy')).toEqual(['numpy']);
+    // A statement continued with a backslash, and an import on the same line as its \u2018if\u2019 or \u2018try\u2019.
+    expect(imports('import numpy, \\\n    pandas\nfrom scipy \\\n    import stats\nx = (')).toEqual(['numpy', 'pandas', 'scipy']);
+    expect(imports('if flag: import yaml\ntry: from bs4 import BeautifulSoup\nexcept ImportError: pass\nd = {"a": 1}\nx = (')).toEqual(['bs4', 'yaml']);
     expect(imports("s = 'it\\'s'  # import nope\nimport yaml\nt = 'unclosed\nimport pandas\nx = (")).toEqual(['pandas', 'yaml']);
   });
 });
