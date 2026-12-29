@@ -28,6 +28,10 @@ describe('notebook runtime: the modules a cell imports', () => {
     // An import written inside a string or a comment isn\u2019t one.
     expect(imports('text = """\nimport not_a_dependency\n"""\n# import nor_this\nx = (')).toEqual([]);
     expect(imports('import pandas; s = "import nope"\nx = (')).toEqual(['pandas']);
+    // An unclosed bracket or a bad indent earlier in the cell doesn\u2019t hide later imports.
+    expect(imports('x = (\nimport numpy')).toEqual(['numpy']);
+    expect(imports('if True:\n    pass\n  x = 1\nimport numpy')).toEqual(['numpy']);
+    expect(imports("s = 'it\\'s'  # import nope\nimport yaml\nt = 'unclosed\nimport pandas\nx = (")).toEqual(['pandas', 'yaml']);
   });
 });
 
