@@ -163,6 +163,11 @@ describe('slide ranges from the renderer', () => {
     // An empty bullet is filled in a loose list as in a tight one.
     expect(after('# A\n\n- Old\n\n- \n', '- Old\n\n- ')).toBe('# A\n\n- Old\n\n- New\n');
     expect(after('# A\n\n- Old\n- \n', '- Old\n- ')).toBe('# A\n\n- Old\n- New\n');
+    // An empty bullet above others is filled where it is.
+    expect(after('# A\n\n- \n- Old\n', '# A\n\n- ')).toBe('# A\n\n- New\n- Old\n');
+    expect(after('# A\n\n- \n\n- Old\n', '# A\n\n- ')).toBe('# A\n\n- New\n\n- Old\n');
+    // An empty bullet at any depth isn't a bullet.
+    expect(after('# A\n\n- Old', '- Old', '- -')).toBeNull();
     // A "bullet" that redefines a link the slide uses has no place.
     expect(after('# A\n\n[label][x]\n\n[x]: https://old.example', '# A', '- [x]: https://new.example')).toBeNull();
     // A bullet that changes the slide, as a directive does, has no place.

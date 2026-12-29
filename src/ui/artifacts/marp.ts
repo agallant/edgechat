@@ -231,29 +231,45 @@ export function onlyAddsBullets(
   /** The line of an empty bullet in `before` that the new bullets replace. */
   replaces?: number,
 ): boolean {
-  const old = parse(before);
-  const empty = old.findIndex((t, i) => t.type === 'list_item_open' && t.map?.[0] === replaces && old[i + 1]?.type === 'list_item_close');
-  if (replaces !== undefined && empty < 0) return false;
-  // The empty bullet's place in its list stays (as does the list's spacing); the new ones fill it.
-  const was = (empty < 0 ? old : [...old.slice(0, empty), ...old.slice(empty + 2)]).map(signature);
-  const now = parse(after);
+  const wanted = bulletItems(insert);
+  return wanted !== null && addsOnly(parse(before), after, wanted, replaces);
+}
+
+/**
+ * The list items `insert` makes on its own, as signatures, or null if it isn't only bullets: one
+ * list and nothing else (no heading, rule or directive), no link references (which could change
+ * where links point) and no empty bullet at any depth.
+ */
+function bulletItems(insert: string): string[][] | null {
   const env: Env = {};
   const fresh = parse(insert, env);
-  // Bullets that define link references aren't bullets: they could change where links point.
-  if (Object.keys(env.references ?? {}).length) return false;
-  // The bullets on their own are one list, and nothing else (no heading, rule or directive).
-  const slide = fresh.find((t) => t.type === 'marpit_slide_open');
-  const list = fresh.filter((t) => slide && t.level === slide.level + 1);
-  if (fresh.filter((t) => t.type === 'marpit_slide_open').length !== 1) return false;
-  if (list.length !== 2 || !/^(?:bullet|ordered)_list_open$/.test(list[0]?.type ?? '')) return false;
+  if (Object.keys(env.references ?? {}).length) return null;
+  const slides = fresh.filter((t) => t.type === 'marpit_slide_open');
+  const slide = slides[0];
+  if (slides.length !== 1 || !slide) return null;
+  const list = fresh.filter((t) => t.level === slide.level + 1);
+  if (list.length !== 2 || !/^(?:bullet|ordered)_list_open$/.test(list[0]?.type ?? '')) return null;
+  if (fresh.some((t, i) => t.type === 'list_item_open' && fresh[i + 1]?.type === 'list_item_close')) return null;
   const wanted = topItems(fresh.slice(fresh.indexOf(list[0] as Token) + 1, fresh.indexOf(list[1] as Token)));
-  // Every new bullet says something.
-  if (!wanted.length || wanted.some((item) => item.length <= 2)) return false;
+  return wanted.length ? wanted : null;
+}
+
+/** Whether `after` is the deck parsed as `old` with only the items `wanted` added (see onlyAddsBullets). */
+function addsOnly(old: Token[], after: string, wanted: string[][], replaces?: number): boolean {
+  const empty = old.findIndex((t, i) => t.type === 'list_item_open' && t.map?.[0] === replaces && old[i + 1]?.type === 'list_item_close');
+  if (replaces !== undefined && empty < 0) return false;
+  // The empty bullet comes out, and the new items must fill its place (`slot`) in its list, which
+  // keeps its spacing.
+  const was = (empty < 0 ? old : [...old.slice(0, empty), ...old.slice(empty + 2)]).map(signature);
+  const slot = empty < 0 ? -1 : empty;
+  const now = parse(after);
   const added: string[][] = [];
+  let filled = 0;
   let n = 0;
   for (let i = 0; i < now.length; i++) {
     const t = now[i] as Token;
-    if (signature(t) === was[n]) {
+    const inSlot = n === slot && filled < wanted.length && t.type === 'list_item_open';
+    if (!inSlot && signature(t) === was[n]) {
       n++;
       continue;
     }
@@ -262,8 +278,10 @@ export function onlyAddsBullets(
     if (t.type === 'list_item_open') added.push(now.slice(i, end + 1).map(signature));
     else if (/^(?:bullet|ordered)_list_open$/.test(t.type)) added.push(...topItems(now.slice(i + 1, end)));
     else return false;
+    if (inSlot) filled++;
     i = end;
   }
+  if (slot >= 0 && filled !== wanted.length) return false;
   // Items match apart from their list's tightness, which the list they joined decides.
   const loose = (item: string[]) => item.map((x) => x.replace(/^\["paragraph_(open|close)","p",(?:true|false)/, '["paragraph_$1","p",_'));
   return n === was.length && JSON.stringify(added.map(loose)) === JSON.stringify(wanted.map(loose));
@@ -288,12 +306,15 @@ export function placeBullets(deck: string, at: number, slideEnd: number, insert:
     { from: contentEnd, to: contentEnd, text: `\n${insert}` },
     { from: contentEnd, to: contentEnd, text: `\n\n${insert}` },
   ];
-  // A place that replaces an empty bullet is checked against the deck with that bullet taken out.
+  // The suggestion and the deck are read once; each place then needs only its own result read.
+  const wanted = bulletItems(insert);
+  if (!wanted) return null;
+  const old = parse(deck);
+  // A place that replaces an empty bullet puts the new bullets where it was.
   const lineOf = (at: number) => (deck.slice(0, at).match(/\n/g) ?? []).length;
   return (
-    candidates.find((c) =>
-      onlyAddsBullets(deck, deck.slice(0, c.from) + c.text + deck.slice(c.to), insert, c.from < c.to ? lineOf(c.from) : undefined),
-    ) ?? null
+    candidates.find((c) => addsOnly(old, deck.slice(0, c.from) + c.text + deck.slice(c.to), wanted, c.from < c.to ? lineOf(c.from) : undefined)) ??
+    null
   );
 }
 
