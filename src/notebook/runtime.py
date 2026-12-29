@@ -331,17 +331,29 @@ def imports(code):
     """The top-level modules a cell imports that aren't part of Python, for an export's dependencies.
 
     Every import counts, even one inside a function or a `try`: a script run elsewhere may reach it.
+    A cell that doesn't parse is scanned line by line, so fixing it after export still finds them.
     """
+    found = set()
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        return json.dumps([])
-    found = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            found.add(node.module.split(".")[0])
+        for line in code.splitlines():
+            m = re.match(r"\s*from\s+([A-Za-z_]\w*)[\w.]*\s+import\b", line)
+            if m:
+                found.add(m.group(1))
+                continue
+            m = re.match(r"\s*import\s+(.+)", line)
+            if m:
+                for part in m.group(1).split("#")[0].split(","):
+                    name = re.match(r"\s*([A-Za-z_]\w*)", part)
+                    if name:
+                        found.add(name.group(1))
+    else:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                found.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                found.add(node.module.split(".")[0])
     std = set(sys.stdlib_module_names)
     return json.dumps(sorted(m for m in found if m not in std and m not in _PYODIDE_ONLY and not m.startswith("_")))
 

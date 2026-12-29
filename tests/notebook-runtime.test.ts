@@ -19,9 +19,12 @@ describe('notebook runtime: the modules a cell imports', () => {
     expect(imports('import numpy as np, math\nfrom sklearn.linear_model import LinearRegression\nimport os.path')).toEqual(['numpy', 'sklearn']);
     expect(imports('def f():\n    import pandas\ntry:\n    import yaml\nexcept ImportError:\n    pass')).toEqual(['pandas', 'yaml']);
   });
-  it('leaves out relative imports, Pyodide\u2019s own modules and private ones, and a cell that doesn\u2019t parse', () => {
+  it('leaves out relative imports, Pyodide\u2019s own modules and private ones', () => {
     expect(imports('from . import x\nimport js, micropip, pyodide.http\nimport _thread')).toEqual([]);
-    expect(imports('import numpy as')).toEqual([]);
+  });
+
+  it('still finds the imports of a cell that doesn\u2019t parse', () => {
+    expect(imports('import numpy as np, math\nfrom sklearn.svm import SVC\nfrom . import x\nx = (')).toEqual(['numpy', 'sklearn']);
   });
 });
 

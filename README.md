@@ -111,7 +111,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF.
   The `.py` starts with a [PEP 723](https://peps.python.org/pep-0723/) header naming marimo and
   the packages its cells import, so `uv run notebook.py` or `marimo edit --sandbox notebook.py`
-  installs them;
+  installs them. The list is inferred from every import, optional ones in a `try` included, so
+  edit the header if a package isn't available where you run it;
   **Open a file** imports a marimo `.py` or a Jupyter `.ipynb` as a new notebook.
   With a model of 1B parameters or more loaded, **Write** on a cell turns a comment such as
   `# squares of 1..n` into code. It's a preview you accept, checked with Python's own parser

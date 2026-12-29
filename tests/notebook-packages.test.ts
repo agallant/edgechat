@@ -38,5 +38,8 @@ describe('notebook packages', () => {
 
   it('names the PyPI package for each module, once each', () => {
     expect(pypiPackages(['sklearn', 'numpy', 'PIL', 'mpl_toolkits', 'matplotlib'])).toEqual(['matplotlib', 'numpy', 'pillow', 'scikit-learn']);
+    expect(pypiPackages(['pywt'])).toEqual(['PyWavelets']);
+    // Names that happen to be properties of every object stay names.
+    expect(pypiPackages(['numpy', 'toString', 'constructor'])).toEqual(['constructor', 'numpy', 'toString']);
   });
 });

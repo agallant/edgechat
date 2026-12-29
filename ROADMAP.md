@@ -168,7 +168,7 @@ Steps, each one or more PRs:
    isolation that interrupting needs) and Run all rebuilds. Export: marimo `.py`, `.ipynb` with
    outputs, HTML and PDF. ~~Packages~~ (done: numpy, pandas and the rest of Pyodide's builds,
    downloaded from its CDN the first time a cell imports one, then cached for offline use).
-   ~~A PEP 723 header listing them in the export~~ (done: `uv run` installs what it needs).
+   ~~A PEP 723 header listing them in the export~~ (done: `uv run` installs what it needs; the list is inferred, so it may need editing).
    Still to do: rich outputs (tables, charts), and
    measuring memory on an iPhone with a model loaded.
 5. **Notebook help**: ~~write a cell's code from its comment~~ (done: **Write**, with the loaded
