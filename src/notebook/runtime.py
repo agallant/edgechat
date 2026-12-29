@@ -13,6 +13,7 @@ import io
 import json
 import re
 import symtable
+import sys
 import traceback
 
 GLOBALS = {}
@@ -320,6 +321,29 @@ def analyze(code):
     # Builtins stay in: a cell may define `sum` itself, and then the cells that read it read that.
     # A name no cell defines links nothing, and Python finds the builtin.
     return json.dumps({"defs": sorted(defs), "refs": sorted(refs)})
+
+
+# Modules that come with Pyodide rather than from PyPI.
+_PYODIDE_ONLY = {"js", "micropip", "pyodide", "pyodide_js"}
+
+
+def imports(code):
+    """The top-level modules a cell imports that aren't part of Python, for an export's dependencies.
+
+    Every import counts, even one inside a function or a `try`: a script run elsewhere may reach it.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return json.dumps([])
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            found.add(node.module.split(".")[0])
+    std = set(sys.stdlib_module_names)
+    return json.dumps(sorted(m for m in found if m not in std and m not in _PYODIDE_ONLY and not m.startswith("_")))
 
 
 def _last_expr(code):

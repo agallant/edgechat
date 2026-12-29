@@ -13,6 +13,18 @@ const py = (call: string): unknown =>
 const analyze = (code: string) => py(`runtime.analyze(${JSON.stringify(code)})`) as { defs: string[]; refs: string[] };
 const marimo = (source: string) => (py(`runtime.parse_marimo(${JSON.stringify(source)})`) as { cells: string[] }).cells;
 
+describe('notebook runtime: the modules a cell imports', () => {
+  const imports = (code: string) => py(`runtime.imports(${JSON.stringify(code)})`) as string[];
+  it('lists the modules that aren\u2019t part of Python, wherever the import is', () => {
+    expect(imports('import numpy as np, math\nfrom sklearn.linear_model import LinearRegression\nimport os.path')).toEqual(['numpy', 'sklearn']);
+    expect(imports('def f():\n    import pandas\ntry:\n    import yaml\nexcept ImportError:\n    pass')).toEqual(['pandas', 'yaml']);
+  });
+  it('leaves out relative imports, Pyodide\u2019s own modules and private ones, and a cell that doesn\u2019t parse', () => {
+    expect(imports('from . import x\nimport js, micropip, pyodide.http\nimport _thread')).toEqual([]);
+    expect(imports('import numpy as')).toEqual([]);
+  });
+});
+
 describe('notebook runtime: the names a cell defines and reads', () => {
   it('leaves out names an enclosing function binds', () => {
     expect(analyze('def f(x):\n    def g():\n        return x\n    return g()')).toEqual({ defs: ['f'], refs: [] });

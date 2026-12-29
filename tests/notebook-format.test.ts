@@ -31,8 +31,13 @@ describe('notebook format', () => {
     expect(py).toContain('@app.cell\ndef _(price):\n    import math\n    total = price * math.pi\n    total\n    return (math, total)\n');
     expect(py).toContain('def _():\n    price = 2.5\n    _tmp = 1\n    return (price,)\n');
     expect(py).toContain('def _():\n    pass\n    return\n');
-    expect(py.startsWith('import marimo\n')).toBe(true);
+    expect(py.startsWith('# /// script\n# dependencies = [\n#     "marimo",\n# ]\n# ///\n\nimport marimo\n')).toBe(true);
     expect(py.trimEnd().endsWith('app.run()')).toBe(true);
+  });
+
+  it('heads a marimo export with the packages it imports and its Python, for uv run', () => {
+    const py = toMarimo(nb, new Map(), { packages: ['numpy', 'marimo', 'scikit-learn'], python: '3.13.2' });
+    expect(py.startsWith('# /// script\n# requires-python = ">=3.13"\n# dependencies = [\n#     "marimo",\n#     "numpy",\n#     "scikit-learn",\n# ]\n# ///\n')).toBe(true);
   });
 
   it('exports Jupyter cells with their outputs', () => {

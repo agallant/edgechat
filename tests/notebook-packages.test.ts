@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { packageBaseUrl, packageNames, packagesFailed, packagesStatus, withDownloadError } from '../src/notebook/packages';
+import { packageBaseUrl, packageNames, packagesFailed, packagesStatus, pypiPackages, withDownloadError } from '../src/notebook/packages';
 
 describe('notebook packages', () => {
   it('points at the CDN folder for this Pyodide version', () => {
@@ -34,5 +34,9 @@ describe('notebook packages', () => {
     expect(withDownloadError(mentions, 'offline')).toBe(mentions);
     const missing = { stdout: '', output: null, error: "ModuleNotFoundError: No module named 'numpy'", importError: true };
     expect(withDownloadError(missing, 'offline').error).toBe("offline\n\nModuleNotFoundError: No module named 'numpy'");
+  });
+
+  it('names the PyPI package for each module, once each', () => {
+    expect(pypiPackages(['sklearn', 'numpy', 'PIL', 'mpl_toolkits', 'matplotlib'])).toEqual(['matplotlib', 'numpy', 'pillow', 'scikit-learn']);
   });
 });

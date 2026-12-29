@@ -62,8 +62,25 @@ const indent = (code: string) =>
     .map((l) => (l ? `    ${l}` : ''))
     .join('\n');
 
-/** The notebook as a marimo app, which `marimo edit` opens and `python` runs. */
-export function toMarimo(nb: Notebook, names: Map<string, { defs: string[]; refs: string[] }>): string {
+/**
+ * The script metadata (PEP 723) that lets `uv run` or `marimo edit --sandbox` install what the
+ * notebook needs: marimo, the packages its cells import, and the Python it was written for.
+ */
+function scriptHeader(packages: string[], python?: string): string {
+  const minor = python && /^(\d+\.\d+)/.exec(python)?.[1];
+  const deps = ['marimo', ...packages.filter((p) => p !== 'marimo')].map((p) => `#     "${p}",`);
+  return ['# /// script', ...(minor ? [`# requires-python = ">=${minor}"`] : []), '# dependencies = [', ...deps, '# ]', '# ///', ''].join('\n');
+}
+
+/**
+ * The notebook as a marimo app, which `marimo edit` opens and `python` runs. `packages` are the
+ * PyPI packages its cells import, and `python` the version it ran on, for the script's header.
+ */
+export function toMarimo(
+  nb: Notebook,
+  names: Map<string, { defs: string[]; refs: string[] }>,
+  deps: { packages: string[]; python?: string } = { packages: [] },
+): string {
   // A cell's arguments are the names other cells define; anything else (a builtin) Python finds.
   const defined = new Set([...names.values()].flatMap((n) => n.defs));
   const cells = nb.cells.map((c) => {
@@ -74,7 +91,8 @@ export function toMarimo(nb: Notebook, names: Map<string, { defs: string[]; refs
     const ret = outs.length === 1 ? `    return (${outs[0]},)` : outs.length ? `    return (${outs.join(', ')})` : '    return';
     return `@app.cell\ndef _(${args.join(', ')}):\n${body}\n${ret}\n`;
   });
-  return `import marimo
+  return `${scriptHeader(deps.packages, deps.python)}
+import marimo
 
 __generated_with = "0.16.0"
 app = marimo.App()
