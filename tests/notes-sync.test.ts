@@ -20,6 +20,8 @@ interface Gate {
   refuse?: boolean;
   /** Saves fail (an index write still goes through). */
   refuseSaves?: boolean;
+  /** Saves wait for this first. */
+  saveWait?: Promise<void>;
 }
 /** A store module for one tab, its reads and deletes going through that tab's gate. */
 const gatedStore = (gate: Gate) => async (original: () => Promise<typeof import('../src/notes/store')>) => {
@@ -35,7 +37,10 @@ const gatedStore = (gate: Gate) => async (original: () => Promise<typeof import(
     ...real,
     listNotes: () => held(real.listNotes(), 'list'),
     getNote: (id: string) => held(real.getNote(id), 'get'),
-    saveNote: (note: Parameters<typeof real.saveNote>[0]) => (gate.refuseSaves ? refused() : real.saveNote(note)),
+    saveNote: async (note: Parameters<typeof real.saveNote>[0]) => {
+      await gate.saveWait;
+      return gate.refuseSaves ? refused() : real.saveNote(note);
+    },
     deleteNote: (id: string) => (gate.refuse ? refused() : real.deleteNote(id)),
     clearNotes: () => (gate.refuse ? refused() : real.clearNotes()),
   };
@@ -340,5 +345,43 @@ describe('notes in two tabs', () => {
     } finally {
       model.embed = undefined;
     }
+  });
+
+  it('keeps a new note whose first save fails after it was indexed', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    let saveDone = () => {};
+    ga.saveWait = new Promise((r) => (saveDone = r));
+    ga.refuseSaves = true;
+    model.embed = (texts) => Promise.resolve(texts.map(() => [1, 0]));
+    try {
+      // Indexing finishes while the first save is still pending; then that save fails.
+      const note = a.addNote('Draft', 'Only here.')!;
+      await settle();
+      saveDone();
+      await settle();
+      expect(texts(a)).toEqual(['Only here.']);
+      expect((await a.exportNotes())?.map((n) => n.id)).toEqual([note.id]);
+    } finally {
+      model.embed = undefined;
+      ga.saveWait = undefined;
+      ga.refuseSaves = false;
+    }
+  });
+
+  it('keeps a later revision saved here when another tab’s delete of the earlier one is heard after it', async () => {
+    await clearAll();
+    const [a] = await tab();
+    const [b] = await tab();
+    const note = a.addNote('Draft', 'First version.')!;
+    await settle();
+    expect(texts(b)).toEqual(['First version.']);
+    // Tab A deletes the note; before tab B hears of it, B saves a later revision.
+    await a.removeNote(note.id);
+    void b.importNotes([{ id: note.id, title: 'Draft', text: 'Second version.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }]);
+    await settle();
+    expect(texts(b)).toEqual(['Second version.']);
+    expect((await (await import('../src/notes/store')).getNote(note.id))?.text).toBe('Second version.');
+    expect(texts(a)).toEqual(['Second version.']);
   });
 });

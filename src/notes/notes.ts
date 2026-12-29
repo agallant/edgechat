@@ -53,7 +53,8 @@ const goneSince = (id: string, start: number) => (deletedAt.get(id) ?? 0) > star
 // ---- Other tabs ----
 
 /** What a tab tells the others after it changed the stored notes. */
-type NotesMessage = { type: 'changed'; id: string } | { type: 'removed'; id: string } | { type: 'cleared' };
+/** A removal names the revision deleted (`updatedAt`), if the deleting tab had one. */
+type NotesMessage = { type: 'changed'; id: string } | { type: 'removed'; id: string; updatedAt?: number } | { type: 'cleared' };
 
 const channel: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('edgechat-notes') : null;
 channel?.addEventListener('message', (e: MessageEvent<NotesMessage>) => void receive(e.data));
@@ -85,6 +86,14 @@ async function receive(m: NotesMessage): Promise<void> {
     // a failed delete's recovery) doesn't bring those notes back. Saves read after it still show.
     if (m.type === 'removed') {
       deletedAt.set(m.id, ++tick);
+      // A later revision here than the one deleted (saved here, or by a third tab, after the
+      // delete) stays: a newer edit wins over an older delete. It's saved again, in case the
+      // delete landed after it in storage.
+      const here = notes.value.find((n) => n.id === m.id);
+      if (here && m.updatedAt !== undefined && here.updatedAt > m.updatedAt) {
+        void put(here).catch(() => undefined);
+        return;
+      }
       storedIds.delete(m.id);
       if (loading) removedWhileLoading.add(m.id);
       notes.value = notes.value.filter((n) => n.id !== m.id);
@@ -212,7 +221,8 @@ export async function removeNote(id: string): Promise<void> {
     await deleteNote(id);
     storedIds.delete(id);
     notesError.value = null;
-    announce({ type: 'removed', id });
+    const deleted = before.find((n) => n.id === id);
+    announce(deleted ? { type: 'removed', id, updatedAt: deleted.updatedAt } : { type: 'removed', id });
   } catch {
     removedWhileLoading.delete(id);
     // Still stored: put it back rather than have it reappear after a reload. Another tab may
