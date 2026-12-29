@@ -25,6 +25,9 @@ describe('notebook runtime: the modules a cell imports', () => {
 
   it('still finds the imports of a cell that doesn\u2019t parse', () => {
     expect(imports('import numpy as np, math\nfrom sklearn.svm import SVC\nfrom . import x\nx = (')).toEqual(['numpy', 'sklearn']);
+    // An import written inside a string or a comment isn\u2019t one.
+    expect(imports('text = """\nimport not_a_dependency\n"""\n# import nor_this\nx = (')).toEqual([]);
+    expect(imports('import pandas; s = "import nope"\nx = (')).toEqual(['pandas']);
   });
 });
 
