@@ -44,7 +44,7 @@ type CodeHelp =
   | { id: string; kind: 'preview'; code: string; from: string; others: string }
   | { id: string; kind: 'note'; text: string }
   /** Why the cell failed, in the model's words, for the code `from`. */
-  | { id: string; kind: 'explain'; text: string; from: string };
+  | { id: string; kind: 'explain'; text: string; from: string; error: string };
 
 const OK_KEY = 'edgechat:python-ok';
 
@@ -320,7 +320,10 @@ export function NotebookView({ id }: { id: string }) {
         if (r.kind === 'cancelled') return null;
         if (r.kind === 'busy') return { id, kind: 'note', text: 'The model is answering in the chat. Try again when it’s done.' };
         if (r.kind === 'none') return { id, kind: 'note', text: `No explanation this time${r.reason ? ` (${r.reason})` : ''}. Try again.` };
-        return { id, kind: 'explain', text: r.text, from: cell.code };
+        // A run meanwhile replaced the error, even with the code unchanged: this explains the old one.
+        const now = current.current?.cells.find((c) => c.id === id)?.result?.error;
+        if (now !== error) return { id, kind: 'note', text: 'The cell ran again while the model was looking. Ask again.' };
+        return { id, kind: 'explain', text: r.text, from: cell.code, error };
       });
     } catch (err) {
       if (!mine()) return;
@@ -535,7 +538,13 @@ export function NotebookView({ id }: { id: string }) {
                   {help.kind === 'note' && <span class="hint">{help.text}</span>}
                   {help.kind === 'explain' && (
                     <>
-                      <p class="write-help-label">{help.from === c.code ? 'Why it failed' : 'Why it failed (the cell has changed since)'}</p>
+                      <p class="write-help-label">
+                        {help.from !== c.code
+                          ? 'Why it failed (the cell has changed since)'
+                          : help.error !== c.result?.error
+                            ? 'Why it failed (the cell has run again since)'
+                            : 'Why it failed'}
+                      </p>
                       <div class="write-help-text md">
                         <Markdown text={help.text} />
                       </div>
@@ -568,7 +577,7 @@ export function NotebookView({ id }: { id: string }) {
                 </div>
               )}
               <CellOutput result={c.result} blocked={blocked[c.id]} stale={isStale(c)} />
-              {canHelp && c.result?.error && !blocked[c.id] && !isStale(c) && help?.id !== c.id && (
+              {canHelp && c.result?.error && !blocked[c.id] && !isStale(c) && (help?.id !== c.id || help.kind === 'note') && (
                 <button
                   type="button"
                   class="btn small explain-error"

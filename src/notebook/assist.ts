@@ -84,13 +84,19 @@ export const EXPLAIN_RULES =
  */
 export function explainRequest(ctx: ErrorContext, promptChars: number, system = ''): CodeRequest | null {
   const head = system.trim() ? `${system.trim()}\n\n${EXPLAIN_RULES}` : EXPLAIN_RULES;
-  const room = Math.max(200, promptChars - head.length - 400);
+  // 400 for the turn wrappers, the reply's chat template and the question around the cell.
+  let room = Math.max(200, promptChars - head.length - 400);
   const cell = ctx.cell.trim();
-  if (cell.length > room) return null;
-  const left = Math.min(1500, room - cell.length);
   const full = ctx.error.trim();
+  // The error's last lines are what the model explains, so the cell has to leave room for them.
+  const need = Math.min(full.length, ERROR_MIN);
+  if (cell.length + need > room) return null;
+  room -= cell.length;
+  // Names help but aren't needed: they get what's left after the error's minimum, up to a cap.
+  const names = namesLine(ctx.defined, Math.min(NAMES_MAX, room - need));
+  room -= names.length;
+  const left = Math.min(1500, room);
   const error = full.length > left ? `…${full.slice(full.length - left + 1)}` : full;
-  const names = ctx.defined.length ? `Names other cells define: ${ctx.defined.slice(0, 40).join(', ')}.\n\n` : '';
   return {
     turns: [
       { role: 'system', content: head },
@@ -101,15 +107,51 @@ export function explainRequest(ctx: ErrorContext, promptChars: number, system = 
   };
 }
 
+const ERROR_MIN = 200;
+const NAMES_MAX = 600;
+
+/** "Names other cells define: …" with as many names as fit in `chars` (at most 40), or ''. */
+function namesLine(defined: string[], chars: number): string {
+  const lead = 'Names other cells define: ';
+  const tail = '.\n\n';
+  let line = '';
+  for (const name of defined.slice(0, 40)) {
+    const next = line ? `${line}, ${name}` : name;
+    if (lead.length + next.length + tail.length > chars) break;
+    line = next;
+  }
+  return line ? `${lead}${line}${tail}` : '';
+}
+
+/** A whole opener ("Sure!", "Certainly.", "Sure, here's why:"), never the start of a sentence. */
+const PREAMBLE =
+  /^(?:(?:sure|certainly|of course|okay)\b[!.,:]?\s*)?(?:here(?:'|’)s|here is)\b[^\n.!?:]*[.!:]\s*|^(?:sure|certainly|of course|okay)[!.:]\s*/i;
+const REASONING = /^<think>[\s\S]*?(?:<\/think>|$)/;
+
 /** A reply as an explanation to show: reasoning and a preamble taken off, or '' if it isn't one. */
 export function cleanExplanation(raw: string): string {
-  const t = raw
-    .replace(/\r\n?/g, '\n')
-    .replace(/^\s*<think>[\s\S]*?(?:<\/think>|$)/, '')
-    .trim()
-    .replace(/^(?:sure|certainly|of course)[^\n]*?[.!:]\s+/i, '');
+  let t = raw.replace(/\r\n?/g, '\n').trim();
+  // Either may come first ("Sure! <think>…</think> …"), so take them off until neither is left.
+  for (let before = ''; before !== t; ) {
+    before = t;
+    t = t.replace(REASONING, '').trim().replace(PREAMBLE, '').trim();
+  }
   if (!t || LEAK.test(t)) return '';
+  t = firstSentences(t, 3);
   return t.length > 1200 ? `${t.slice(0, 1200).replace(/\s+\S*$/, '')}…` : t;
+}
+
+/**
+ * The text up to the end of its `n`th sentence. A sentence ends at . ! or ? followed by a space
+ * and a capital letter, a backtick or a bracket; code in backticks or a fenced block doesn't count.
+ */
+export function firstSentences(text: string, n: number): string {
+  const masked = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (m) => 'x'.repeat(m.length));
+  const end = /[.!?](?=\s+[A-Z`([])/g;
+  for (let i = 0, m = end.exec(masked); m; m = end.exec(masked)) {
+    if (++i === n) return text.slice(0, m.index + 1);
+  }
+  return text;
 }
 
 const LEAK = /<\|[a-z_]+\|>|<\/?s>|\[\/?INST\]|^(?:assistant|user|system)\s*:/im;
