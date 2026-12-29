@@ -149,7 +149,7 @@ describe('PowerPoint export', () => {
   });
 
   it('writes titles and notes exactly, whatever they contain, and each body in its own box', async () => {
-    const deck = '# \uE000body0\uE000 plan\n\n- one\n\n<!-- note with name="EdgeChat body 1" -->\n\n---\n\n# EdgeChat body 0\n\n- two\n\n---\n\n# \uE000\n';
+    const deck = '# \uE000body0\uE000 plan\n\n- one\n\n<!-- note with name="EdgeChat body 1" and \uE000 kept -->\n\n---\n\n# EdgeChat body 0\n\n- two\n\n---\n\n# \uE000\n';
     const zip = await JSZip.loadAsync(await (await toPptx('T', deck)).arrayBuffer());
     const [one, two, three] = await Promise.all([1, 2, 3].map((n) => zip.file(`ppt/slides/slide${n}.xml`)!.async('string')));
     expect(one).toContain('<a:t>\uE000body0\uE000 plan</a:t>');
@@ -162,7 +162,7 @@ describe('PowerPoint export', () => {
     expect(three).toContain('<a:t>\uE000</a:t>');
     const notes = Object.keys(zip.files).filter((f) => /notesSlide\d+\.xml$/.test(f));
     const texts = await Promise.all(notes.map((f) => zip.file(f)!.async('string')));
-    expect(texts.join('')).toContain('note with name=&quot;EdgeChat body 1&quot;');
+    expect(texts.join('')).toContain('note with name=&quot;EdgeChat body 1&quot; and \uE000 kept');
   });
 
   it('keeps hard line breaks, and the deck’s header and footer', () => {

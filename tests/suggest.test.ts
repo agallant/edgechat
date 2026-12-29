@@ -4,6 +4,7 @@ import {
   buildRequest,
   checkOutput,
   cleanOutput,
+  inCodeBlock,
   joinContinuation,
   lastSentence,
   loops,
@@ -14,6 +15,7 @@ import {
   tail,
   type WriteContext,
 } from '../src/artifacts/suggest';
+import { stripComments } from '../src/artifacts/slides';
 
 const ctx = (over: Partial<WriteContext> = {}): WriteContext => ({
   title: 'Trip plan',
@@ -227,3 +229,53 @@ describe('review fixes', () => {
   });
 });
 
+
+describe('writing help on a slide', () => {
+  it('knows when the cursor is inside a code block', () => {
+    expect(inCodeBlock('## Code\n\n```js\nconst a = 1;\n')).toBe(true);
+    expect(inCodeBlock('## Code\n\n```js\nconst a = 1;\n```\n')).toBe(false);
+    // A fence in a speaker note isn't code on the slide, once the notes are taken out.
+    const noted = '# A\n\n<!--\n```\nexample\n-->\n\n- Existing bullet';
+    expect(inCodeBlock(stripComments(noted))).toBe(false);
+    expect(inCodeBlock(stripComments(`${noted}\n\n\`\`\`\ncode`))).toBe(true);
+    expect(inCodeBlock('## Plain\n\n- a\n')).toBe(false);
+  });
+
+  const slide = (over: Partial<WriteContext> = {}) => ctx({ kind: 'slides', title: 'Q3 review', before: '## Results\n\n- Revenue up', ...over });
+
+  it('asks for bullet points, not a paragraph, and never an outline', () => {
+    const req = buildRequest('continue', slide(), 4000);
+    expect(req.turns[1]!.content).toMatch(/Deck title: Q3 review/);
+    expect(req.turns[1]!.content).toMatch(/bullet points for this slide/);
+    expect(availableActions(slide({ before: '', title: 'Q3 review' }), 4)).toEqual([]);
+  });
+
+  it('keeps only bullet replies, and puts them on new lines', () => {
+    expect(checkOutput('- Churn down\n* Costs flat', 'continue', slide())).toEqual({ ok: true, text: '- Churn down\n- Costs flat' });
+    expect(checkOutput('Churn went down a lot this quarter.', 'continue', slide()).ok).toBe(false);
+    expect(checkOutput('- a\n- b\n- c\n- d\n- e', 'continue', slide()).ok).toBe(false);
+    expect(joinContinuation('- Churn down', slide())).toEqual({ text: '- Churn down', inline: false });
+  });
+
+  it('turns down a rule dressed as a bullet, which would start a new slide', () => {
+    for (const line of ['- ---', '- - -', '* * *', '- ***', '* - -', '+ - -']) expect(checkOutput(line, 'continue', slide()).ok).toBe(false);
+    expect(checkOutput('- Costs - flat', 'continue', slide()).ok).toBe(true);
+    // A heading in a bullet would start a slide under headingDivider.
+    for (const line of ['- ## New heading', '- > ## Next', '- - ## Next', '* 1. ## Next'])
+      expect(checkOutput(line, 'continue', slide()).ok, line).toBe(false);
+    expect(checkOutput('- #1 priority', 'continue', slide()).ok).toBe(true);
+  });
+
+  it('keeps every bullet whole: they are phrases, not sentences', () => {
+    const heading = slide({ before: '## Results' });
+    expect(cleanOutput('- Revenue up 12%.\n- Costs flat', 'continue', heading, false)).toBe('- Revenue up 12%.\n- Costs flat');
+    expect(cleanOutput('- U.S. market expansion', 'continue', heading, false)).toBe('- U.S. market expansion');
+    // Cut off: the unfinished last bullet goes.
+    expect(cleanOutput('- Revenue up 12%\n- Costs fl', 'continue', heading, true)).toBe('- Revenue up 12%');
+    // Cut off right after a line break: the last bullet is whole and stays.
+    expect(cleanOutput('- Revenue up\n- Costs flat\n', 'continue', heading, true)).toBe('- Revenue up\n- Costs flat');
+    expect(cleanOutput('- Costs flat\n', 'continue', heading, true)).toBe('- Costs flat');
+    // A document still ends at a whole sentence.
+    expect(cleanOutput('Revenue rose. Costs fl', 'continue', ctx({ before: 'Intro.' }), true)).toBe('Revenue rose.');
+  });
+});

@@ -47,6 +47,13 @@ describe('renderSystemPrompt', () => {
     expect(none).toContain('can’t browse the web');
   });
 
+  it('describes writing slides, without the chat sources', () => {
+    const p = renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env({ task: 'slides' }));
+    expect(p).toMatch(/slide deck/);
+    expect(p).not.toMatch(/Wikipedia/);
+    expect(renderSystemPrompt('{task}', env({ task: 'slides', tiny: true }))).toBe('Right now you are helping the user write slides.');
+  });
+
   it('describes writing a document, without the chat sources', () => {
     const p = renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env({ task: 'writing' }));
     expect(p).toContain('helping the user write a document');

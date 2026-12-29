@@ -36,6 +36,8 @@ export interface WriteContext {
   after: string;
   /** The selection lies inside one paragraph or heading (so the result must stay inline). */
   inline: boolean;
+  /** What is being written: a document (the default), or one slide of a deck. */
+  kind?: 'doc' | 'slides';
 }
 
 /** The actions that fit this context and model, in menu order. None without a model. */
@@ -45,7 +47,7 @@ export function availableActions(ctx: WriteContext, params: number): WriteAction
   if (ctx.selected.trim()) {
     if (ctx.selected.trim().length >= 20) ids.push('rewrite', 'shorten');
   } else {
-    if (!ctx.before.trim() && !ctx.after.trim() && cleanTitleWords(ctx.title)) ids.push('outline');
+    if (ctx.kind !== 'slides' && !ctx.before.trim() && !ctx.after.trim() && cleanTitleWords(ctx.title)) ids.push('outline');
     if (ctx.before.trim()) ids.push('continue');
   }
   return ids.filter((id) => params >= ACTIONS[id].minParams);
@@ -129,12 +131,22 @@ export function systemChars(system: string): number {
 export function buildRequest(action: WriteAction, ctx: WriteContext, promptChars: number, narrow = false, system = ''): Request {
   const head = system.trim() ? `${system.trim()}\n\n${WRITING_RULES}` : WRITING_RULES;
   const room = textRoom(promptChars - systemChars(system));
-  const title = ctx.title.trim() ? `Document title: ${ctx.title.trim()}\n\n` : '';
+  const slides = ctx.kind === 'slides';
+  const title = ctx.title.trim() ? `${slides ? 'Deck' : 'Document'} title: ${ctx.title.trim()}\n\n` : '';
   let ask: string;
   let maxNewTokens: number;
   let temperature = 0.3;
   switch (action) {
     case 'continue': {
+      if (slides) {
+        ask =
+          `${title}This slide so far, up to the person's cursor:\n<<<\n${tail(ctx.before, room)}\n>>>\n\n` +
+          `Write the next ${narrow ? 'one or two' : 'one to three'} bullet points for this slide, each on its own line starting with "- ". ` +
+          "Short phrases, not paragraphs. Same language. Don't repeat what's already there. Don't add a heading.";
+        maxNewTokens = narrow ? 60 : 120;
+        temperature = 0.6;
+        break;
+      }
       const unfinished = midSentence(ctx.before);
       ask =
         `${title}The document so far, up to the person's cursor:\n<<<\n${tail(ctx.before, room)}\n>>>\n\n` +
@@ -190,7 +202,10 @@ const SIGNOFF = /\n+(?:i hope|let me know|feel free|hope this|this (?:version|re
  * unfinished last sentence.
  */
 export function cleanOutput(raw: string, action: WriteAction, ctx: WriteContext, truncated: boolean): string {
-  let t = raw.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').replace(/\r\n?/g, '\n').trim();
+  let t = raw.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').replace(/\r\n?/g, '\n');
+  // A reply cut off just after a line break still ends with a whole line.
+  const endsLine = /\n[ \t]*$/.test(t);
+  t = t.trim();
   for (let i = 0; i < 2; i++) t = t.replace(PREAMBLE, '').trim();
   t = t.replace(SIGNOFF, '').trim();
   const fence = /^(`{3,}|~{3,})[\w-]*\n([\s\S]*?)\n\1\s*$/.exec(t);
@@ -209,9 +224,14 @@ export function cleanOutput(raw: string, action: WriteAction, ctx: WriteContext,
         break;
       }
     }
-    // End at a complete sentence when there is one; a fragment that finishes the person's own
-    // sentence may have none.
-    t = lastSentence(t) || (truncated ? '' : t);
+    if (ctx.kind === 'slides') {
+      // Bullet points are phrases, not sentences: keep every line, except an unfinished last one.
+      if (truncated && !endsLine) t = t.replace(/\n?[^\n]*$/, '').trim();
+    } else {
+      // End at a complete sentence when there is one; a fragment that finishes the person's own
+      // sentence may have none.
+      t = lastSentence(t) || (truncated ? '' : t);
+    }
   } else if (action === 'outline') {
     // Headings under the title: a top-level "# " becomes "## ".
     t = t.replace(/^# /gm, '## ');
@@ -256,6 +276,11 @@ export function loops(text: string): boolean {
  * rejected if either reading leaves a block open: stricter than Markdown, which can only reject a
  * reply, never let a broken one through.
  */
+/** Whether `text` ends inside a fenced code block, read either way an indented fence can go. */
+export function inCodeBlock(text: string): boolean {
+  return unclosedFence(text, true) || unclosedFence(text, false);
+}
+
 function unclosedFence(text: string, deepIsFence: boolean): boolean {
   let open: { char: string; len: number; quotes: number; nested: boolean } | null = null;
   for (const line of text.split('\n')) {
@@ -285,7 +310,7 @@ function unclosedFence(text: string, deepIsFence: boolean): boolean {
 
 /** Markdown structure every suggestion must keep: closed code fences and closed links. */
 export function markdownProblem(text: string): string | null {
-  if (unclosedFence(text, true) || unclosedFence(text, false)) return 'unclosed code block';
+  if (inCodeBlock(text)) return 'unclosed code block';
   if (/\[[^\]\n]*\]\([^)\n]*$/m.test(text) || /\[[^\]\n]*$/m.test(text.replace(/\[[ xX]\]/g, '')))
     return 'unclosed link';
   if (/<\/?(?:script|iframe|style|object|embed|form)\b/i.test(text)) return 'raw HTML';
@@ -304,6 +329,21 @@ export function checkOutput(text: string, action: WriteAction, ctx: WriteContext
 
   switch (action) {
     case 'continue': {
+      if (ctx.kind === 'slides') {
+        const lines = text.split('\n').filter((l) => l.trim());
+        if (!lines.length || lines.length > 4) return fail('wrong number of bullets');
+        if (lines.some((l) => !/^\s{0,3}[-*+]\s+\S/.test(l))) return fail('not bullet points');
+        // "- ---" or "- - -" is a rule, which would start a new slide; so is a bullet holding one.
+        const rule = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
+        // Checked as given and as they will be written ("* - -" becomes "- - -").
+        const written = lines.map((l) => l.replace(/^\s{0,3}[*+]\s/, '- '));
+        if ([...lines, ...written].some((l) => rule.test(l) || rule.test(l.replace(/^\s{0,3}[-*+]\s+/, '')))) return fail('a rule, not bullet points');
+        // A heading in a bullet ("- ## Next", "- > ## Next", "- - ## Next") can start a new slide
+        // too (Marp's headingDivider).
+        if (lines.some((l) => /^\s{0,3}[-*+]\s+(?:(?:>|[-*+]\s|\d{1,9}[.)]\s)\s*)*#{1,6}(?:\s|$)/.test(l))) return fail('a heading, not bullet points');
+        if (lines.some((l) => l.length > 160)) return fail('bullet too long');
+        return { ok: true, text: written.join('\n') };
+      }
       if (text.length < 15) return fail('too short');
       if (text.length > 1500) return fail('too long');
       if (headings.length) return fail('adds a heading');
@@ -353,7 +393,7 @@ function normalize(s: string): string {
 
 /** How a suggestion goes into the document. */
 export function joinContinuation(text: string, ctx: WriteContext): { text: string; inline: boolean } {
-  if (midSentence(ctx.before)) {
+  if (ctx.kind !== 'slides' && midSentence(ctx.before)) {
     const space = /\s$/.test(ctx.before) || /^[,.;:!?)]/.test(text) ? '' : ' ';
     return { text: space + text, inline: true };
   }

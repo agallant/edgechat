@@ -8,8 +8,11 @@ import { Markdown } from './Markdown';
 /** What the editor (formatted or raw) gives writing help: the text around the cursor, and a way in. */
 export interface WriteTarget<A> {
   context(): { ctx: Omit<WriteContext, 'title'>; anchor: A } | null;
-  /** Put a suggestion in as one undo step; false if the document changed since it was asked for. */
-  apply(anchor: A, text: string, inline: boolean): boolean;
+  /**
+   * Put a suggestion in as one undo step: true when it went in, false if the document changed
+   * since it was asked for, or a note saying why it couldn't go in.
+   */
+  apply(anchor: A, text: string, inline: boolean): boolean | string;
   /** Whether the document changed since `anchor` was taken. */
   changed(anchor: A): boolean;
 }
@@ -59,8 +62,9 @@ export function WriteHelp<A>({ target, title, version }: { target: WriteTarget<A
   );
 
   const accept = (p: Extract<Phase<A>, { kind: 'preview' }>) => {
-    if (!target.apply(p.anchor, p.text, p.inline)) {
-      setPhase({ kind: 'note', text: 'The document changed, so the suggestion was dropped. Ask again.' });
+    const applied = target.apply(p.anchor, p.text, p.inline);
+    if (applied !== true) {
+      setPhase({ kind: 'note', text: applied || 'The document changed, so the suggestion was dropped. Ask again.' });
       return;
     }
     setPhase({ kind: 'idle' });

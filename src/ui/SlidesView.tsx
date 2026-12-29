@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadBlob, downloadText, escapeHtml, fileName } from '../artifacts/export';
-import { countSlides } from '../artifacts/slides';
+import { countSlides, slideIndexAt } from '../artifacts/slides';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import type { RenderedDeck } from './artifacts/marp';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
 import { closeArtifact } from './nav';
+import { WriteHelp, type WriteTarget } from './WriteHelp';
+
+interface SlideAnchor {
+  value: string;
+  from: number;
+  to: number;
+  /** Where the slide ends. */
+  slideEnd: number;
+}
 
 type Marp = typeof import('./artifacts/marp');
+
+const WIDE = '(min-width: 900px)';
 
 const RENDER_DELAY = 250;
 
@@ -15,12 +26,72 @@ const RENDER_DELAY = 250;
 export function SlidesView({ id }: { id: string }) {
   const { doc, status, message, setMessage, version, latest, change, flush, deleteIt } = useArtifact(id);
   const [pane, setPane] = useState<'edit' | 'preview'>('edit');
+  // From this width the editor and the slides show side by side (see .slides-modes in styles.css).
+  const [wide, setWide] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(WIDE).matches);
+  useEffect(() => {
+    if (typeof matchMedia === 'undefined') return;
+    const mq = matchMedia(WIDE);
+    const on = () => setWide(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
   const [marp, setMarp] = useState<Marp | null>(null);
   const [deck, setDeck] = useState<RenderedDeck | null>(null);
   /** The deck being presented, rendered when Present was pressed, and the slide to start on. */
   const [presenting, setPresenting] = useState<{ deck: RenderedDeck; start: number } | null>(null);
   const preview = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLTextAreaElement>(null);
+
+  /**
+   * Writing help sees only the slide the cursor is on, as the renderer splits the deck, so it waits
+   * for the renderer; new bullets go on the next line.
+   */
+  const target: WriteTarget<SlideAnchor> = {
+    context: () => {
+      const t = text.current;
+      if (!t || !marp) return null;
+      const { value } = t;
+      let { selectionStart: s, selectionEnd: e } = t;
+      while (s < e && /\s/.test(value[s] ?? '')) s++;
+      while (e > s && /\s/.test(value[e - 1] ?? '')) e--;
+      const ranges = marp.renderedSlideRanges(value);
+      const [from, to] = ranges[slideIndexAt(value, s, ranges)] ?? [0, value.length];
+      // A selection across slides, or in the front matter, isn't one slide's text; nor is code, or part of it.
+      if (s < from || e > to || marp.touchesRenderedCode(value, s, e)) return null;
+      const selected = value.slice(s, e);
+      const heading = (s === 0 || value[s - 1] === '\n') && /^#{1,6}\s/.test(selected);
+      return {
+        ctx: {
+          kind: 'slides',
+          before: value.slice(Math.max(from, 0), Math.max(s, from)),
+          selected,
+          after: value.slice(e, to),
+          inline: !selected.includes('\n') && !heading,
+        },
+        anchor: { value, from: s, to: e, slideEnd: to },
+      };
+    },
+    apply: (anchor, insert, inline) => {
+      const t = text.current;
+      if (!t || t.value !== anchor.value) return false;
+      let { from, to } = anchor;
+      let put = insert;
+      if (from === to && !inline) {
+        // New bullets go where they leave the rest of the slide as it was.
+        const at = marp?.placeBullets(anchor.value, from, anchor.slideEnd, insert);
+        if (!at) return "There's no place on this slide for these bullets that keeps the rest of it as it is.";
+        [from, to, put] = [at.from, at.to, at.text];
+      }
+      t.focus();
+      t.setSelectionRange(from, to);
+      if (!document.execCommand('insertText', false, put)) {
+        t.setRangeText(put, from, to, 'end');
+        change({ content: t.value });
+      }
+      return true;
+    },
+    changed: (anchor) => text.current?.value !== anchor.value,
+  };
 
   useEffect(() => {
     import('./artifacts/marp').then(setMarp, () => setMessage("The slide renderer couldn't load. Your Markdown is safe; try reloading."));
@@ -167,6 +238,7 @@ export function SlidesView({ id }: { id: string }) {
             defaultValue={current().content}
             onInput={(e) => change({ content: e.currentTarget.value })}
           />
+          {(pane === 'edit' || wide) && !presenting && <WriteHelp target={target} title={current().title} version={version} />}
           <p class="hint slides-help">
             A line with <code>---</code> starts a new slide. <code>&lt;!-- _class: lead --&gt;</code> centers one, and other
             comments become speaker notes.
