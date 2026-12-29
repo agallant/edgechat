@@ -182,8 +182,9 @@ Steps, each one or more PRs:
    (done): the grid and the formula engine (Excel's precedence and errors, SUM to VLOOKUP) are
    EdgeChat's own, as is `.xlsx` reading and writing: SheetJS's npm release is years old with
    open advisories, Univer's `.xlsx` exchange needs its server, and HyperFormula is GPL or paid.
-   ~~Fill down and function-name suggestions~~ (done). Still to do: fill by example, several
-   sheets in a file, number formats. Model help comes last and is narrow: "explain this formula", and "write a formula
+   ~~Fill down, function-name suggestions and number formats~~ (done: formats per cell, kept
+   beside the CSV; `.xlsx` number formats next). Still to do: fill by example, several sheets in
+   a file. Model help comes last and is narrow: "explain this formula", and "write a formula
    from a description" shown with its result on sample rows.
 
 Collaboration here means the person working with the model. Several people editing together
