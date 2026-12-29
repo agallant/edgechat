@@ -69,6 +69,20 @@ const settle = () => new Promise((r) => setTimeout(r, 50));
 const titles = (m: NotesModule) => m.notes.value.map((n) => n.title).sort();
 const texts = (m: NotesModule) => m.notes.value.map((n) => n.text).sort();
 
+/** Let tab A index its notes with a search model, then check the stored note: this text, indexed. */
+async function indexedVersion(m: NotesModule, id: string, text: string): Promise<void> {
+  model.embed = (texts) => Promise.resolve(texts.map(() => [1, 0]));
+  try {
+    await m.indexPending();
+    await settle();
+    const stored = await (await import('../src/notes/store')).getNote(id);
+    expect(stored?.text).toBe(text);
+    expect(stored?.chunks.every((c) => c.vector)).toBe(true);
+  } finally {
+    model.embed = undefined;
+  }
+}
+
 describe('notes in two tabs', () => {
   it('shows a note saved, deleted or cleared in one tab in the other', async () => {
     await clearAll();
@@ -142,6 +156,8 @@ describe('notes in two tabs', () => {
     await settle();
     expect(a.notesError.value).toMatch(/Couldn't delete/);
     expect(texts(a)).toEqual(['Second version.']);
+    // Once indexing has run, the stored note is still the second version, now with its vectors.
+    await indexedVersion(a, note.id, 'Second version.');
   });
 
   it('shows another tab’s newer saves when a clear here fails', async () => {
@@ -160,6 +176,7 @@ describe('notes in two tabs', () => {
     await clearing;
     await settle();
     expect(texts(a)).toEqual(['Second version.', 'Untouched.']);
+    await indexedVersion(a, note.id, 'Second version.');
   });
 
   it('never indexes an older revision over a later one another tab stored', async () => {
