@@ -20,7 +20,7 @@ import {
 } from '../notebook/python';
 import { packagesStatus, pypiPackages } from '../notebook/packages';
 import { canSuggest, roughDefs } from '../notebook/assist';
-import { cancelCodeSuggestion, suggestCode } from '../notebook/code-help';
+import { cancelCodeSuggestion, explainError, suggestCode } from '../notebook/code-help';
 import { paramsB } from '../llm/catalog';
 import { engine, generating, loadedModel } from '../llm/engine';
 import { ArtifactBar } from './artifacts/ArtifactBar';
@@ -40,9 +40,11 @@ function fencedPython(code: string): string {
 }
 
 type CodeHelp =
-  | { id: string; kind: 'working' }
+  | { id: string; kind: 'working'; what?: string }
   | { id: string; kind: 'preview'; code: string; from: string; others: string }
-  | { id: string; kind: 'note'; text: string };
+  | { id: string; kind: 'note'; text: string }
+  /** Why the cell failed, in the model's words, for the code `from`. */
+  | { id: string; kind: 'explain'; text: string; from: string; error: string };
 
 const OK_KEY = 'edgechat:python-ok';
 
@@ -299,6 +301,35 @@ export function NotebookView({ id }: { id: string }) {
       setHelp((h) => (h?.id === id && h.kind === 'working' ? { id, kind: 'note', text: err instanceof Error ? err.message : 'The model stopped unexpectedly.' } : h));
     }
   };
+  /** Notebook help for a cell that failed: the model says why, in a few sentences. */
+  const askWhy = async (id: string) => {
+    const cells = current.current?.cells ?? [];
+    const cell = cells.find((c) => c.id === id);
+    const error = cell?.result?.error;
+    if (!cell || !error) return;
+    const token = ++helpSeq.current;
+    const mine = () => helpSeq.current === token;
+    setHelp({ id, kind: 'working', what: 'Looking at the error…' });
+    try {
+      const defined = await definedBy(cells.filter((c) => c.id !== id));
+      if (!mine()) return;
+      const r = await explainError({ cell: cell.code, error, defined });
+      if (!mine()) return;
+      setHelp((h) => {
+        if (h?.id !== id || h.kind !== 'working') return h;
+        if (r.kind === 'cancelled') return null;
+        if (r.kind === 'busy') return { id, kind: 'note', text: 'The model is answering in the chat. Try again when it’s done.' };
+        if (r.kind === 'none') return { id, kind: 'note', text: `No explanation this time${r.reason ? ` (${r.reason})` : ''}. Try again.` };
+        // A run meanwhile replaced the error, even with the code unchanged: this explains the old one.
+        const now = current.current?.cells.find((c) => c.id === id)?.result?.error;
+        if (now !== error) return { id, kind: 'note', text: 'The cell ran again while the model was looking. Ask again.' };
+        return { id, kind: 'explain', text: r.text, from: cell.code, error };
+      });
+    } catch (err) {
+      if (!mine()) return;
+      setHelp((h) => (h?.id === id && h.kind === 'working' ? { id, kind: 'note', text: err instanceof Error ? err.message : 'The model stopped unexpectedly.' } : h));
+    }
+  };
   /** The other cells' code, to tell whether the names they define may have changed. */
   const otherCode = (id: string) => JSON.stringify((current.current?.cells ?? []).filter((c) => c.id !== id).map((c) => c.code));
   /** The names the other cells define: Python's own reading when it's running, else a close guess. */
@@ -492,19 +523,38 @@ export function NotebookView({ id }: { id: string }) {
               />
               {help?.id === c.id && (
                 <div
-                  class={`write-help-panel cell-help${help.kind === 'preview' ? ' preview' : ''}`}
-                  role={help.kind === 'preview' ? 'region' : 'status'}
-                  aria-label={help.kind === 'preview' ? 'Suggested code' : undefined}
+                  class={`write-help-panel cell-help${help.kind === 'preview' || help.kind === 'explain' ? ' preview' : ''}`}
+                  role={help.kind === 'preview' || help.kind === 'explain' ? 'region' : 'status'}
+                  aria-label={help.kind === 'preview' ? 'Suggested code' : help.kind === 'explain' ? 'Why the cell failed' : undefined}
                 >
                   {help.kind === 'working' && (
                     <>
-                      <span>Writing code…</span>
+                      <span>{help.what ?? 'Writing code…'}</span>
                       <button type="button" class="btn small" onClick={stopHelp}>
                         Stop
                       </button>
                     </>
                   )}
                   {help.kind === 'note' && <span class="hint">{help.text}</span>}
+                  {help.kind === 'explain' && (
+                    <>
+                      <p class="write-help-label">
+                        {help.from !== c.code
+                          ? 'Why it failed (the cell has changed since)'
+                          : help.error !== c.result?.error
+                            ? 'Why it failed (the cell has run again since)'
+                            : 'Why it failed'}
+                      </p>
+                      <div class="write-help-text md">
+                        <Markdown text={help.text} />
+                      </div>
+                      <div class="row">
+                        <button type="button" class="btn small" onClick={() => setHelp(null)}>
+                          Dismiss
+                        </button>
+                      </div>
+                    </>
+                  )}
                   {help.kind === 'preview' && (
                     <>
                       <p class="write-help-label">Suggested code: check it, then run the cell</p>
@@ -527,6 +577,17 @@ export function NotebookView({ id }: { id: string }) {
                 </div>
               )}
               <CellOutput result={c.result} blocked={blocked[c.id]} stale={isStale(c)} />
+              {canHelp && c.result?.error && !blocked[c.id] && !isStale(c) && (help?.id !== c.id || help.kind === 'note') && (
+                <button
+                  type="button"
+                  class="btn small explain-error"
+                  disabled={help?.kind === 'working' || generating.value}
+                  onClick={() => void askWhy(c.id)}
+                  aria-label={`Explain the error in cell ${i + 1}`}
+                >
+                  <SparkIcon /> Explain
+                </button>
+              )}
               <button type="button" class="link-btn add-cell" onClick={() => addCell(i)}>
                 <PlusIcon size={14} /> Cell
               </button>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canSuggest, checkCode, cleanCode, codeRequest, mergeWithCell, roughDefs } from '../src/notebook/assist';
+import { canSuggest, checkCode, cleanCode, cleanExplanation, codeRequest, EXPLAIN_RULES, explainRequest, mergeWithCell, roughDefs } from '../src/notebook/assist';
 import { renderSystemPrompt, DEFAULT_SYSTEM_PROMPT } from '../src/chat/system-prompt';
 
 describe('notebook help', () => {
@@ -91,5 +91,59 @@ describe('notebook help', () => {
     const env = { task: 'notebook' as const, tools: {} as never, date: new Date(2026, 0, 1) };
     expect(renderSystemPrompt('{task}', env)).toMatch(/Python in a notebook/);
     expect(renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env)).not.toMatch(/Wikipedia/);
+  });
+
+  it('asks why a cell failed, with its error cut from the start to fit', () => {
+    const error = `Traceback (most recent call last):\n${'  File "<cell>", line 1\n'.repeat(200)}NameError: name 'totl' is not defined`;
+    const req = explainRequest({ cell: 'print(totl)', error, defined: ['total'] }, 2000, 'Be accurate.')!;
+    expect(req.turns[0]!.content).toMatch(/^Be accurate\.\n\nExplain in plain words/);
+    const ask = req.turns[1]!.content;
+    expect(ask).toContain('Names other cells define: total.');
+    expect(ask).toContain('print(totl)');
+    expect(ask).toContain("NameError: name 'totl' is not defined");
+    expect(ask).toContain('<<<\n…');
+    expect(ask.length).toBeLessThan(2000);
+    // A cell too long to show whole isn't explained.
+    expect(explainRequest({ cell: 'x = 1\n'.repeat(1000), error: 'E', defined: [] }, 2000)).toBeNull();
+  });
+
+  it('leaves room for the error, and fits the names in what is left', () => {
+    const error = 'ZeroDivisionError: division by zero';
+    const head = EXPLAIN_RULES.length + 400;
+    // A cell that would leave no room for the error isn't explained.
+    expect(explainRequest({ cell: 'x'.repeat(4008 - head), error, defined: [] }, 4008)).toBeNull();
+    const fits = explainRequest({ cell: 'x'.repeat(4008 - head - error.length), error, defined: [] }, 4008)!;
+    expect(fits.turns[1]!.content).toContain(error);
+    // Long names are cut to fit; the error stays whole.
+    const defined = Array.from({ length: 40 }, (_, i) => `name_${i}_${'y'.repeat(100)}`);
+    const req = explainRequest({ cell: '1/0', error, defined }, 4008)!;
+    const ask = req.turns[1]!.content;
+    expect(ask).toContain(error);
+    expect(ask).toContain('name_0_');
+    expect(ask).not.toContain('name_39_');
+    expect(req.turns[0]!.content.length + ask.length).toBeLessThan(4008 - 200);
+    // A name too long to fit is skipped, and a short one after it still goes in.
+    const skip = explainRequest({ cell: '1/0', error, defined: ['z'.repeat(700), 'total'] }, 4008)!;
+    expect(skip.turns[1]!.content).toContain('Names other cells define: total.');
+  });
+
+  it('keeps an explanation, without reasoning, a preamble or chat-template text', () => {
+    expect(cleanExplanation('<think>hmm</think>\nSure! `totl` is a typo for `total`.')).toBe('`totl` is a typo for `total`.');
+    expect(cleanExplanation('  The list has 3 items, so index 5 is past its end.  ')).toBe('The list has 3 items, so index 5 is past its end.');
+    expect(cleanExplanation('<|im_start|>assistant')).toBe('');
+    expect(cleanExplanation('<think>still thinking')).toBe('');
+    // Reasoning after a preamble goes too, and a word that only starts like one stays.
+    expect(cleanExplanation('Sure!\n<think>check</think>\nIt divides by zero.')).toBe('It divides by zero.');
+    expect(cleanExplanation('Sure, here’s why: `total` is undefined.')).toBe('`total` is undefined.');
+    expect(cleanExplanation('Surely `total` is undefined. Define it first.')).toBe('Surely `total` is undefined. Define it first.');
+    expect(cleanExplanation('Sure, `total` is undefined.')).toBe('Sure, `total` is undefined.');
+    // At most three sentences; a dot in code isn't a sentence's end.
+    expect(cleanExplanation('One. Two `a.b` here. Three! Four? Five.')).toBe('One. Two `a.b` here. Three!');
+    const abbr = 'The name is undefined. The class belongs to collections. Import the class, e.g. Counter, before using it.';
+    expect(cleanExplanation(abbr)).toBe(abbr);
+    expect(cleanExplanation('The cell failed. x is undefined. y uses x. z uses y.')).toBe('The cell failed. x is undefined. y uses x.');
+    const long = cleanExplanation('word '.repeat(400));
+    expect(long.length).toBeLessThanOrEqual(1201);
+    expect(long.endsWith('word…')).toBe(true);
   });
 });

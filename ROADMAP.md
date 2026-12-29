@@ -174,7 +174,8 @@ Steps, each one or more PRs:
    measuring memory on an iPhone with a model loaded.
 5. **Notebook help**: ~~write a cell's code from its comment~~ (done: **Write**, with the loaded
    model; a suggestion must define no name another cell defines, and must parse when Python is
-   running; it runs only when the person presses Run). Next: explain an error, and check that it uses only names that exist.
+   running; it runs only when the person presses Run). ~~Explain an error~~ (done: **Explain** on a
+   cell that failed). Next: check that a suggestion uses only names that exist.
 6. **Import**: ~~marimo `.py` (read with Python's own `ast`) and `.ipynb`~~ (done: Open a file
    on the Artifacts screen), Markdown and Marp files.
 7. **Spreadsheets**, starting without the model. ~~A grid with formulas, `.xlsx` and `.csv`~~
