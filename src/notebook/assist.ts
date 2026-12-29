@@ -66,6 +66,52 @@ export function codeRequest(ctx: NotebookContext, promptChars: number, system = 
   };
 }
 
+/** What explaining a cell's error needs: the cell, its error, and the names other cells define. */
+export interface ErrorContext {
+  cell: string;
+  error: string;
+  defined: string[];
+}
+
+export const EXPLAIN_RULES =
+  'Explain in plain words, in at most three short sentences, why this Python cell failed and how to fix it. ' +
+  "Name the line or the name involved. Don't rewrite the whole cell; a short snippet in backticks is fine. " +
+  'In this notebook each name is defined in one cell only, and names starting with _ stay in their cell.';
+
+/**
+ * The request to explain a cell's error, or null when the cell doesn't fit. The error is cut from
+ * its start, since a traceback's last lines say what went wrong.
+ */
+export function explainRequest(ctx: ErrorContext, promptChars: number, system = ''): CodeRequest | null {
+  const head = system.trim() ? `${system.trim()}\n\n${EXPLAIN_RULES}` : EXPLAIN_RULES;
+  const room = Math.max(200, promptChars - head.length - 400);
+  const cell = ctx.cell.trim();
+  if (cell.length > room) return null;
+  const left = Math.min(1500, room - cell.length);
+  const full = ctx.error.trim();
+  const error = full.length > left ? `…${full.slice(full.length - left + 1)}` : full;
+  const names = ctx.defined.length ? `Names other cells define: ${ctx.defined.slice(0, 40).join(', ')}.\n\n` : '';
+  return {
+    turns: [
+      { role: 'system', content: head },
+      { role: 'user', content: `${names}This cell:\n<<<\n${cell}\n>>>\n\nfailed with:\n<<<\n${error}\n>>>\n\nWhy, and how do I fix it?` },
+    ],
+    maxNewTokens: 200,
+    temperature: 0.2,
+  };
+}
+
+/** A reply as an explanation to show: reasoning and a preamble taken off, or '' if it isn't one. */
+export function cleanExplanation(raw: string): string {
+  const t = raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/^\s*<think>[\s\S]*?(?:<\/think>|$)/, '')
+    .trim()
+    .replace(/^(?:sure|certainly|of course)[^\n]*?[.!:]\s+/i, '');
+  if (!t || LEAK.test(t)) return '';
+  return t.length > 1200 ? `${t.slice(0, 1200).replace(/\s+\S*$/, '')}…` : t;
+}
+
 const LEAK = /<\|[a-z_]+\|>|<\/?s>|\[\/?INST\]|^(?:assistant|user|system)\s*:/im;
 
 /** Reasoning, a preamble, Markdown fences or a sign-off taken off a reply, leaving the code. */

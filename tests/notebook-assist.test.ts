@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canSuggest, checkCode, cleanCode, codeRequest, mergeWithCell, roughDefs } from '../src/notebook/assist';
+import { canSuggest, checkCode, cleanCode, cleanExplanation, codeRequest, explainRequest, mergeWithCell, roughDefs } from '../src/notebook/assist';
 import { renderSystemPrompt, DEFAULT_SYSTEM_PROMPT } from '../src/chat/system-prompt';
 
 describe('notebook help', () => {
@@ -91,5 +91,29 @@ describe('notebook help', () => {
     const env = { task: 'notebook' as const, tools: {} as never, date: new Date(2026, 0, 1) };
     expect(renderSystemPrompt('{task}', env)).toMatch(/Python in a notebook/);
     expect(renderSystemPrompt(DEFAULT_SYSTEM_PROMPT, env)).not.toMatch(/Wikipedia/);
+  });
+
+  it('asks why a cell failed, with its error cut from the start to fit', () => {
+    const error = `Traceback (most recent call last):\n${'  File "<cell>", line 1\n'.repeat(200)}NameError: name 'totl' is not defined`;
+    const req = explainRequest({ cell: 'print(totl)', error, defined: ['total'] }, 2000, 'Be accurate.')!;
+    expect(req.turns[0]!.content).toMatch(/^Be accurate\.\n\nExplain in plain words/);
+    const ask = req.turns[1]!.content;
+    expect(ask).toContain('Names other cells define: total.');
+    expect(ask).toContain('print(totl)');
+    expect(ask).toContain("NameError: name 'totl' is not defined");
+    expect(ask).toContain('<<<\n…');
+    expect(ask.length).toBeLessThan(2000);
+    // A cell too long to show whole isn't explained.
+    expect(explainRequest({ cell: 'x = 1\n'.repeat(1000), error: 'E', defined: [] }, 2000)).toBeNull();
+  });
+
+  it('keeps an explanation, without reasoning, a preamble or chat-template text', () => {
+    expect(cleanExplanation('<think>hmm</think>\nSure! `totl` is a typo for `total`.')).toBe('`totl` is a typo for `total`.');
+    expect(cleanExplanation('  The list has 3 items, so index 5 is past its end.  ')).toBe('The list has 3 items, so index 5 is past its end.');
+    expect(cleanExplanation('<|im_start|>assistant')).toBe('');
+    expect(cleanExplanation('<think>still thinking')).toBe('');
+    const long = cleanExplanation('word '.repeat(400));
+    expect(long.length).toBeLessThanOrEqual(1201);
+    expect(long.endsWith('word…')).toBe(true);
   });
 });

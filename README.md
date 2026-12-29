@@ -108,7 +108,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   (jsDelivr) the first time, then keeps it on the device for offline use. They follow
   [marimo](https://marimo.io)'s rules: each name is defined in one cell, and running a cell runs
   the cells that use its names too, in order. Shift+Enter runs a cell; Stop restarts Python.
-  An output whose cell was edited after it ran is marked until the cell runs again.
+  An output whose cell was edited after it ran is marked until the cell runs again (or is edited
+  back to the code that ran); outputs saved before this was added aren’t marked.
   Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF.
   The `.py` starts with a [PEP 723](https://peps.python.org/pep-0723/) header naming marimo and
   the packages its cells import, so `uv run notebook.py` or `marimo edit --sandbox notebook.py`
@@ -118,7 +119,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   With a model of 1B parameters or more loaded, **Write** on a cell turns a comment such as
   `# squares of 1..n` into code. It's a preview you accept, checked with Python's own parser
   when Python is running, and it never redefines a name another cell owns. Nothing runs until
-  you run the cell.
+  you run the cell. On a cell that failed, **Explain** asks the model why, in a few sentences
+  (once the error is from the code the cell has now).
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
   continues your text from the cursor or drafts an outline from the title. With 1B or more, it
   also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in
