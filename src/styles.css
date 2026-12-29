@@ -2542,6 +2542,17 @@ a {
   white-space: nowrap;
 }
 
+.sheet-format {
+  min-height: 44px;
+  max-width: 7.5rem;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
 .sheet-functions {
   display: flex;
   gap: 6px;

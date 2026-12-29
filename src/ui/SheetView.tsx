@@ -3,6 +3,7 @@ import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../arti
 import { acceptFunction, fillDown, suggestFunctions } from '../sheets/fill';
 import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
 import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, parseCsv, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
+import { FORMAT_CHOICES, formatNumberAs, withFormat, withFormats, type Formats } from '../sheets/numfmt';
 import { fromXlsx, toXlsx, valuesGrid } from '../sheets/xlsx';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
@@ -18,6 +19,11 @@ function sized(g: Grid): Grid {
   return padGrid(g, Math.max(30, t.length + SPARE_ROWS), Math.max(8, (t[0]?.length ?? 0) + SPARE_COLS));
 }
 
+/** What a cell shows: its value, through the cell's number format when it has one. */
+function shown(v: Value, code: string | undefined): string {
+  return (typeof v === 'number' && formatNumberAs(v, code)) || display(v);
+}
+
 const kindOf = (v: Value) => (v instanceof CellError ? 'err' : typeof v === 'number' ? 'num' : typeof v === 'boolean' ? 'bool' : '');
 
 /**
@@ -28,6 +34,7 @@ const kindOf = (v: Value) => (v instanceof CellError ? 'err' : typeof v === 'num
 export function SheetView({ id }: { id: string }) {
   const { doc, status, message, setMessage, latest, change, flush, deleteIt, beforeFlush } = useArtifact(id);
   const [grid, setGrid] = useState<Grid | null>(null);
+  const [formats, setFormats] = useState<Formats | undefined>(undefined);
   const [at, setAt] = useState({ c: 0, r: 0 });
   /** The text in the edit bar while editing, or null when not editing. */
   const [draft, setDraft] = useState<string | null>(null);
@@ -41,7 +48,10 @@ export function SheetView({ id }: { id: string }) {
   const ending = useRef(false);
 
   useEffect(() => {
-    if (doc && !grid) setGrid(sized(parseCsv(doc.content)));
+    if (doc && !grid) {
+      setGrid(sized(parseCsv(doc.content)));
+      setFormats(doc.formats);
+    }
   }, [doc?.id]);
 
   const values = useMemo(() => (grid ? evaluateGrid(grid) : []), [grid]);
@@ -115,11 +125,26 @@ export function SheetView({ id }: { id: string }) {
     ending.current = false;
   };
 
-  /** Fill the empty cells below the picked one: formulas moved, number series continued. */
+  const pickedRef = refName(at.c, at.r);
+  const setFormat = (code: string) => {
+    const next = withFormat(formats, pickedRef, code);
+    setFormats(next);
+    change({ formats: next });
+  };
+  /** Fill the empty cells below the picked one: formulas moved, number series continued, the number format copied. */
   const fill = () => {
     const { grid: next, count } = fillDown(grid, at.c, at.r);
-    if (count) update(next);
-    else setMessage(raw.trim() ? 'Nothing to fill: the cell below isn’t empty.' : 'Pick a cell with something in it to fill down from.');
+    if (count) {
+      // The filled cells take the picked cell's format, Auto included, so one set to 0% before shows the copy as it is.
+      const code = formats?.[pickedRef] ?? '';
+      const refs = Array.from({ length: count }, (_, i) => refName(at.c, at.r + 1 + i));
+      if (code || refs.some((ref) => formats?.[ref])) {
+        const f = withFormats(formats, refs, code);
+        setFormats(f);
+        change({ formats: f });
+      }
+      update(next);
+    } else setMessage(raw.trim() ? 'Nothing to fill: the cell below isn’t empty.' : 'Pick a cell with something in it to fill down from.');
   };
   const functions = draft === null ? [] : suggestFunctions(draft);
   const pickFunction = (name: string) => {
@@ -150,7 +175,7 @@ export function SheetView({ id }: { id: string }) {
       return;
     }
     if (kind === 'csv') return downloadText(fileName(a.title, 'csv'), toCsv(valuesGrid(grid)), 'text/csv;charset=utf-8');
-    const body = tableHtml(a.title, grid);
+    const body = tableHtml(a.title, grid, formats);
     if (kind === 'html') return downloadText(fileName(a.title, 'html'), htmlPage(a.title, body), 'text/html;charset=utf-8');
     printHtml(a.title, body);
   };
@@ -251,6 +276,18 @@ export function SheetView({ id }: { id: string }) {
         >
           Fill ↓
         </button>
+        <label class="sr-only" for="sheet-format">
+          Number format for {pickedRef}
+        </label>
+        <select id="sheet-format" class="sheet-format" value={formats?.[pickedRef] ?? ''} onChange={(e) => setFormat(e.currentTarget.value)}>
+          {FORMAT_CHOICES.map((f) => (
+            <option key={f.code} value={f.code}>
+              {f.label}
+            </option>
+          ))}
+          {/* A format from elsewhere (an imported file) that isn't one of the choices still shows. */}
+          {formats?.[pickedRef] && !FORMAT_CHOICES.some((f) => f.code === formats[pickedRef]) && <option value={formats[pickedRef]}>{formats[pickedRef]}</option>}
+        </select>
       </div>
       {functions.length ? (
         <div class="sheet-functions" role="group" aria-label="Functions (Tab picks the first)">
@@ -272,7 +309,7 @@ export function SheetView({ id }: { id: string }) {
         </div>
       ) : (
         <p class="sheet-value hint" aria-live="polite">
-          {raw.startsWith('=') && draft === null ? `= ${display(v)}` : ' '}
+          {raw.startsWith('=') && draft === null ? `= ${shown(v, formats?.[pickedRef])}` : ' '}
         </p>
       )}
       <div class="page-body sheet-body">
@@ -335,7 +372,7 @@ export function SheetView({ id }: { id: string }) {
                         // An edit in progress is saved as the bar loses focus to the cell.
                         onClick={() => (picked ? startEdit() : setAt({ c, r }))}
                       >
-                        {display(val)}
+                        {shown(val, formats?.[refName(c, r)])}
                       </td>
                     );
                   })}
@@ -355,13 +392,13 @@ export function SheetView({ id }: { id: string }) {
 }
 
 /** The sheet's values as an HTML table, for the web page and print exports. */
-function tableHtml(title: string, grid: Grid): string {
+function tableHtml(title: string, grid: Grid, formats?: Formats): string {
   const g = trimGrid(grid);
   const values = evaluateGrid(g);
   const rows = values
     .map(
-      (row) =>
-        `<tr>${row.map((v) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(display(v))}</td>`).join('')}</tr>`,
+      (row, r) =>
+        `<tr>${row.map((v, c) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(shown(v, formats?.[refName(c, r)]))}</td>`).join('')}</tr>`,
     )
     .join('\n');
   return `<h1>${escapeHtml(title)}</h1>\n<table>\n${rows}\n</table>`;
