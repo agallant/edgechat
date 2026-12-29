@@ -360,8 +360,10 @@ describe('notes in two tabs', () => {
       await settle();
       saveDone();
       await settle();
+      await a.indexPending();
       expect(texts(a)).toEqual(['Only here.']);
       expect((await a.exportNotes())?.map((n) => n.id)).toEqual([note.id]);
+      expect((await (await import('../src/notes/store')).getNote(note.id))?.text).toBe('Only here.');
     } finally {
       model.embed = undefined;
       ga.saveWait = undefined;
@@ -403,6 +405,56 @@ describe('notes in two tabs', () => {
       expect(titles(a)).toEqual(['New']);
       // Another tab deletes it before A hears; then A's embedding finishes.
       const store = await import('../src/notes/store');
+      await store.deleteNote(note.id);
+      finish();
+      await settle();
+      expect(await store.getNote(note.id)).toBeUndefined();
+    } finally {
+      model.embed = undefined;
+    }
+  });
+
+  it('doesn’t write back over a later stored revision when an older delete is heard late', async () => {
+    await clearAll();
+    const [b] = await tab();
+    const note = b.addNote('Draft', 'First version.')!;
+    await settle();
+    const rev2 = { id: note.id, title: 'Draft', text: 'Second version.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 };
+    await b.importNotes([rev2]);
+    await settle();
+    // A third tab stores revision 3 that tab B hasn't heard of; then B hears of an old delete of
+    // revision 1.
+    const store = await import('../src/notes/store');
+    await store.saveNote({ ...(await store.getNote(note.id))!, text: 'Third version.', updatedAt: note.updatedAt + 2 });
+    const channel = new BroadcastChannel('edgechat-notes');
+    channel.postMessage({ type: 'removed', id: note.id, updatedAt: note.updatedAt });
+    channel.close();
+    await settle();
+    expect((await store.getNote(note.id))?.text).toBe('Third version.');
+    expect(texts(b)).toEqual(['Third version.']);
+  });
+
+  it('records a later stored copy it adopts while indexing as stored', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    // The note's save here fails, so this tab hasn't seen it stored.
+    ga.refuseSaves = true;
+    const note = a.addNote('Draft', 'First version.')!;
+    await settle();
+    ga.refuseSaves = false;
+    let finish = () => {};
+    model.embed = (texts) => new Promise((r) => (finish = () => r(texts.map(() => [1, 0]))));
+    try {
+      void a.indexPending();
+      await settle();
+      // Another tab stores a later, unindexed revision; A's index write adopts it.
+      const store = await import('../src/notes/store');
+      await store.saveNote({ ...note, text: 'Second version.', updatedAt: note.updatedAt + 1 });
+      finish();
+      await settle();
+      expect(texts(a)).toEqual(['Second version.']);
+      // A is now embedding the adopted copy. It's deleted before A hears; indexing it mustn't
+      // bring it back.
       await store.deleteNote(note.id);
       finish();
       await settle();

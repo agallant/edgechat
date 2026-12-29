@@ -86,15 +86,15 @@ async function receive(m: NotesMessage): Promise<void> {
     // a failed delete's recovery) doesn't bring those notes back. Saves read after it still show.
     if (m.type === 'removed') {
       deletedAt.set(m.id, ++tick);
+      storedIds.delete(m.id);
       // A later revision here than the one deleted (saved here, or by a third tab, after the
-      // delete) stays: a newer edit wins over an older delete. It's saved again, in case the
-      // delete landed after it in storage.
+      // delete) stays: a newer edit wins over an older delete. It's written again in case the
+      // delete landed after it in storage, unless storage holds a later one still, which is shown.
       const here = notes.value.find((n) => n.id === m.id);
       if (here && m.updatedAt !== undefined && here.updatedAt > m.updatedAt) {
-        void put(here).catch(() => undefined);
+        void putIndexed(here);
         return;
       }
-      storedIds.delete(m.id);
       if (loading) removedWhileLoading.add(m.id);
       notes.value = notes.value.filter((n) => n.id !== m.id);
     } else if (m.type === 'cleared') {
@@ -316,8 +316,10 @@ async function putIndexed(note: Note): Promise<void> {
   replace(note);
   try {
     const r = await saveIndexed(note, storedIds.has(note.id));
-    if (r.kind === 'newer') replace(r.note);
-    else if (r.kind === 'gone') {
+    if (r.kind === 'newer') {
+      storedIds.add(note.id);
+      replace(r.note);
+    } else if (r.kind === 'gone') {
       storedIds.delete(note.id);
       replace(null);
     } else {
