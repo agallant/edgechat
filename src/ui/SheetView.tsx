@@ -3,7 +3,7 @@ import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../arti
 import { acceptFunction, fillDown, suggestFunctions } from '../sheets/fill';
 import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
 import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, parseCsv, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
-import { FORMAT_CHOICES, formatNumberAs, withFormat, type Formats } from '../sheets/numfmt';
+import { FORMAT_CHOICES, formatNumberAs, withFormat, withFormats, type Formats } from '../sheets/numfmt';
 import { fromXlsx, toXlsx, valuesGrid } from '../sheets/xlsx';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
@@ -135,10 +135,11 @@ export function SheetView({ id }: { id: string }) {
   const fill = () => {
     const { grid: next, count } = fillDown(grid, at.c, at.r);
     if (count) {
-      const code = formats?.[pickedRef];
-      if (code) {
-        let f: Formats | undefined = formats;
-        for (let r = at.r + 1; r <= at.r + count; r++) f = withFormat(f, refName(at.c, r), code);
+      // The filled cells take the picked cell's format, Auto included, so one set to 0% before shows the copy as it is.
+      const code = formats?.[pickedRef] ?? '';
+      const refs = Array.from({ length: count }, (_, i) => refName(at.c, at.r + 1 + i));
+      if (code || refs.some((ref) => formats?.[ref])) {
+        const f = withFormats(formats, refs, code);
         setFormats(f);
         change({ formats: f });
       }

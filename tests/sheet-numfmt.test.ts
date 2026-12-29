@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { cleanFormats, FORMAT_CHOICES, formatNumberAs, parseFormat, withFormat } from '../src/sheets/numfmt';
+import { cleanFormats, FORMAT_CHOICES, formatNumberAs, parseFormat, withFormat, withFormats } from '../src/sheets/numfmt';
 import { createDoc, duplicate } from '../src/artifacts/artifacts';
 import { getArtifact, parseArtifacts, toExport, newDoc } from '../src/artifacts/store';
 
@@ -20,6 +20,12 @@ describe('sheet number formats', () => {
     // Rounded to nothing, a negative shows no sign.
     expect(formatNumberAs(-0.001, '0.00')).toBe('0.00');
     expect(formatNumberAs(Infinity, '0')).toBeNull();
+    // A finite number scaled past a double shows as it would without a format, not as ∞.
+    expect(formatNumberAs(1e307, '0.00%')).toBeNull();
+    expect(formatNumberAs(1e307, '#,##0.00')).toBeNull();
+    // A whole number with nothing to round keeps every digit.
+    expect(formatNumberAs(1234567890123456, '0')).toBe('1234567890123456');
+    expect(formatNumberAs(1234567890123456, '#,##0')).toBe('1,234,567,890,123,456');
   });
 
   it('reads the ways Excel writes a currency symbol, and nothing it doesn’t understand', () => {
@@ -37,6 +43,17 @@ describe('sheet number formats', () => {
     expect(cleanFormats(['0'])).toBeUndefined();
     expect(withFormat(undefined, 'A1', '0%')).toEqual({ A1: '0%' });
     expect(withFormat({ A1: '0%' }, 'A1', '')).toBeUndefined();
+    // A01 is A1, so the grid finds it.
+    expect(cleanFormats({ A01: '0%', $b$0002: '0' })).toEqual({ A1: '0%', B2: '0' });
+    // Off the sheet isn't a cell.
+    expect(cleanFormats({ BA1: '0', A1001: '0' })).toBeUndefined();
+    // As many as the sheet has cells come back whole.
+    const many: Record<string, string> = {};
+    for (let r = 1; r <= 1000; r++) for (const c of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U']) many[`${c}${r}`] = '0';
+    expect(Object.keys(cleanFormats(many)!)).toHaveLength(21_000);
+    // Several cells set or cleared in one copy.
+    expect(withFormats({ A1: '0%', A2: '0%', B1: '0' }, ['A1', 'A2', 'A3'], '#,##0')).toEqual({ A1: '#,##0', A2: '#,##0', A3: '#,##0', B1: '0' });
+    expect(withFormats({ A2: '0%', B1: '0' }, ['A2', 'A3'], '')).toEqual({ B1: '0' });
   });
 
   it('goes into a backup with its sheet and comes back checked', () => {
