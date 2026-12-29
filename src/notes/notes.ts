@@ -62,6 +62,13 @@ function announce(m: NotesMessage): void {
 
 const byNewest = (a: Note, b: Note) => b.updatedAt - a.updatedAt;
 
+/** The later revision of a note; at the same revision, the one already indexed. */
+function fresher(a: Note | undefined, b: Note | undefined): Note | undefined {
+  if (!a || !b) return a ?? b;
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt ? a : b;
+  return indexed(b) && !indexed(a) ? b : a;
+}
+
 /**
  * Another tab saved, deleted or cleared notes: show the stored state here too. A note edited here
  * more recently, or one this tab has already indexed at the same revision, is kept.
@@ -181,7 +188,8 @@ export function addNote(title: string, text: string): Note | null {
 
 export async function removeNote(id: string): Promise<void> {
   const before = notes.value;
-  deletedAt.set(id, ++tick);
+  const mine = ++tick;
+  deletedAt.set(id, mine);
   if (loading) removedWhileLoading.add(id);
   notes.value = notes.value.filter((n) => n.id !== id);
   try {
@@ -189,17 +197,22 @@ export async function removeNote(id: string): Promise<void> {
     notesError.value = null;
     announce({ type: 'removed', id });
   } catch {
-    // Still stored: put it back rather than have it reappear after a reload.
-    const kept = before.find((n) => n.id === id);
-    if (kept && !notes.value.some((n) => n.id === id)) notes.value = [kept, ...notes.value].sort((a, b) => b.updatedAt - a.updatedAt);
     removedWhileLoading.delete(id);
     notesError.value = "Couldn't delete that note on this device. Try again.";
+    // Still stored: put it back rather than have it reappear after a reload. Another tab may
+    // have saved it while the delete ran (a save this tab's delete kept from showing), so the
+    // stored copy is read again, and the later revision of the two comes back.
+    const stored = await getNote(id).catch(() => undefined);
+    const back = fresher(before.find((n) => n.id === id), stored);
+    // Unless it was deleted or cleared again here meanwhile, or saved here since.
+    if (back && !goneSince(id, mine) && !notes.value.some((n) => n.id === id)) notes.value = [back, ...notes.value].sort(byNewest);
   }
 }
 
 export async function removeAllNotes(): Promise<void> {
   const before = notes.value;
-  clearedAt = ++tick;
+  const mine = ++tick;
+  clearedAt = mine;
   if (loading) clearedWhileLoading = true;
   notes.value = [];
   try {
@@ -207,11 +220,17 @@ export async function removeAllNotes(): Promise<void> {
     notesError.value = null;
     announce({ type: 'cleared' });
   } catch {
-    // Still stored: bring them back, next to any note added while the clear ran.
-    const added = new Set(notes.value.map((n) => n.id));
-    notes.value = [...notes.value, ...before.filter((n) => !added.has(n.id))].sort((a, b) => b.updatedAt - a.updatedAt);
     clearedWhileLoading = false;
     notesError.value = "Couldn't delete your notes on this device. Try again.";
+    // Still stored: bring them back, next to any note added while the clear ran. The stored
+    // notes are read again, since another tab may have saved some meanwhile; for each note the
+    // later revision comes back. If they can't be read, the notes from before come back.
+    const stored = await listNotes().catch(() => null);
+    const back = new Map<string, Note>(before.map((n) => [n.id, n]));
+    for (const n of stored ?? []) back.set(n.id, fresher(back.get(n.id), n)!);
+    const shown = new Set(notes.value.map((n) => n.id));
+    const restored = [...back.values()].filter((n) => !shown.has(n.id) && !goneSince(n.id, mine));
+    notes.value = [...notes.value, ...restored].sort(byNewest);
   }
 }
 

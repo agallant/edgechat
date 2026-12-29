@@ -4,44 +4,73 @@ import { describe, expect, it, vi } from 'vitest';
 // No search model: notes stay unindexed, which these tests don't need.
 vi.mock('../src/llm/engine', () => ({ embed: () => Promise.reject(new Error('no model')) }));
 
-/** While set, a tab's reads of the stored notes wait for it after reading, so a test can act in between. */
-const gate: { open?: Promise<void> } = {};
-vi.mock('../src/notes/store', async (original) => {
-  const real = await original<typeof import('../src/notes/store')>();
+/**
+ * One tab's control over its stored notes. While `open` is set, the tab's reads wait for it after
+ * reading, so a test can act in between; `reached` hears when a read gets there. With `refuse`
+ * set, deletes fail as a browser that refuses them would.
+ */
+interface Gate {
+  open?: Promise<void>;
+  reached?: () => void;
+  refuse?: boolean;
+}
+/** A store module for one tab, its reads and deletes going through that tab's gate. */
+const gatedStore = (gate: Gate) => async (original: () => Promise<typeof import('../src/notes/store')>) => {
+  const real = await original();
   const held = async <T>(read: Promise<T>): Promise<T> => {
     const value = await read;
+    gate.reached?.();
     await gate.open;
     return value;
   };
-  return { ...real, listNotes: () => held(real.listNotes()), getNote: (id: string) => held(real.getNote(id)) };
-});
-/** Hold reads until the returned function is called. */
-function hold(): () => void {
+  const refused = () => Promise.reject(new Error('refused'));
+  return {
+    ...real,
+    listNotes: () => held(real.listNotes()),
+    getNote: (id: string) => held(real.getNote(id)),
+    deleteNote: (id: string) => (gate.refuse ? refused() : real.deleteNote(id)),
+    clearNotes: () => (gate.refuse ? refused() : real.clearNotes()),
+  };
+};
+/** Hold a tab's reads until `release` is called; `reached` settles once one of them is waiting. */
+function hold(gate: Gate): { release: () => void; reached: Promise<void> } {
   let release = () => {};
   gate.open = new Promise<void>((r) => (release = r));
-  return () => {
-    gate.open = undefined;
-    release();
+  const reached = new Promise<void>((r) => (gate.reached = r));
+  return {
+    reached,
+    release: () => {
+      gate.open = undefined;
+      gate.reached = undefined;
+      release();
+    },
   };
 }
 
 type NotesModule = typeof import('../src/notes/notes');
 
-/** A fresh copy of the notes module, as a second tab would have. */
-async function tab(): Promise<NotesModule> {
+/** A fresh copy of the notes module, as a second tab would have, and the gate on its store. */
+async function tab(): Promise<[NotesModule, Gate]> {
+  const gate: Gate = {};
   vi.resetModules();
+  vi.doMock('../src/notes/store', gatedStore(gate));
   const m = await import('../src/notes/notes');
   await m.loadNotes();
-  return m;
+  return [m, gate];
 }
+
+/** No notes stored, from an earlier test. */
+const clearAll = async () => (await tab())[0].removeAllNotes();
 
 const settle = () => new Promise((r) => setTimeout(r, 50));
 const titles = (m: NotesModule) => m.notes.value.map((n) => n.title).sort();
+const texts = (m: NotesModule) => m.notes.value.map((n) => n.text).sort();
 
 describe('notes in two tabs', () => {
   it('shows a note saved, deleted or cleared in one tab in the other', async () => {
-    const a = await tab();
-    const b = await tab();
+    await clearAll();
+    const [a] = await tab();
+    const [b] = await tab();
     const note = a.addNote('Trip', 'Flight on Friday at 9.')!;
     await settle();
     expect(titles(b)).toEqual(['Trip']);
@@ -57,15 +86,15 @@ describe('notes in two tabs', () => {
   });
 
   it('keeps a note added here while another tab’s clear is being read', async () => {
-    await (await tab()).removeAllNotes();
-    const a = await tab();
-    const b = await tab();
+    await clearAll();
+    const [a, ga] = await tab();
+    const [b] = await tab();
     b.addNote('Old', 'From before the clear.');
     await settle();
-    const release = hold();
+    const { release, reached } = hold(ga);
     await b.removeAllNotes();
-    await settle();
     // Tab A has read the empty store and waits; a note added now must survive the clear landing.
+    await reached;
     a.addNote('New', 'Written during the clear.');
     release();
     await settle();
@@ -73,20 +102,60 @@ describe('notes in two tabs', () => {
   });
 
   it('doesn’t bring back a note deleted here while another tab’s save of it is being read', async () => {
-    await (await tab()).removeAllNotes();
-    const a = await tab();
-    const b = await tab();
-    const release = hold();
+    await clearAll();
+    const [a, ga] = await tab();
+    const [b] = await tab();
+    const { release, reached } = hold(ga);
     const note = b.addNote('Draft', 'Saved in tab B.')!;
-    await settle();
     // Tab A has read the note and waits; deleting it here now must stick.
+    await reached;
     await a.removeNote(note.id);
     release();
     await settle();
     expect(titles(a)).toEqual([]);
-    // A save that starts after the delete still shows.
+    // A save that starts after the delete still shows: of another note, and of the same one.
     b.addNote('Later', 'Saved after the delete.');
+    await b.importNotes([{ id: note.id, title: 'Draft', text: 'Saved again.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }]);
     await settle();
-    expect(titles(a)).toEqual(['Later']);
+    expect(titles(a)).toEqual(['Draft', 'Later']);
+    expect(texts(a)).toContain('Saved again.');
+  });
+
+  it('shows another tab’s newer save when a delete here fails', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    const [b] = await tab();
+    const note = b.addNote('Draft', 'First version.')!;
+    await settle();
+    expect(texts(a)).toEqual(['First version.']);
+    const { release, reached } = hold(ga);
+    await b.importNotes([{ id: note.id, title: 'Draft', text: 'Second version.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }]);
+    await reached;
+    // The delete fails while tab A's read of the second version waits: that version comes back.
+    ga.refuse = true;
+    const removing = a.removeNote(note.id);
+    release();
+    await removing;
+    await settle();
+    expect(a.notesError.value).toMatch(/Couldn't delete/);
+    expect(texts(a)).toEqual(['Second version.']);
+  });
+
+  it('shows another tab’s newer saves when a clear here fails', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    const [b] = await tab();
+    const note = b.addNote('Draft', 'First version.')!;
+    b.addNote('Other', 'Untouched.');
+    await settle();
+    const { release, reached } = hold(ga);
+    await b.importNotes([{ id: note.id, title: 'Draft', text: 'Second version.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }]);
+    await reached;
+    ga.refuse = true;
+    const clearing = a.removeAllNotes();
+    release();
+    await clearing;
+    await settle();
+    expect(texts(a)).toEqual(['Second version.', 'Untouched.']);
   });
 });
