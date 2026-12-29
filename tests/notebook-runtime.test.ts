@@ -13,6 +13,31 @@ const py = (call: string): unknown =>
 const analyze = (code: string) => py(`runtime.analyze(${JSON.stringify(code)})`) as { defs: string[]; refs: string[] };
 const marimo = (source: string) => (py(`runtime.parse_marimo(${JSON.stringify(source)})`) as { cells: string[] }).cells;
 
+describe('notebook runtime: the modules a cell imports', () => {
+  const imports = (code: string) => py(`runtime.imports(${JSON.stringify(code)})`) as string[];
+  it('lists the modules that aren\u2019t part of Python, wherever the import is', () => {
+    expect(imports('import numpy as np, math\nfrom sklearn.linear_model import LinearRegression\nimport os.path')).toEqual(['numpy', 'sklearn']);
+    expect(imports('def f():\n    import pandas\ntry:\n    import yaml\nexcept ImportError:\n    pass')).toEqual(['pandas', 'yaml']);
+  });
+  it('leaves out relative imports, Pyodide\u2019s own modules and private ones', () => {
+    expect(imports('from . import x\nimport js, micropip, pyodide.http\nimport _thread')).toEqual([]);
+  });
+
+  it('still finds the imports of a cell that doesn\u2019t parse', () => {
+    expect(imports('import numpy as np, math\nfrom sklearn.svm import SVC\nfrom . import x\nx = (')).toEqual(['numpy', 'sklearn']);
+    // An import written inside a string or a comment isn\u2019t one.
+    expect(imports('text = """\nimport not_a_dependency\n"""\n# import nor_this\nx = (')).toEqual([]);
+    expect(imports('import pandas; s = "import nope"\nx = (')).toEqual(['pandas']);
+    // An unclosed bracket or a bad indent earlier in the cell doesn\u2019t hide later imports.
+    expect(imports('x = (\nimport numpy')).toEqual(['numpy']);
+    expect(imports('if True:\n    pass\n  x = 1\nimport numpy')).toEqual(['numpy']);
+    // A statement continued with a backslash, and an import on the same line as its \u2018if\u2019 or \u2018try\u2019.
+    expect(imports('import numpy, \\\n    pandas\nfrom scipy \\\n    import stats\nx = (')).toEqual(['numpy', 'pandas', 'scipy']);
+    expect(imports('if flag: import yaml\ntry: from bs4 import BeautifulSoup\nexcept ImportError: pass\nd = {"a": 1}\nx = (')).toEqual(['bs4', 'yaml']);
+    expect(imports("s = 'it\\'s'  # import nope\nimport yaml\nt = 'unclosed\nimport pandas\nx = (")).toEqual(['pandas', 'yaml']);
+  });
+});
+
 describe('notebook runtime: the names a cell defines and reads', () => {
   it('leaves out names an enclosing function binds', () => {
     expect(analyze('def f(x):\n    def g():\n        return x\n    return g()')).toEqual({ defs: ['f'], refs: [] });

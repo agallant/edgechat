@@ -6,6 +6,7 @@ import type { CellResult } from '../notebook/protocol';
 import {
   analyzeCells,
   forgetNames,
+  importedModules,
   parseMarimo,
   python,
   pythonPackages,
@@ -17,7 +18,7 @@ import {
   stopPython,
   type Analysis,
 } from '../notebook/python';
-import { packagesStatus } from '../notebook/packages';
+import { packagesStatus, pypiPackages } from '../notebook/packages';
 import { canSuggest, roughDefs } from '../notebook/assist';
 import { cancelCodeSuggestion, suggestCode } from '../notebook/code-help';
 import { paramsB } from '../llm/catalog';
@@ -367,7 +368,10 @@ export function NotebookView({ id }: { id: string }) {
       try {
         if (!(await ensurePython())) return;
         const analysis = await analyzeCells(book.cells.map((c) => ({ id: c.id, code: c.code })));
-        return downloadText(fileName(a.title, 'py'), toMarimo(book, new Map(analysis.map((x) => [x.id, x]))), 'text/x-python;charset=utf-8');
+        const packages = pypiPackages(await importedModules(book.cells.map((c) => c.code)));
+        const v = python.value;
+        const deps = { packages, python: v.kind === 'ready' ? v.version : undefined };
+        return downloadText(fileName(a.title, 'py'), toMarimo(book, new Map(analysis.map((x) => [x.id, x])), deps), 'text/x-python;charset=utf-8');
       } catch (err) {
         return setMessage(err instanceof Error ? err.message : String(err));
       }

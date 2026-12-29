@@ -13,6 +13,7 @@ import io
 import json
 import re
 import symtable
+import sys
 import traceback
 
 GLOBALS = {}
@@ -320,6 +321,81 @@ def analyze(code):
     # Builtins stay in: a cell may define `sum` itself, and then the cells that read it read that.
     # A name no cell defines links nothing, and Python finds the builtin.
     return json.dumps({"defs": sorted(defs), "refs": sorted(refs)})
+
+
+# Modules that come with Pyodide rather than from PyPI.
+_PYODIDE_ONLY = {"js", "micropip", "pyodide", "pyodide_js"}
+
+
+def imports(code):
+    """The top-level modules a cell imports that aren't part of Python, for an export's dependencies.
+
+    Every import counts, even one inside a function or a `try`: a script run elsewhere may reach it.
+    A cell that doesn't parse is scanned line by line, so fixing it after export still finds them.
+    """
+    found = set()
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        found = _scan_imports(code)
+    else:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                found.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                found.add(node.module.split(".")[0])
+    std = set(sys.stdlib_module_names)
+    return json.dumps(sorted(m for m in found if m not in std and m not in _PYODIDE_ONLY and not m.startswith("_")))
+
+
+def _scan_imports(code):
+    """The imports of code that doesn't parse, line by line once strings and comments are blanked out.
+
+    Python's own tokenizer gives up at an unclosed bracket or a bad indent, so this reads the
+    quotes itself: whatever else is broken, an `import` inside a string or comment never counts.
+    """
+    found = set()
+    # A backslash at the end of a line continues the statement; a header such as `if x:` or
+    # `try:` can have its body on the same line.
+    code = re.sub(r"\\\r?\n", " ", _blank_strings(code))
+    header = r"\s*(?:(?:if|elif|else|try|except|finally|while|for|with|def|class)\b[^:\n]*:\s*)*"
+    for stmt in re.split(r"[\n;]", code):
+        m = re.match(header + r"from\s+([A-Za-z_]\w*)[\w.]*\s+import\b", stmt)
+        if m:
+            found.add(m.group(1))
+            continue
+        m = re.match(header + r"import\s+(.+)", stmt)
+        if m:
+            for part in m.group(1).split(","):
+                name = re.match(r"\s*([A-Za-z_]\w*)", part)
+                if name:
+                    found.add(name.group(1))
+    return found
+
+
+def _blank_strings(code):
+    """The code with each string literal replaced by 0 and each comment removed."""
+    out = []
+    i, n = 0, len(code)
+    while i < n:
+        c = code[i]
+        if c == "#":
+            while i < n and code[i] != "\n":
+                i += 1
+        elif c in "'\"":
+            quote = code[i : i + 3] if code[i : i + 3] in ('"""', "\'\'\'") else c
+            i += len(quote)
+            while i < n and not code.startswith(quote, i):
+                if code[i] == "\n" and len(quote) == 1:
+                    break  # An unclosed one-line string ends with its line.
+                i += 2 if code[i] == "\\" else 1
+            else:
+                i += len(quote)
+            out.append("0")
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def _last_expr(code):

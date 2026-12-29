@@ -168,7 +168,8 @@ Steps, each one or more PRs:
    isolation that interrupting needs) and Run all rebuilds. Export: marimo `.py`, `.ipynb` with
    outputs, HTML and PDF. ~~Packages~~ (done: numpy, pandas and the rest of Pyodide's builds,
    downloaded from its CDN the first time a cell imports one, then cached for offline use).
-   Still to do: a PEP 723 header listing them in the export, rich outputs (tables, charts), and
+   ~~A PEP 723 header listing them in the export~~ (done: `uv run` installs what it needs; the list is inferred, so it may need editing).
+   Still to do: rich outputs (tables, charts), and
    measuring memory on an iPhone with a model loaded.
 5. **Notebook help**: ~~write a cell's code from its comment~~ (done: **Write**, with the loaded
    model; a suggestion must define no name another cell defines, and must parse when Python is
@@ -179,8 +180,8 @@ Steps, each one or more PRs:
    (done): the grid and the formula engine (Excel's precedence and errors, SUM to VLOOKUP) are
    EdgeChat's own, as is `.xlsx` reading and writing: SheetJS's npm release is years old with
    open advisories, Univer's `.xlsx` exchange needs its server, and HyperFormula is GPL or paid.
-   Still to do: fill by example, function-name autocomplete, several sheets in a file, number
-   formats. Model help comes last and is narrow: "explain this formula", and "write a formula
+   ~~Fill down and function-name suggestions~~ (done). Still to do: fill by example, several
+   sheets in a file, number formats. Model help comes last and is narrow: "explain this formula", and "write a formula
    from a description" shown with its result on sample rows.
 
 Collaboration here means the person working with the model. Several people editing together
