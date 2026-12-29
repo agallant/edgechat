@@ -12,34 +12,39 @@ vi.mock('../src/llm/engine', () => ({
  * reading, so a test can act in between; `reached` hears when a read gets there. With `refuse`
  * set, deletes fail as a browser that refuses them would.
  */
+/** Which read of the stored notes: all of them, or one. */
+type Read = 'list' | 'get';
 interface Gate {
   open?: Promise<void>;
-  reached?: () => void;
+  reached?: (read: Read) => void;
   refuse?: boolean;
 }
 /** A store module for one tab, its reads and deletes going through that tab's gate. */
 const gatedStore = (gate: Gate) => async (original: () => Promise<typeof import('../src/notes/store')>) => {
   const real = await original();
-  const held = async <T>(read: Promise<T>): Promise<T> => {
+  const held = async <T>(read: Promise<T>, kind: Read): Promise<T> => {
     const value = await read;
-    gate.reached?.();
+    gate.reached?.(kind);
     await gate.open;
     return value;
   };
   const refused = () => Promise.reject(new Error('refused'));
   return {
     ...real,
-    listNotes: () => held(real.listNotes()),
-    getNote: (id: string) => held(real.getNote(id)),
+    listNotes: () => held(real.listNotes(), 'list'),
+    getNote: (id: string) => held(real.getNote(id), 'get'),
     deleteNote: (id: string) => (gate.refuse ? refused() : real.deleteNote(id)),
     clearNotes: () => (gate.refuse ? refused() : real.clearNotes()),
   };
 };
-/** Hold a tab's reads until `release` is called; `reached` settles once one of them is waiting. */
-function hold(gate: Gate): { release: () => void; reached: Promise<void> } {
+/**
+ * Hold a tab's reads until `release` is called; `reached` settles once a read of that kind (any,
+ * if not given) is waiting.
+ */
+function hold(gate: Gate, kind?: Read): { release: () => void; reached: Promise<void> } {
   let release = () => {};
   gate.open = new Promise<void>((r) => (release = r));
-  const reached = new Promise<void>((r) => (gate.reached = r));
+  const reached = new Promise<void>((r) => (gate.reached = (read) => (!kind || read === kind) && r()));
   return {
     reached,
     release: () => {
@@ -108,7 +113,7 @@ describe('notes in two tabs', () => {
     const [b] = await tab();
     b.addNote('Old', 'From before the clear.');
     await settle();
-    const { release, reached } = hold(ga);
+    const { release, reached } = hold(ga, 'list');
     await b.removeAllNotes();
     // Tab A has read the empty store and waits; a note added now must survive the clear landing.
     await reached;
@@ -122,7 +127,7 @@ describe('notes in two tabs', () => {
     await clearAll();
     const [a, ga] = await tab();
     const [b] = await tab();
-    const { release, reached } = hold(ga);
+    const { release, reached } = hold(ga, 'get');
     const note = b.addNote('Draft', 'Saved in tab B.')!;
     // Tab A has read the note and waits; deleting it here now must stick.
     await reached;
@@ -145,7 +150,7 @@ describe('notes in two tabs', () => {
     const note = b.addNote('Draft', 'First version.')!;
     await settle();
     expect(texts(a)).toEqual(['First version.']);
-    const { release, reached } = hold(ga);
+    const { release, reached } = hold(ga, 'get');
     await b.importNotes([{ id: note.id, title: 'Draft', text: 'Second version.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }]);
     await reached;
     // The delete fails while tab A's read of the second version waits: that version comes back.
@@ -167,7 +172,7 @@ describe('notes in two tabs', () => {
     const note = b.addNote('Draft', 'First version.')!;
     b.addNote('Other', 'Untouched.');
     await settle();
-    const { release, reached } = hold(ga);
+    const { release, reached } = hold(ga, 'get');
     await b.importNotes([{ id: note.id, title: 'Draft', text: 'Second version.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }]);
     await reached;
     ga.refuse = true;
@@ -206,7 +211,7 @@ describe('notes in two tabs', () => {
     const [b] = await tab();
     const note = b.addNote('Draft', 'Saved in tab B.')!;
     await settle();
-    const { release, reached } = hold(ga);
+    const { release, reached } = hold(ga, 'get');
     ga.refuse = true;
     const removing = a.removeNote(note.id);
     // Tab A's delete has failed and its read of the stored copy waits; tab B deletes it now.
@@ -229,7 +234,7 @@ describe('notes in two tabs', () => {
     const [b] = await tab();
     b.addNote('Draft', 'Saved in tab B.');
     await settle();
-    const { release, reached } = hold(ga);
+    const { release, reached } = hold(ga, 'list');
     ga.refuse = true;
     const clearing = a.removeAllNotes();
     await reached;
