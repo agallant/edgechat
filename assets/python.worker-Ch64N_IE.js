@@ -1,6 +1,4 @@
-function e(e){let t=/^Loading (.+)$/.exec(e.trim());return t?.[1]?t[1].split(/,\s*|\s+and\s+/).map(e=>e.trim()).filter(e=>/^[\w.-]+$/.test(e)):[]}function t(e,t,n){let r=e.length?e.join(`, `):`the packages this cell imports`;return n?`Couldn’t download ${r} from Pyodide’s package server. ${[...new Set(t.map(e=>e.trim()).filter(Boolean))].join(` `)}`.trim():`Couldn’t download ${r}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`}function n(e,t){return!e.error||!e.importError?e:{...e,error:`${t}\n\n${e.error}`}}const r=e=>self.postMessage(e);let i=null,a=null;async function o(e,t){try{let{loadPyodide:n}=await import(
-/* @vite-ignore */
-`${e}pyodide.mjs`);i=await n({indexURL:e,packageBaseUrl:t,stdout:()=>void 0,stderr:()=>void 0}),i.runPython(`"""EdgeChat's notebook runtime, run inside Pyodide: marimo's rules, and running one cell.
+function e(e){let t=/^Loading (.+)$/.exec(e.trim());return t?.[1]?t[1].split(/,\s*|\s+and\s+/).map(e=>e.trim()).filter(e=>/^[\w.-]+$/.test(e)):[]}function t(e,t,n){let r=e.length?e.join(`, `):`the packages this cell imports`;return n?`Couldn’t download ${r} from Pyodide’s package server. ${[...new Set(t.map(e=>e.trim()).filter(Boolean))].join(` `)}`.trim():`Couldn’t download ${r}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`}function n(e,t){return!e.error||!e.importError?e:{...e,error:`${t}\n\n${e.error}`}}new Map(Object.entries({Bio:`biopython`,bs4:`beautifulsoup4`,cv2:`opencv-python`,dateutil:`python-dateutil`,docx:`python-docx`,jwt:`pyjwt`,mpl_toolkits:`matplotlib`,PIL:`pillow`,pptx:`python-pptx`,pywt:`PyWavelets`,sklearn:`scikit-learn`,skimage:`scikit-image`,yaml:`pyyaml`}));var r=`"""EdgeChat's notebook runtime, run inside Pyodide: marimo's rules, and running one cell.
 
 analyze(code) finds the global names a cell defines and reads, with Python's own symtable, so
 scoping is exactly Python's: names in functions, classes and comprehensions are their own.
@@ -15,6 +13,7 @@ import io
 import json
 import re
 import symtable
+import sys
 import traceback
 
 GLOBALS = {}
@@ -324,6 +323,81 @@ def analyze(code):
     return json.dumps({"defs": sorted(defs), "refs": sorted(refs)})
 
 
+# Modules that come with Pyodide rather than from PyPI.
+_PYODIDE_ONLY = {"js", "micropip", "pyodide", "pyodide_js"}
+
+
+def imports(code):
+    """The top-level modules a cell imports that aren't part of Python, for an export's dependencies.
+
+    Every import counts, even one inside a function or a \`try\`: a script run elsewhere may reach it.
+    A cell that doesn't parse is scanned line by line, so fixing it after export still finds them.
+    """
+    found = set()
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        found = _scan_imports(code)
+    else:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                found.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                found.add(node.module.split(".")[0])
+    std = set(sys.stdlib_module_names)
+    return json.dumps(sorted(m for m in found if m not in std and m not in _PYODIDE_ONLY and not m.startswith("_")))
+
+
+def _scan_imports(code):
+    """The imports of code that doesn't parse, line by line once strings and comments are blanked out.
+
+    Python's own tokenizer gives up at an unclosed bracket or a bad indent, so this reads the
+    quotes itself: whatever else is broken, an \`import\` inside a string or comment never counts.
+    """
+    found = set()
+    # A backslash at the end of a line continues the statement; a header such as \`if x:\` or
+    # \`try:\` can have its body on the same line.
+    code = re.sub(r"\\\\\\r?\\n", " ", _blank_strings(code))
+    header = r"\\s*(?:(?:if|elif|else|try|except|finally|while|for|with|def|class)\\b[^:\\n]*:\\s*)*"
+    for stmt in re.split(r"[\\n;]", code):
+        m = re.match(header + r"from\\s+([A-Za-z_]\\w*)[\\w.]*\\s+import\\b", stmt)
+        if m:
+            found.add(m.group(1))
+            continue
+        m = re.match(header + r"import\\s+(.+)", stmt)
+        if m:
+            for part in m.group(1).split(","):
+                name = re.match(r"\\s*([A-Za-z_]\\w*)", part)
+                if name:
+                    found.add(name.group(1))
+    return found
+
+
+def _blank_strings(code):
+    """The code with each string literal replaced by 0 and each comment removed."""
+    out = []
+    i, n = 0, len(code)
+    while i < n:
+        c = code[i]
+        if c == "#":
+            while i < n and code[i] != "\\n":
+                i += 1
+        elif c in "'\\"":
+            quote = code[i : i + 3] if code[i : i + 3] in ('"""', "\\'\\'\\'") else c
+            i += len(quote)
+            while i < n and not code.startswith(quote, i):
+                if code[i] == "\\n" and len(quote) == 1:
+                    break  # An unclosed one-line string ends with its line.
+                i += 2 if code[i] == "\\\\" else 1
+            else:
+                i += len(quote)
+            out.append("0")
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def _last_expr(code):
     """The cell split into its statements and a last expression to show, if it ends with one."""
     tree = ast.parse(code)
@@ -457,4 +531,6 @@ def parse_marimo(source):
     if not cells:
         return json.dumps({"error": "No marimo cells (@app.cell) were found in this file."})
     return json.dumps({"cells": cells})
-`);let o=i.globals;a=(e,...t)=>o.get(e)(...t),r({type:`ready`,version:String(i.runPython(`import sys; sys.version.split()[0]`))})}catch(e){r({type:`init-error`,message:e instanceof Error?e.message:String(e)})}}async function s(e){if(e.type===`forget`)a?.(`forget`,JSON.stringify(e.defs));else if(e.type!==`init`)try{if(!a)throw Error(`Python isn’t ready.`);if(e.type===`analyze`){let t=e.cells.map(e=>({id:e.id,...JSON.parse(a(`analyze`,e.code))}));r({type:`analyzed`,id:e.id,cells:t.map(e=>({id:e.id,defs:e.defs??[],refs:e.refs??[],error:e.error}))})}else if(e.type===`parse-marimo`){let t=JSON.parse(a(`parse_marimo`,e.source));if(t.error)throw Error(t.error);r({type:`parsed`,id:e.id,cells:t.cells??[]})}else{let t=await c(e.code),i=JSON.parse(a(`run_cell`,e.code,JSON.stringify(e.refs),JSON.stringify(e.defs)));r({type:`ran`,id:e.id,result:t?n(i,t):i})}}catch(t){r({type:`failed`,id:e.id,message:t instanceof Error?t.message:String(t)})}}async function c(n){if(!i)return null;let a=[],o=[];try{await i.loadPackagesFromImports(n,{messageCallback:t=>{let n=e(t);n.length&&(o=n,r({type:`packages`,names:o}))},errorCallback:e=>a.push(e)})}catch(e){a.push(e instanceof Error?e.message:String(e))}finally{o.length&&r({type:`packages`,names:[]})}return a.length?t(o,a,navigator.onLine):null}let l=null,u=Promise.resolve();self.addEventListener(`message`,e=>{if(e.origin&&e.origin!==self.location.origin)return;let t=e.data;if(t.type===`init`){l??=o(t.indexURL,t.packageBaseUrl);return}let n=l??Promise.resolve();u=u.then(()=>n).then(()=>s(t))});
+`;const i=e=>self.postMessage(e);let a=null,o=null;async function s(e,t){try{let{loadPyodide:n}=await import(
+/* @vite-ignore */
+`${e}pyodide.mjs`);a=await n({indexURL:e,packageBaseUrl:t,stdout:()=>void 0,stderr:()=>void 0}),a.runPython(r);let s=a.globals;o=(e,...t)=>s.get(e)(...t),i({type:`ready`,version:String(a.runPython(`import sys; sys.version.split()[0]`))})}catch(e){i({type:`init-error`,message:e instanceof Error?e.message:String(e)})}}async function c(e){if(e.type===`forget`)o?.(`forget`,JSON.stringify(e.defs));else if(e.type!==`init`)try{if(!o)throw Error(`Python isn’t ready.`);if(e.type===`analyze`){let t=e.cells.map(e=>({id:e.id,...JSON.parse(o(`analyze`,e.code))}));i({type:`analyzed`,id:e.id,cells:t.map(e=>({id:e.id,defs:e.defs??[],refs:e.refs??[],error:e.error}))})}else if(e.type===`imports`){let t=new Set(e.cells.flatMap(e=>JSON.parse(o(`imports`,e))));i({type:`imported`,id:e.id,modules:[...t].sort()})}else if(e.type===`parse-marimo`){let t=JSON.parse(o(`parse_marimo`,e.source));if(t.error)throw Error(t.error);i({type:`parsed`,id:e.id,cells:t.cells??[]})}else{let t=await l(e.code),r=JSON.parse(o(`run_cell`,e.code,JSON.stringify(e.refs),JSON.stringify(e.defs)));i({type:`ran`,id:e.id,result:t?n(r,t):r})}}catch(t){i({type:`failed`,id:e.id,message:t instanceof Error?t.message:String(t)})}}async function l(n){if(!a)return null;let r=[],o=[];try{await a.loadPackagesFromImports(n,{messageCallback:t=>{let n=e(t);n.length&&(o=n,i({type:`packages`,names:o}))},errorCallback:e=>r.push(e)})}catch(e){r.push(e instanceof Error?e.message:String(e))}finally{o.length&&i({type:`packages`,names:[]})}return r.length?t(o,r,navigator.onLine):null}let u=null,d=Promise.resolve();self.addEventListener(`message`,e=>{if(e.origin&&e.origin!==self.location.origin)return;let t=e.data;if(t.type===`init`){u??=s(t.indexURL,t.packageBaseUrl);return}let n=u??Promise.resolve();d=d.then(()=>n).then(()=>c(t))});
