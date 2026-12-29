@@ -34,8 +34,8 @@ let clearedWhileLoading = false;
 /** Notes whose latest save failed: shown, but not stored, so an import may still replace them. */
 const unsaved = new Set<string>();
 /**
- * When this tab last showed a note it saved (`putAt`), deleted one (`deletedAt`) or cleared them
- * all (`clearedAt`), on a counter that only goes up: a read of the stored notes that started
+ * When this tab last showed a note it saved (`putAt`), or this or another tab deleted one
+ * (`deletedAt`) or cleared them all (`clearedAt`), on a counter that only goes up: a read of the stored notes that started
  * before such a change doesn't undo it when it lands.
  */
 let tick = 0;
@@ -75,10 +75,14 @@ function fresher(a: Note | undefined, b: Note | undefined): Note | undefined {
  */
 async function receive(m: NotesMessage): Promise<void> {
   try {
+    // Another tab's delete or clear counts as one made here: a read already under way here (or
+    // a failed delete's recovery) doesn't bring those notes back. Saves read after it still show.
     if (m.type === 'removed') {
+      deletedAt.set(m.id, ++tick);
       if (loading) removedWhileLoading.add(m.id);
       notes.value = notes.value.filter((n) => n.id !== m.id);
     } else if (m.type === 'cleared') {
+      clearedAt = ++tick;
       if (loading) clearedWhileLoading = true;
       const start = ++tick;
       const stored = await listNotes();

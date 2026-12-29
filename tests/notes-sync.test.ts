@@ -182,4 +182,45 @@ describe('notes in two tabs', () => {
       model.embed = undefined;
     }
   });
+
+  it('doesn’t bring back a note another tab deleted while a failed delete here reads it back', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    const [b] = await tab();
+    const note = b.addNote('Draft', 'Saved in tab B.')!;
+    await settle();
+    const { release, reached } = hold(ga);
+    ga.refuse = true;
+    const removing = a.removeNote(note.id);
+    // Tab A's delete has failed and its read of the stored copy waits; tab B deletes it now.
+    await reached;
+    await b.removeNote(note.id);
+    await settle();
+    release();
+    await removing;
+    await settle();
+    expect(titles(a)).toEqual([]);
+    // A later save of the same note still shows.
+    await b.importNotes([{ id: note.id, title: 'Draft', text: 'Saved again.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }]);
+    await settle();
+    expect(texts(a)).toEqual(['Saved again.']);
+  });
+
+  it('doesn’t bring back notes another tab cleared while a failed clear here reads them back', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    const [b] = await tab();
+    b.addNote('Draft', 'Saved in tab B.');
+    await settle();
+    const { release, reached } = hold(ga);
+    ga.refuse = true;
+    const clearing = a.removeAllNotes();
+    await reached;
+    await b.removeAllNotes();
+    await settle();
+    release();
+    await clearing;
+    await settle();
+    expect(titles(a)).toEqual([]);
+  });
 });
