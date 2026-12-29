@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isStale, parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook } from '../src/notebook/format';
+import { isStale, parseNotebook, serializeNotebook, tableHtml, tableNote, toIpynb, toMarimo, type Notebook } from '../src/notebook/format';
 
 const nb: Notebook = {
   cells: [
@@ -61,6 +61,35 @@ describe('notebook format', () => {
     expect(j.cells[0].outputs.map((o: { output_type: string }) => o.output_type)).toEqual(['stream', 'execute_result']);
     expect(j.cells[1].execution_count).toBeNull();
     expect(j.cells[3].outputs[0]).toMatchObject({ output_type: 'error', ename: 'ZeroDivisionError', evalue: 'division by zero' });
+  });
+
+  it('keeps a chart and a table with their cell, checked, and exports them', () => {
+    const table = { columns: ['', 'name'], rows: [['0', '<b>Ann</b>']], moreRows: 120, moreColumns: 1 };
+    const rich: Notebook = {
+      cells: [
+        { id: 'p', code: 'fig', result: { stdout: '', output: { text: '<Figure>', png: 'iVBORw0KGgo=' }, error: null } },
+        { id: 't', code: 'df', result: { stdout: '', output: { text: 'df', table }, error: null } },
+      ],
+    };
+    expect(parseNotebook(serializeNotebook(rich))).toEqual(rich);
+    // A PNG that isn't base64, or a table that doesn't add up, is left out; the text stays.
+    const bad = parseNotebook(
+      JSON.stringify({
+        cells: [
+          { id: 'a', code: 'x', result: { output: { text: 'x', png: '"><script>' } } },
+          { id: 'b', code: 'y', result: { output: { text: 'y', table: { columns: ['a'], rows: [['1', '2']] } } } },
+          { id: 'c', code: 'z', result: { output: { text: '', png: 'AAAA' } } },
+        ],
+      }),
+    );
+    expect(bad.cells.map((c) => c.result?.output)).toEqual([{ text: 'x' }, { text: 'y' }, { text: '', png: 'AAAA' }]);
+    // Every cell escaped, and what's left out said.
+    expect(tableHtml(table)).toContain('<td>&#60;b&#62;Ann&#60;/b&#62;</td>');
+    expect(tableNote(table)).toBe('120 more rows and 1 more column not shown');
+    expect(tableNote({ ...table, moreRows: 0, moreColumns: 0 })).toBe('');
+    const j = JSON.parse(toIpynb(rich));
+    expect(j.cells[0].outputs[0].data['image/png']).toBe('iVBORw0KGgo=');
+    expect(j.cells[1].outputs[0].data['text/html'].join('')).toBe(tableHtml(table));
   });
 });
 

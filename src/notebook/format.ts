@@ -3,7 +3,7 @@
  * Exports: marimo's `.py` (cells as functions taking the names they read and returning those
  * they define) and Jupyter's `.ipynb`.
  */
-import type { CellResult } from './protocol';
+import type { CellOutput, CellResult, OutputTable } from './protocol';
 
 export interface NotebookCell {
   id: string;
@@ -27,12 +27,57 @@ export function emptyNotebook(): Notebook {
   return { cells: [{ id: newCellId(), code: '' }] };
 }
 
+/** As the runtime caps them: a chart's PNG, and a table's rows, columns and cells. */
+const MAX_PNG = 1_500_000;
+const TABLE_ROWS = 50;
+const TABLE_COLS = 31;
+const TABLE_CELL = 201;
+
+const cellTexts = (v: unknown, max: number): string[] | null =>
+  Array.isArray(v) && v.length <= max && v.every((x) => typeof x === 'string' && x.length <= TABLE_CELL) ? (v as string[]) : null;
+const count = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
+
+function cleanTable(v: unknown): OutputTable | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const t = v as Record<string, unknown>;
+  const columns = cellTexts(t.columns, TABLE_COLS);
+  if (!columns?.length || !Array.isArray(t.rows) || t.rows.length > TABLE_ROWS) return undefined;
+  const rows = t.rows.map((r) => cellTexts(r, columns.length));
+  if (rows.some((r) => r === null)) return undefined;
+  return { columns, rows: rows as string[][], moreRows: count(t.moreRows), moreColumns: count(t.moreColumns) };
+}
+
+function cleanOutput(v: unknown): CellOutput | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.text !== 'string') return null;
+  const out: CellOutput = { text: o.text.slice(0, MAX_OUT) };
+  if (typeof o.png === 'string' && o.png.length <= MAX_PNG && /^[A-Za-z0-9+/]+={0,2}$/.test(o.png)) out.png = o.png;
+  const table = cleanTable(o.table);
+  if (table) out.table = table;
+  return out.text || out.png || out.table ? out : null;
+}
+
 function cleanResult(v: unknown): CellResult | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const r = v as Record<string, unknown>;
   const text = (x: unknown) => (typeof x === 'string' ? x.slice(0, MAX_OUT) : null);
-  const out = r.output && typeof r.output === 'object' ? text((r.output as Record<string, unknown>).text) : null;
-  return { stdout: text(r.stdout) ?? '', output: out === null ? null : { text: out }, error: text(r.error) };
+  return { stdout: text(r.stdout) ?? '', output: cleanOutput(r.output), error: text(r.error) };
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** A table output as HTML, every cell escaped. */
+export function tableHtml(t: OutputTable): string {
+  const head = `<tr>${t.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr>`;
+  const body = t.rows.map((r) => `<tr>${r.map((c, i) => (i === 0 ? `<th>${escapeHtml(c)}</th>` : `<td>${escapeHtml(c)}</td>`)).join('')}</tr>`).join('');
+  return `<table><thead>${head}</thead><tbody>${body}</tbody></table>${tableNote(t) ? `<p>${escapeHtml(tableNote(t))}</p>` : ''}`;
+}
+
+/** "120 more rows and 4 more columns", or '' when the table is whole. */
+export function tableNote(t: OutputTable): string {
+  const parts = [t.moreRows ? `${t.moreRows} more row${t.moreRows === 1 ? '' : 's'}` : '', t.moreColumns ? `${t.moreColumns} more column${t.moreColumns === 1 ? '' : 's'}` : ''].filter(Boolean);
+  return parts.length ? `${parts.join(' and ')} not shown` : '';
 }
 
 /** The stored notebook, or a new one if the text isn't one (an empty artifact, or damage). */
@@ -132,7 +177,12 @@ export function toIpynb(nb: Notebook, pythonVersion = '3.14'): string {
         const outputs: unknown[] = [];
         const r = c.result;
         if (r?.stdout) outputs.push({ output_type: 'stream', name: 'stdout', text: lines(r.stdout) });
-        if (r?.output) outputs.push({ output_type: 'execute_result', execution_count: i + 1, data: { 'text/plain': lines(r.output.text) }, metadata: {} });
+        if (r?.output) {
+          const data: Record<string, unknown> = { 'text/plain': lines(r.output.text) };
+          if (r.output.png) data['image/png'] = r.output.png;
+          if (r.output.table) data['text/html'] = lines(tableHtml(r.output.table));
+          outputs.push({ output_type: 'execute_result', execution_count: i + 1, data, metadata: {} });
+        }
         if (r?.error) {
           const last = r.error.trim().split('\n').at(-1) ?? '';
           const [ename = 'Error', ...rest] = last.split(': ');

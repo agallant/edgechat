@@ -1,8 +1,23 @@
 /** Messages between a notebook and its Python worker. */
 
+/** A pandas DataFrame or Series as text: its first rows and columns, the index first. */
+export interface OutputTable {
+  columns: string[];
+  rows: string[][];
+  moreRows: number;
+  moreColumns: number;
+}
+
+export interface CellOutput {
+  text: string;
+  /** A matplotlib chart, as base64 PNG. */
+  png?: string;
+  table?: OutputTable;
+}
+
 export interface CellResult {
   stdout: string;
-  output: { text: string } | null;
+  output: CellOutput | null;
   error: string | null;
   /** Set when the cell failed with ImportError (or ModuleNotFoundError, a kind of it). */
   importError?: boolean;

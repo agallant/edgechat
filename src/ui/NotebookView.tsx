@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
-import { emptyNotebook, fromIpynb, isStale, newCellId, parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
+import { emptyNotebook, fromIpynb, isStale, newCellId, parseNotebook, serializeNotebook, tableHtml, tableNote, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
 import { affected, buildGraph, readersOf } from '../notebook/graph';
-import type { CellResult } from '../notebook/protocol';
+import type { CellResult, OutputTable } from '../notebook/protocol';
 import {
   analyzeCells,
   forgetNames,
@@ -606,8 +606,52 @@ function CellOutput({ result, blocked, stale }: { result?: CellResult; blocked?:
     <div class={`cell-out${stale ? ' stale' : ''}`}>
       {stale && <p class="cell-stale">Edited since this ran: Run to update it.</p>}
       {result.stdout && <pre class="cell-stdout">{result.stdout}</pre>}
-      {result.output && <pre class="cell-value">{result.output.text}</pre>}
+      {result.output?.png ? (
+        <img class="cell-figure" src={`data:image/png;base64,${result.output.png}`} alt="Chart drawn by this cell" />
+      ) : result.output?.table ? (
+        <OutputTableView table={result.output.table} />
+      ) : (
+        result.output?.text && <pre class="cell-value">{result.output.text}</pre>
+      )}
       {result.error && <pre class="cell-error">{result.error}</pre>}
+    </div>
+  );
+}
+
+/** A DataFrame or Series output: a table that scrolls sideways on a phone, the index as row headers. */
+function OutputTableView({ table }: { table: OutputTable }) {
+  const note = tableNote(table);
+  return (
+    <div class="cell-table">
+      <div class="cell-table-scroll" tabIndex={0} role="region" aria-label="Table output">
+        <table>
+          <thead>
+            <tr>
+              {table.columns.map((c, i) => (
+                <th key={i} scope="col">
+                  {c}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {table.rows.map((r, i) => (
+              <tr key={i}>
+                {r.map((c, j) =>
+                  j === 0 ? (
+                    <th key={j} scope="row">
+                      {c}
+                    </th>
+                  ) : (
+                    <td key={j}>{c}</td>
+                  ),
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {note && <p class="hint">{note}</p>}
     </div>
   );
 }
@@ -617,7 +661,10 @@ function notebookHtml(title: string, nb: Notebook): string {
   const cells = nb.cells
     .map((c) => {
       const r = c.result;
-      const out = [r?.stdout, r?.output?.text, r?.error].filter(Boolean).map((t) => `<pre style="opacity:.85">${escapeHtml(t!)}</pre>`);
+      const pre = (t?: string | null) => (t ? `<pre style="opacity:.85">${escapeHtml(t)}</pre>` : '');
+      const o = r?.output;
+      const value = o?.png ? `<img alt="Chart" style="max-width:100%" src="data:image/png;base64,${o.png}">` : o?.table ? tableHtml(o.table) : pre(o?.text);
+      const out = [pre(r?.stdout), value, pre(r?.error)].filter(Boolean);
       return `<pre><code>${escapeHtml(c.code)}</code></pre>\n${out.join('\n')}`;
     })
     .join('\n<hr>\n');
