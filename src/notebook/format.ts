@@ -9,6 +9,8 @@ export interface NotebookCell {
   id: string;
   code: string;
   result?: CellResult;
+  /** The code `result` came from, so an output the cell's code no longer matches shows as such. */
+  ran?: string;
 }
 
 export interface Notebook {
@@ -40,16 +42,25 @@ export function parseNotebook(content: string): Notebook {
     if (!Array.isArray(v.cells)) return emptyNotebook();
     const seen = new Set<string>();
     const cells = v.cells
-      .filter((c): c is { id: string; code: string; result?: unknown } => !!c && typeof c.id === 'string' && typeof c.code === 'string')
+      .filter((c): c is { id: string; code: string; result?: unknown; ran?: unknown } => !!c && typeof c.id === 'string' && typeof c.code === 'string')
       .filter((c) => !seen.has(c.id) && seen.add(c.id))
-      .map((c) => {
+      .map((c): NotebookCell => {
         const result = cleanResult(c.result);
-        return result ? { id: c.id, code: c.code, result } : { id: c.id, code: c.code };
+        if (!result) return { id: c.id, code: c.code };
+        return typeof c.ran === 'string' ? { id: c.id, code: c.code, result, ran: c.ran } : { id: c.id, code: c.code, result };
       });
     return cells.length ? { cells } : emptyNotebook();
   } catch {
     return emptyNotebook();
   }
+}
+
+/**
+ * Whether a cell's output came from code it no longer has: it was edited after it ran. A notebook
+ * saved before outputs recorded their code doesn't say, so its outputs aren't marked.
+ */
+export function isStale(cell: NotebookCell): boolean {
+  return !!cell.result && cell.ran !== undefined && cell.ran !== cell.code;
 }
 
 export function serializeNotebook(nb: Notebook): string {

@@ -108,6 +108,7 @@ on it runs on your own device, even offline. Your chats never leave it.
   (jsDelivr) the first time, then keeps it on the device for offline use. They follow
   [marimo](https://marimo.io)'s rules: each name is defined in one cell, and running a cell runs
   the cells that use its names too, in order. Shift+Enter runs a cell; Stop restarts Python.
+  An output whose cell was edited after it ran is marked until the cell runs again.
   Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF.
   The `.py` starts with a [PEP 723](https://peps.python.org/pep-0723/) header naming marimo and
   the packages its cells import, so `uv run notebook.py` or `marimo edit --sandbox notebook.py`

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook } from '../src/notebook/format';
+import { isStale, parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook } from '../src/notebook/format';
 
 const nb: Notebook = {
   cells: [
@@ -38,6 +38,19 @@ describe('notebook format', () => {
   it('heads a marimo export with the packages it imports and its Python, for uv run', () => {
     const py = toMarimo(nb, new Map(), { packages: ['numpy', 'marimo', 'scikit-learn'], python: '3.13.2' });
     expect(py.startsWith('# /// script\n# requires-python = ">=3.13"\n# dependencies = [\n#     "marimo",\n#     "numpy",\n#     "scikit-learn",\n# ]\n# ///\n')).toBe(true);
+  });
+
+  it('marks an output whose cell was edited after it ran, and keeps that across a save', () => {
+    const result = { stdout: '', output: { text: '2' }, error: null };
+    const ran = { id: 'a', code: 'x = 1\nx + 1', result, ran: 'x = 1\nx + 1' };
+    expect(isStale(ran)).toBe(false);
+    const edited = { ...ran, code: 'x = 2\nx + 1' };
+    expect(isStale(edited)).toBe(true);
+    expect(isStale(parseNotebook(serializeNotebook({ cells: [edited] })).cells[0]!)).toBe(true);
+    // No output, or one saved before outputs recorded their code: nothing to mark.
+    expect(isStale({ id: 'b', code: 'y', ran: 'x' })).toBe(false);
+    expect(isStale({ id: 'c', code: 'y', result })).toBe(false);
+    expect(parseNotebook(JSON.stringify({ cells: [{ id: 'd', code: 'y', ran: 'x' }] })).cells[0]).toEqual({ id: 'd', code: 'y' });
   });
 
   it('exports Jupyter cells with their outputs', () => {

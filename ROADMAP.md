@@ -169,6 +169,7 @@ Steps, each one or more PRs:
    outputs, HTML and PDF. ~~Packages~~ (done: numpy, pandas and the rest of Pyodide's builds,
    downloaded from its CDN the first time a cell imports one, then cached for offline use).
    ~~A PEP 723 header listing them in the export~~ (done: `uv run` installs what it needs; the list is inferred, so it may need editing).
+   ~~Marking an output whose cell was edited since it ran~~ (done).
    Still to do: rich outputs (tables, charts), and
    measuring memory on an iPhone with a model loaded.
 5. **Notebook help**: ~~write a cell's code from its comment~~ (done: **Write**, with the loaded
