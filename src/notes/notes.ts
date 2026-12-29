@@ -33,6 +33,16 @@ let removedWhileLoading = new Set<string>();
 let clearedWhileLoading = false;
 /** Notes whose latest save failed: shown, but not stored, so an import may still replace them. */
 const unsaved = new Set<string>();
+/**
+ * When this tab last showed a note it saved (`putAt`), deleted one (`deletedAt`) or cleared them
+ * all (`clearedAt`), on a counter that only goes up: a read of the stored notes that started
+ * before such a change doesn't undo it when it lands.
+ */
+let tick = 0;
+const putAt = new Map<string, number>();
+const deletedAt = new Map<string, number>();
+let clearedAt = 0;
+const goneSince = (id: string, start: number) => (deletedAt.get(id) ?? 0) > start || clearedAt > start;
 
 // ---- Other tabs ----
 
@@ -63,12 +73,20 @@ async function receive(m: NotesMessage): Promise<void> {
       notes.value = notes.value.filter((n) => n.id !== m.id);
     } else if (m.type === 'cleared') {
       if (loading) clearedWhileLoading = true;
+      const start = ++tick;
       const stored = await listNotes();
-      // Notes that failed to save here stay shown, as they would have before.
-      notes.value = [...stored, ...notes.value.filter((n) => unsaved.has(n.id) && !stored.some((s) => s.id === n.id))].sort(byNewest);
+      // The stored notes, less any deleted here meanwhile; then notes saved here while the read
+      // ran (whether or not that save has finished) and notes that failed to save here, which
+      // stay shown as they would have before.
+      const merged = new Map<string, Note>();
+      for (const n of stored) if (!goneSince(n.id, start)) merged.set(n.id, n);
+      for (const n of notes.value) if (unsaved.has(n.id) || (putAt.get(n.id) ?? 0) > start) merged.set(n.id, n);
+      notes.value = [...merged.values()].sort(byNewest);
     } else {
+      const start = ++tick;
       const stored = await getNote(m.id);
-      if (!stored) return;
+      // Deleted here while it was read: the read doesn't bring it back.
+      if (!stored || goneSince(m.id, start)) return;
       const here = notes.value.find((n) => n.id === m.id);
       if (here && (here.updatedAt > stored.updatedAt || (here.updatedAt === stored.updatedAt && indexed(here) && !indexed(stored)))) return;
       unsaved.delete(m.id);
@@ -123,6 +141,7 @@ async function storedNotesRead(): Promise<boolean> {
 
 /** Show the note and save it. Rejects (and sets `notesError`) when it couldn't be saved. */
 async function put(note: Note): Promise<void> {
+  putAt.set(note.id, ++tick);
   notes.value = [note, ...notes.value.filter((n) => n.id !== note.id)].sort((a, b) => b.updatedAt - a.updatedAt);
   try {
     await saveNote(note);
@@ -162,6 +181,7 @@ export function addNote(title: string, text: string): Note | null {
 
 export async function removeNote(id: string): Promise<void> {
   const before = notes.value;
+  deletedAt.set(id, ++tick);
   if (loading) removedWhileLoading.add(id);
   notes.value = notes.value.filter((n) => n.id !== id);
   try {
@@ -179,6 +199,7 @@ export async function removeNote(id: string): Promise<void> {
 
 export async function removeAllNotes(): Promise<void> {
   const before = notes.value;
+  clearedAt = ++tick;
   if (loading) clearedWhileLoading = true;
   notes.value = [];
   try {
