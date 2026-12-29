@@ -232,7 +232,7 @@ describe('notes in two tabs', () => {
     await clearAll();
     const [a, ga] = await tab();
     const [b] = await tab();
-    b.addNote('Draft', 'Saved in tab B.');
+    const note = b.addNote('Draft', 'Saved in tab B.')!;
     await settle();
     const { release, reached } = hold(ga, 'list');
     ga.refuse = true;
@@ -244,5 +244,9 @@ describe('notes in two tabs', () => {
     await clearing;
     await settle();
     expect(titles(a)).toEqual([]);
+    // A later save of the same note still shows.
+    await b.importNotes([{ id: note.id, title: 'Draft', text: 'Saved again.', createdAt: note.createdAt, updatedAt: note.updatedAt + 1 }]);
+    await settle();
+    expect(texts(a)).toEqual(['Saved again.']);
   });
 });
