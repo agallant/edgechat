@@ -407,7 +407,7 @@ describe('notes in two tabs', () => {
       const store = await import('../src/notes/store');
       await store.deleteNote(note.id);
       finish();
-      await settle();
+      await a.indexPending();
       expect(await store.getNote(note.id)).toBeUndefined();
     } finally {
       model.embed = undefined;
