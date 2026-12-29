@@ -8,7 +8,7 @@ import { signal } from '@preact/signals';
 import { embed } from '../llm/engine';
 import { chunkText } from './chunk';
 import { EXPLICIT_THRESHOLDS, searchPassages, type Hit, type Passage } from './search';
-import { clearNotes, deleteNote, getNote, listNotes, saveNote, saveUnlessNewer, toExport, type Note, type NoteExport } from './store';
+import { clearNotes, deleteNote, getNote, listNotes, saveIndexed, saveNote, toExport, type Note, type NoteExport } from './store';
 
 export const EMBED_MODEL = 'Xenova/all-MiniLM-L6-v2';
 export const MAX_NOTE_CHARS = 200_000;
@@ -150,25 +150,12 @@ async function storedNotesRead(): Promise<boolean> {
   }
 }
 
-/**
- * Show the note and save it. Rejects (and sets `notesError`) when it couldn't be saved. With
- * `unlessNewer`, a later revision already stored (saved by another tab) is kept, and shown here
- * in its place.
- */
-async function put(note: Note, { unlessNewer = false } = {}): Promise<void> {
-  const mine = ++tick;
-  putAt.set(note.id, mine);
+/** Show the note and save it. Rejects (and sets `notesError`) when it couldn't be saved. */
+async function put(note: Note): Promise<void> {
+  putAt.set(note.id, ++tick);
   notes.value = [note, ...notes.value.filter((n) => n.id !== note.id)].sort((a, b) => b.updatedAt - a.updatedAt);
   try {
-    if (unlessNewer) {
-      const newer = await saveUnlessNewer(note);
-      if (newer) {
-        // Unless the note was changed, deleted or cleared here meanwhile.
-        if (notes.value.includes(note) && !goneSince(note.id, mine)) notes.value = [newer, ...notes.value.filter((n) => n !== note)].sort(byNewest);
-        unsaved.delete(note.id);
-        return;
-      }
-    } else await saveNote(note);
+    await saveNote(note);
     unsaved.delete(note.id);
     notesError.value = null;
     announce({ type: 'changed', id: note.id });
@@ -282,6 +269,38 @@ export async function importNotes(items: NoteExport[]): Promise<number> {
   return added;
 }
 
+/**
+ * Save a note's search index. It never goes over a later stored revision (this tab may not have
+ * heard of it: a delete that failed, and couldn't read the stored copy back, shows the copy from
+ * before), and never brings back a note another tab deleted while it was embedded. Only the
+ * index is new, so it doesn't count as an edit here (`putAt`).
+ */
+async function putIndexed(note: Note): Promise<void> {
+  const start = ++tick;
+  const same = (n: Note | undefined) => n !== undefined && n.updatedAt === note.updatedAt && n.text === note.text;
+  /** Show `next` (or nothing) in place of the note, if it's still the revision that was embedded. */
+  const replace = (next: Note | null) => {
+    if (goneSince(note.id, start) || !same(notes.value.find((n) => n.id === note.id))) return;
+    notes.value = [...(next ? [next] : []), ...notes.value.filter((n) => n.id !== note.id)].sort(byNewest);
+  };
+  try {
+    const r = await saveIndexed(note, !unsaved.has(note.id));
+    if (r.kind === 'newer') replace(r.note);
+    else if (r.kind === 'gone') replace(null);
+    else {
+      replace(note);
+      unsaved.delete(note.id);
+      notesError.value = null;
+      announce({ type: 'changed', id: note.id });
+    }
+  } catch {
+    // Shown indexed for this visit, so it isn't embedded again and again; saved next time.
+    replace(note);
+    unsaved.add(note.id);
+    notesError.value = "Couldn't save your notes on this device. Export them from Settings to keep them.";
+  }
+}
+
 const indexed = (n: Note) => n.embedModel === EMBED_MODEL && n.chunks.every((c) => c.vector);
 
 let indexRun: Promise<void> | null = null;
@@ -324,16 +343,11 @@ async function runIndex(): Promise<void> {
       // only the revision that was embedded gets these vectors (a replacement is picked up next).
       const current = notes.value.find((n) => n.id === note.id);
       if (!current || current.updatedAt !== note.updatedAt || current.text !== note.text) continue;
-      // Never over a later revision that's stored: this tab may not have heard of it (a delete
-      // that failed, and couldn't read the stored copy back, shows the copy from before).
-      await put(
-        {
-          ...current,
-          embedModel: EMBED_MODEL,
-          chunks: current.chunks.map((c, i) => ({ ...c, vector: vectors[i] })),
-        },
-        { unlessNewer: true },
-      ).catch(() => undefined);
+      await putIndexed({
+        ...current,
+        embedModel: EMBED_MODEL,
+        chunks: current.chunks.map((c, i) => ({ ...c, vector: vectors[i] })),
+      });
     }
   } catch (err) {
     semanticError.value = err instanceof Error ? err.message : String(err);

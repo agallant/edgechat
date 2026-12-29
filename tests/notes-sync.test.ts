@@ -249,4 +249,48 @@ describe('notes in two tabs', () => {
     await settle();
     expect(texts(a)).toEqual(['Saved again.']);
   });
+
+  it('never brings back a note another tab deleted while it was being indexed', async () => {
+    await clearAll();
+    let finish = () => {};
+    model.embed = (texts) => new Promise((r) => (finish = () => r(texts.map(() => [1, 0]))));
+    try {
+      const [a] = await tab();
+      const note = a.addNote('Draft', 'Indexed here.')!;
+      await settle();
+      // Deleted in storage before tab A hears of it; then A's embedding finishes.
+      const store = await import('../src/notes/store');
+      await store.deleteNote(note.id);
+      finish();
+      await settle();
+      expect(await store.getNote(note.id)).toBeUndefined();
+      expect(titles(a)).toEqual([]);
+    } finally {
+      model.embed = undefined;
+    }
+  });
+
+  it('never keeps a note through another tab’s clear because indexing finished while it was read', async () => {
+    await clearAll();
+    let finish = () => {};
+    model.embed = (texts) => new Promise((r) => (finish = () => r(texts.map(() => [1, 0]))));
+    try {
+      const [a, ga] = await tab();
+      const [b] = await tab();
+      a.addNote('Draft', 'Indexed here.');
+      await settle();
+      const { release, reached } = hold(ga, 'list');
+      await b.removeAllNotes();
+      // Tab A has read the cleared store and waits; its embedding finishes now.
+      await reached;
+      finish();
+      await settle();
+      release();
+      await settle();
+      expect(titles(a)).toEqual([]);
+      expect(await (await import('../src/notes/store')).listNotes()).toEqual([]);
+    } finally {
+      model.embed = undefined;
+    }
+  });
 });
