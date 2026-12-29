@@ -14,7 +14,6 @@ import json
 import re
 import symtable
 import sys
-import tokenize
 import traceback
 
 GLOBALS = {}
@@ -350,36 +349,49 @@ def imports(code):
 
 
 def _scan_imports(code):
-    """The imports of code that doesn't parse, read from its tokens, so strings and comments don't count."""
+    """The imports of code that doesn't parse, line by line once strings and comments are blanked out.
+
+    Python's own tokenizer gives up at an unclosed bracket or a bad indent, so this reads the
+    quotes itself: whatever else is broken, an \`import\` inside a string or comment never counts.
+    """
     found = set()
-
-    def take(stmt):
-        if len(stmt) > 1 and stmt[0] == "from" and stmt[1].isidentifier() and "import" in stmt:
-            found.add(stmt[1])
-        elif stmt and stmt[0] == "import":
-            first = True
-            for word in stmt[1:]:
-                if word == ",":
-                    first = True
-                    continue
-                if first and word.isidentifier():
-                    found.add(word)
-                first = False
-
-    stmt = []
-    ignore = {tokenize.COMMENT, tokenize.NL, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING}
-    try:
-        for tok in tokenize.generate_tokens(io.StringIO(code).readline):
-            if tok.type == tokenize.NEWLINE or (tok.type == tokenize.OP and tok.string == ";"):
-                take(stmt)
-                stmt = []
-            elif tok.type not in ignore:
-                # Strings (and f-string pieces) stand in as a placeholder, never as words.
-                stmt.append(tok.string if tok.type in (tokenize.NAME, tokenize.OP) else "<value>")
-    except (tokenize.TokenError, SyntaxError):
-        pass
-    take(stmt)
+    for stmt in re.split(r"[\\n;]", _blank_strings(code)):
+        m = re.match(r"\\s*from\\s+([A-Za-z_]\\w*)[\\w.]*\\s+import\\b", stmt)
+        if m:
+            found.add(m.group(1))
+            continue
+        m = re.match(r"\\s*import\\s+(.+)", stmt)
+        if m:
+            for part in m.group(1).split(","):
+                name = re.match(r"\\s*([A-Za-z_]\\w*)", part)
+                if name:
+                    found.add(name.group(1))
     return found
+
+
+def _blank_strings(code):
+    """The code with each string literal replaced by 0 and each comment removed."""
+    out = []
+    i, n = 0, len(code)
+    while i < n:
+        c = code[i]
+        if c == "#":
+            while i < n and code[i] != "\\n":
+                i += 1
+        elif c in "'\\"":
+            quote = code[i : i + 3] if code[i : i + 3] in ('"""', "\\'\\'\\'") else c
+            i += len(quote)
+            while i < n and not code.startswith(quote, i):
+                if code[i] == "\\n" and len(quote) == 1:
+                    break  # An unclosed one-line string ends with its line.
+                i += 2 if code[i] == "\\\\" else 1
+            else:
+                i += len(quote)
+            out.append("0")
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def _last_expr(code):
