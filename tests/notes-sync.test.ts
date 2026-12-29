@@ -384,4 +384,31 @@ describe('notes in two tabs', () => {
     expect((await (await import('../src/notes/store')).getNote(note.id))?.text).toBe('Second version.');
     expect(texts(a)).toEqual(['Second version.']);
   });
+
+  it('never brings back a note saved during another tab’s clear read and deleted before it is indexed', async () => {
+    await clearAll();
+    const [a, ga] = await tab();
+    const [b] = await tab();
+    let finish = () => {};
+    model.embed = (texts) => new Promise((r) => (finish = () => r(texts.map(() => [1, 0]))));
+    try {
+      const { release, reached } = hold(ga, 'list');
+      await b.removeAllNotes();
+      // Tab A has read the empty store and waits; a note saved now is stored after the clear.
+      await reached;
+      const note = a.addNote('New', 'Written during the clear.')!;
+      await settle();
+      release();
+      await settle();
+      expect(titles(a)).toEqual(['New']);
+      // Another tab deletes it before A hears; then A's embedding finishes.
+      const store = await import('../src/notes/store');
+      await store.deleteNote(note.id);
+      finish();
+      await settle();
+      expect(await store.getNote(note.id)).toBeUndefined();
+    } finally {
+      model.embed = undefined;
+    }
+  });
 });

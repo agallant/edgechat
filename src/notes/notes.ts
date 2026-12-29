@@ -102,7 +102,9 @@ async function receive(m: NotesMessage): Promise<void> {
       if (loading) clearedWhileLoading = true;
       const start = ++tick;
       const stored = await listNotes();
-      storedIds.clear();
+      // Notes saved here since the read began stay known as stored: their saves came after the
+      // clear.
+      for (const id of [...storedIds]) if ((putAt.get(id) ?? 0) <= start) storedIds.delete(id);
       for (const n of stored) storedIds.add(n.id);
       // The stored notes, less any deleted here meanwhile; then notes saved here while the read
       // ran (whether or not that save has finished) and notes that failed to save here, which
