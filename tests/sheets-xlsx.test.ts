@@ -296,7 +296,7 @@ describe('Excel files', () => {
 
   it('reads cell formats only from the workbook\u2019s own list, not a differential format or a comment', async () => {
     const styles =
-      '<styleSheet><!-- <cellXfs><xf/><xf numFmtId="10"/></cellXfs> --><numFmts count="1"><numFmt numFmtId="164" formatCode="0%"/></numFmts>' +
+      '<styleSheet><!-- <cellXfs><xf/><xf numFmtId="10"/></cellXfs> --><numFmts count="1"><numFmt formatCode="0%" note="a>b" numFmtId="164"/></numFmts>' +
       '<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs>' +
       '<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="#,##0.00"/></dxf></dxfs></styleSheet>';
     expect((await fromXlsx(await withStyles(styles), { rows: 10, cols: 10 })).formats).toEqual({ A1: '0%' });
@@ -313,5 +313,10 @@ describe('Excel files', () => {
     };
     // 64,000 of each would take seconds if every unclosed tag rescanned the rest.
     expect(await time(64_000)).toBeLessThan(1000);
+    // Closed sections full of unclosed child tags.
+    const children = (n: number) => `<styleSheet><numFmts>${'<numFmt '.repeat(n)}</numFmts><cellXfs>${'<xf '.repeat(n)}</cellXfs></styleSheet>`;
+    const t = performance.now();
+    expect((await fromXlsx(await withStyles(children(64_000)), { rows: 10, cols: 10 })).formats ?? {}).toEqual({});
+    expect(performance.now() - t).toBeLessThan(1000);
   });
 });

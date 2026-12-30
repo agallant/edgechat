@@ -349,18 +349,20 @@ function section(xml: string, name: string): string {
  * Each cell style's number format (by the style's index), from a workbook's styles part: only the
  * formats this app understands, written as the menu writes them.
  */
+// A child tag's attributes stop at the next `<` (which an attribute can't hold), so a run of
+// unclosed tags is skipped in one pass; a `>` inside an attribute, as in `[>=100]`, still reads.
 function styleFormats(part: string | null): (string | null)[] {
   if (!part) return [];
   const styles = withoutComments(part);
   const custom = new Map<number, string>();
   // Only the workbook's own formats: a differential format (`<dxf>`) may reuse an ID for another code.
-  for (const m of section(styles, 'numFmts').matchAll(new RegExp(`${el('numFmt')}\\b([^>]*)>`, 'g'))) {
+  for (const m of section(styles, 'numFmts').matchAll(new RegExp(`${el('numFmt')}\\b([^<]*)>`, 'g'))) {
     const id = Number(attr(m[1]!, 'numFmtId'));
     const code = attr(m[1]!, 'formatCode');
     if (Number.isInteger(id) && code !== undefined) custom.set(id, code);
   }
   const xfs = section(styles, 'cellXfs');
-  return [...xfs.matchAll(new RegExp(`${el('xf')}\\b([^>]*)>`, 'g'))].map((m) => {
+  return [...xfs.matchAll(new RegExp(`${el('xf')}\\b([^<]*)>`, 'g'))].map((m) => {
     const id = Number(attr(m[1]!, 'numFmtId') ?? 0);
     const code = custom.get(id) ?? BUILTIN_FORMATS[id];
     return code ? canonicalFormat(code) : null;
