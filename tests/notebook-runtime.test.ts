@@ -209,6 +209,9 @@ describe('notebook runtime: tables and charts', () => {
     'class Line2D:\n    __module__ = "matplotlib.lines"\n    def __repr__(self): return "<Line2D>"',
     'plt.plot = lambda *a: state["open"].append(Figure()) or [Line2D()]',
     'plt.Line2D = Line2D',
+    'np = types.ModuleType("numpy")',
+    'class ndarray:\n    def __init__(self, items, dtype): self.flat = items; self.dtype = dtype\n    def __repr__(self): return "array(...)"',
+    'np.ndarray = ndarray; np.array = lambda items, dtype=float: ndarray(items, dtype); sys.modules["numpy"] = np',
     'mpl = types.ModuleType("matplotlib"); mpl.__path__ = []; mpl.figure = fig_mod; mpl.axes = ax_mod; mpl.pyplot = plt',
     'sys.modules.update({"matplotlib": mpl, "matplotlib.figure": fig_mod, "matplotlib.axes": ax_mod, "matplotlib.pyplot": plt})',
   ].join('\n');
@@ -266,6 +269,9 @@ describe('notebook runtime: tables and charts', () => {
     expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n([plt.Line2D()], [plt.Line2D()])')?.png).toBe(png);
     expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n{"whiskers": [plt.Line2D()], "caps": []}')?.png).toBe(png);
     expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n([1.0, 2.0], [0, 1], plt.Line2D())')?.png).toBe(png);
+    // df.hist() returns a numpy array of Axes; a numeric array stays data.
+    expect(run('import matplotlib.pyplot as plt, numpy as np\nplt.plot([1])\nnp.array([plt.Line2D()], dtype=object)')?.png).toBe(png);
+    expect(run('import matplotlib.pyplot as plt, numpy as np\nplt.plot([1])\nnp.array([1.0, 2.0])')).toEqual({ text: 'array(...)' });
     // Figures are closed after each cell, so the next one draws nothing it didn't make.
     expect(runAll(['import matplotlib.pyplot as plt\nplt.plot([1])\nNone', 'import matplotlib.pyplot as plt\nlen(plt.get_fignums())'])).toEqual([{ text: '', png }, { text: '0' }]);
     // ...even when the cell fails after drawing.

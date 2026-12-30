@@ -477,13 +477,18 @@ def _png(fig):
 
 def _plotted(value, depth=2):
     """Whether a value is what a pyplot call returns, not data: a matplotlib object (Text, a
-    BarContainer), or lists, tuples or dicts holding one, two levels deep (plt.pie's lists of
-    wedges and labels, plt.boxplot's dict, plt.hist's arrays and bars)."""
+    BarContainer), or lists, tuples, dicts or numpy object arrays holding one, two levels deep
+    (plt.pie's lists of wedges and labels, plt.boxplot's dict, plt.hist's arrays and bars,
+    df.hist()'s array of Axes)."""
     if type(value).__module__.startswith("matplotlib."):
         return True
     if depth <= 0:
         return False
-    if isinstance(value, dict):
+    np = sys.modules.get("numpy")
+    if np is not None and isinstance(value, np.ndarray) and value.dtype == object:
+        # df.hist() and df.plot(subplots=True) return an array of Axes; a numeric array is data.
+        value = value.flat
+    elif isinstance(value, dict):
         value = value.values()
     elif not isinstance(value, (list, tuple)):
         return False

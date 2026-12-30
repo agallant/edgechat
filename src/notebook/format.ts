@@ -48,12 +48,15 @@ function cleanTable(v: unknown): OutputTable | undefined {
   return { columns, rows: rows as string[][], moreRows: count(t.moreRows), moreColumns: count(t.moreColumns) };
 }
 
+/** Well-formed base64 (whole groups of four, padding only at the end) of a PNG (its signature first). */
+const isPngBase64 = (s: string) => s.startsWith('iVBORw0KGgo') && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s);
+
 function cleanOutput(v: unknown): CellOutput | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
   if (typeof o.text !== 'string') return null;
   const out: CellOutput = { text: o.text.slice(0, MAX_OUT) };
-  if (typeof o.png === 'string' && o.png.length <= MAX_PNG && /^[A-Za-z0-9+/]+={0,2}$/.test(o.png)) out.png = o.png;
+  if (typeof o.png === 'string' && o.png.length <= MAX_PNG && isPngBase64(o.png)) out.png = o.png;
   const table = cleanTable(o.table);
   if (table) out.table = table;
   return out.text || out.png || out.table ? out : null;

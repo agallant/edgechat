@@ -54,7 +54,7 @@ describe('notebook format', () => {
   });
 
   it('saves charts only while they fit, so code and text always save', () => {
-    const big = 'A'.repeat(1_400_000);
+    const big = `iVBORw0KGgoA${'A'.repeat(1_400_000 - 12)}`;
     const charts: Notebook = {
       cells: ['a', 'b', 'c'].map((id) => ({ id, code: id, result: { stdout: '', output: { text: id, png: big }, error: null } })),
     };
@@ -95,11 +95,14 @@ describe('notebook format', () => {
         cells: [
           { id: 'a', code: 'x', result: { output: { text: 'x', png: '"><script>' } } },
           { id: 'b', code: 'y', result: { output: { text: 'y', table: { columns: ['a'], rows: [['1', '2']] } } } },
-          { id: 'c', code: 'z', result: { output: { text: '', png: 'AAAA' } } },
+          { id: 'c', code: 'z', result: { output: { text: 'z', png: 'iVBORw0KGgoAAAA' } } },
+          { id: 'd', code: 'w', result: { output: { text: 'w', png: 'iVBORw0KGgoA' } } },
+          { id: 'e', code: 'v', result: { output: { text: 'v', png: 'AAAA' } } },
         ],
       }),
     );
-    expect(bad.cells.map((c) => c.result?.output)).toEqual([{ text: 'x' }, { text: 'y' }, { text: '', png: 'AAAA' }]);
+    // A PNG has whole groups of four (or its padding) and starts with the PNG signature.
+    expect(bad.cells.map((c) => c.result?.output)).toEqual([{ text: 'x' }, { text: 'y' }, { text: 'z' }, { text: 'w', png: 'iVBORw0KGgoA' }, { text: 'v' }]);
     // Every cell escaped, and what's left out said.
     expect(tableHtml(table)).toContain('<td>&#60;b&#62;Ann&#60;/b&#62;</td>');
     expect(tableNote(table)).toBe('120 more rows and 1 more column not shown');
