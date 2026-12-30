@@ -411,9 +411,14 @@ def _reads(expr):
     out = set()
 
     def visit(node, local, root=False):
-        if isinstance(node, ast.Lambda) and root:
-            for default in [*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)]:
+        if isinstance(node, ast.Lambda):
+            args = node.args
+            for default in [*args.defaults, *(d for d in args.kw_defaults if d is not None)]:
                 visit(default, local)
+            if not root:
+                # It may be called at once; its parameters are its own names.
+                params = {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg] if a}
+                visit(node.body, local | params)
             return
         if isinstance(node, ast.Name):
             if isinstance(node.ctx, ast.Load) and node.id not in local:
