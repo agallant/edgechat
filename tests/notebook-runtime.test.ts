@@ -59,6 +59,11 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(missing('total += 1')).toEqual(['total']);
     expect(missing('if ok:\n    total = 0\ntotal += 1')).toEqual(['ok', 'total']);
     expect(missing('total = 0\ndef inc():\n    global total\n    total += 1')).toBeUndefined();
+    // A function that declares a name global and sets it may define it for the cell.
+    expect(missing('def f():\n    global g\n    g = 1\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    for g in range(2):\n        pass\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g += 1\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    g = 1\nf()\ng')).toEqual(['g']);
     // A class body has its own __qualname__ and __module__; elsewhere they aren't defined.
     expect(missing('class C:\n    print(__qualname__, __module__)')).toBeUndefined();
     expect(missing('print(__qualname__)')).toEqual(['__qualname__']);
