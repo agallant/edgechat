@@ -401,15 +401,19 @@ _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
 def _reads(expr):
-    """The names from outside an expression that it reads as it runs.
+    """The names from outside an expression that it reads as it runs, not counting a comprehension's
+    own loop variables.
 
-    Not those read only in a lambda it makes, or in a generator's body (which runs later, as the
-    generator is used), nor a comprehension's own loop variables.
+    When the whole expression is a lambda or a generator, its body runs later, when it's called or
+    used, so only what runs now counts: a lambda's defaults, a generator's first iterable. Anywhere
+    else (\`list(x for x in ...)\`, \`map(lambda: ..., ...)\`) the body may run at once, so it counts.
     """
     out = set()
 
-    def visit(node, local):
-        if isinstance(node, ast.Lambda):
+    def visit(node, local, root=False):
+        if isinstance(node, ast.Lambda) and root:
+            for default in [*node.args.defaults, *(d for d in node.args.kw_defaults if d is not None)]:
+                visit(default, local)
             return
         if isinstance(node, ast.Name):
             if isinstance(node.ctx, ast.Load) and node.id not in local:
@@ -418,12 +422,14 @@ def _reads(expr):
         if isinstance(node, _COMPREHENSIONS):
             # Only the first iterable is evaluated where the comprehension is written.
             visit(node.generators[0].iter, local)
-            if isinstance(node, ast.GeneratorExp):
+            if isinstance(node, ast.GeneratorExp) and root:
                 return
             inner = set(local)
             for gen in node.generators:
                 inner |= _bound_names(gen.target)
             for i, gen in enumerate(node.generators):
+                # A target like \`x.attr\` or \`x[0]\` reads \`x\`; a plain name is bound, not read.
+                visit(gen.target, inner)
                 if i:
                     visit(gen.iter, inner)
                 for cond in gen.ifs:
@@ -434,7 +440,7 @@ def _reads(expr):
         for child in ast.iter_child_nodes(node):
             visit(child, local)
 
-    visit(expr, set())
+    visit(expr, set(), root=True)
     return out
 
 
