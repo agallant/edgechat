@@ -96,6 +96,8 @@ export interface Analysis {
   id: string;
   defs: string[];
   refs: string[];
+  /** The names read that Python doesn't provide (not builtins), so only another cell can. */
+  missing?: string[];
   /** A syntax error, which keeps the cell from running. */
   error?: string;
 }

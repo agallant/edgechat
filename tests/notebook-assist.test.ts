@@ -42,6 +42,14 @@ describe('notebook help', () => {
     expect(checkCode('x = 1', ['x'], { defs: ['x'] })).toEqual({ ok: false, reason: 'redefines x' });
     expect(checkCode('x = (', [], { defs: [], error: 'SyntaxError: x' })).toEqual({ ok: false, reason: 'SyntaxError: x' });
     expect(checkCode('y = n * 2\ny', ['n'], { defs: ['y'] })).toEqual({ ok: true, code: 'y = n * 2\ny' });
+    // A name it reads must come from another cell (Python's analysis lists those that aren't builtins).
+    expect(checkCode('y = m * 2', ['n'], { defs: ['y'], missing: ['m'] })).toEqual({ ok: false, reason: 'uses m, which no cell defines' });
+    expect(checkCode('y = n * 2', ['n'], { defs: ['y'], missing: ['n'] }).ok).toBe(true);
+    // ...or at least appear in one: a cell that doesn't parse is read roughly, which can miss names.
+    expect(checkCode('y = m * 2', [], { defs: ['y'], missing: ['m'] }, ['with open("f") as m:\n    pass\nbad (']).ok).toBe(true);
+    expect(checkCode('y = m * 2', [], { defs: ['y'], missing: ['m'] }, ['mm = 1  # m2']).ok).toBe(false);
+    expect(checkCode('y = größe * 2', [], { defs: ['y'], missing: ['größe'] }, ['größe_x = 1']).ok).toBe(false);
+    expect(checkCode('y = größe * 2', [], { defs: ['y'], missing: ['größe'] }, ['größe = 1']).ok).toBe(true);
     expect(checkCode('<|im_start|>assistant\nx = 1', []).ok).toBe(false);
     // Without Python, a close reading of the names still catches a clash.
     expect(checkCode('n = 20', ['n'])).toEqual({ ok: false, reason: 'redefines n' });

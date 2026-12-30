@@ -48,6 +48,12 @@ describe('notebook runtime: the names a cell defines and reads', () => {
 
   it('counts `x += 1` as a read at the top level, and in a function that declares x global', () => {
     expect(analyze('x += 1').refs).toEqual(['x']);
+    // What a cell reads that Python doesn't provide: not builtins or the module's own names.
+    const missing = (code: string) => (py(`runtime.analyze(${JSON.stringify(code)})`) as { missing?: string[] }).missing;
+    expect(missing('print(len(data), __name__)\ntotal = sum(data)')).toEqual(['data']);
+    expect(missing('print(1)')).toBeUndefined();
+    // After `from m import *` any name may come from m.
+    expect(missing('from math import *\nprint(tau, data)')).toBeUndefined();
     expect(analyze('def h():\n    global z\n    z += 1').refs).toEqual(['z']);
     expect(analyze('def h():\n    return y').refs).toEqual(['y']);
   });

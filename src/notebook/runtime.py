@@ -327,7 +327,18 @@ def analyze(code):
     _aug_targets(tree.body, refs)
     # Builtins stay in: a cell may define `sum` itself, and then the cells that read it read that.
     # A name no cell defines links nothing, and Python finds the builtin.
-    return json.dumps({"defs": sorted(defs), "refs": sorted(refs)})
+    out = {"defs": sorted(defs), "refs": sorted(refs)}
+    # The names read that Python doesn't provide, so another cell must: what a suggestion may use
+    # only if one does. After `from m import *` any name may come from m, so none is listed.
+    star = any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in ast.walk(tree))
+    missing = [] if star else sorted(r for r in refs if r not in _PROVIDED)
+    if missing:
+        out["missing"] = missing
+    return json.dumps(out)
+
+
+# What every cell can read without another cell defining it: the builtins and the module's own names.
+_PROVIDED = frozenset(dir(builtins)) | {"__name__", "__builtins__"}
 
 
 # Modules that come with Pyodide rather than from PyPI.
