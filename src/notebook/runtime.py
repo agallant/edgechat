@@ -461,8 +461,8 @@ def _figure(value):
     return None
 
 
-def _png(fig):
-    """The figure as base64 PNG, or None if it can't be drawn or is too big: the cell's text stays."""
+def _png_bytes(fig):
+    """One figure as PNG bytes, or None if it can't be drawn."""
     buf = io.BytesIO()
     try:
         # Drawing the image is this runtime's step, not the cell's: matplotlib's own warnings about it stay out of the output.
@@ -471,7 +471,35 @@ def _png(fig):
             fig.savefig(buf, format="png", dpi=100, bbox_inches="tight")
     except Exception:  # noqa: BLE001 - a chart that can't be drawn isn't shown
         return None
-    data = base64.b64encode(buf.getvalue()).decode("ascii")
+    return buf.getvalue()
+
+
+def _stacked(images):
+    """Several PNGs as one, top to bottom on white (Pillow comes with matplotlib), or None."""
+    try:
+        from PIL import Image
+
+        frames = [Image.open(io.BytesIO(b)).convert("RGB") for b in images]
+        sheet = Image.new("RGB", (max(f.width for f in frames), sum(f.height for f in frames)), "white")
+        top = 0
+        for f in frames:
+            sheet.paste(f, (0, top))
+            top += f.height
+        buf = io.BytesIO()
+        sheet.save(buf, format="PNG", optimize=True)
+        return buf.getvalue()
+    except Exception:  # noqa: BLE001 - without Pillow, or on a bad image, only the last chart shows
+        return None
+
+
+def _png(figs):
+    """The figures as one base64 PNG, stacked when there are several, or None if they can't be
+    drawn or the image is too big: the cell's text stays."""
+    images = [b for b in (_png_bytes(f) for f in figs) if b]
+    if not images:
+        return None
+    image = (_stacked(images) if len(images) > 1 else None) or images[-1]
+    data = base64.b64encode(image).decode("ascii")
     return data if len(data) <= MAX_PNG else None
 
 
@@ -496,15 +524,16 @@ def _plotted(value, depth=2):
 
 
 def _drawn():
-    """The chart a cell drew with pyplot without returning it (plt.plot(...), plt.show()), or None.
-    Every open figure is closed after, so the next cell starts with none."""
+    """The charts a cell drew with pyplot without returning them (plt.plot(...), plt.figure(),
+    plt.show()), in the order made: [] if none. Every open figure is closed after, so the next
+    cell starts with none."""
     plt = sys.modules.get("matplotlib.pyplot")
     if plt is None:
-        return None
+        return []
     try:
-        return plt.gcf() if plt.get_fignums() else None
+        return [plt.figure(n) for n in plt.get_fignums()]
     except Exception:  # noqa: BLE001 - a chart that can't be found isn't shown
-        return None
+        return []
 
 
 def _close_figures():
@@ -518,14 +547,15 @@ def _show(value):
     # A chart the value is; or one the cell drew, when the value is nothing or only what pyplot
     # returned (lines, a title): figures are closed after every cell, so any open one is this cell's.
     fig = _figure(value)
-    if fig is None and (value is None or _plotted(value)):
-        fig = _drawn()
-    if value is None and fig is None:
+    figs = [fig] if fig is not None else []
+    if not figs and (value is None or _plotted(value)):
+        figs = _drawn()
+    if value is None and not figs:
         return None
     text = "" if value is None else repr(value)
     out = {"text": text[:20000] + ("…" if len(text) > 20000 else "")}
-    if fig is not None:
-        png = _png(fig)
+    if figs:
+        png = _png(figs)
         if png:
             out["png"] = png
     else:

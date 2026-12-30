@@ -196,14 +196,14 @@ describe('notebook runtime: tables and charts', () => {
     'class Series:\n    def __init__(self, values, name): self.values = values; self.name = name\n    def to_frame(self): return DataFrame([self.name], [[v] for v in self.values])',
     'pd.DataFrame = DataFrame; pd.Series = Series; sys.modules["pandas"] = pd',
     'fig_mod = types.ModuleType("matplotlib.figure"); ax_mod = types.ModuleType("matplotlib.axes"); plt = types.ModuleType("matplotlib.pyplot")',
-    'class Figure:\n    def savefig(self, buf, **kw): buf.write(b"PNGDATA")\n    def __repr__(self): return "<Figure>"',
+    'class Figure:\n    def __init__(self, data=b"DATA"): self.data = data\n    def savefig(self, buf, **kw): buf.write(b"PNG" + self.data)\n    def __repr__(self): return "<Figure>"',
     'class Axes:\n    def __init__(self): self.figure = Figure()',
     'class Broken(Figure):\n    def savefig(self, buf, **kw): raise RuntimeError("no renderer")',
     'fig_mod.Broken = Broken',
     'fig_mod.Figure = Figure; ax_mod.Axes = Axes',
     'state = {"open": []}',
     'plt.get_fignums = lambda: list(range(len(state["open"])))',
-    'plt.gcf = lambda: state["open"][-1]',
+    'plt.figure = lambda n=None: state["open"][n] if n is not None else state["open"].append(Figure(b"DATA%d" % len(state["open"]))) or state["open"][-1]',
     'def _close(which): state["open"].clear()',
     'plt.close = _close',
     'class Line2D:\n    __module__ = "matplotlib.lines"\n    def __repr__(self): return "<Line2D>"',
@@ -272,6 +272,19 @@ describe('notebook runtime: tables and charts', () => {
     // df.hist() returns a numpy array of Axes; a numeric array stays data.
     expect(run('import matplotlib.pyplot as plt, numpy as np\nplt.plot([1])\nnp.array([plt.Line2D()], dtype=object)')?.png).toBe(png);
     expect(run('import matplotlib.pyplot as plt, numpy as np\nplt.plot([1])\nnp.array([1.0, 2.0])')).toEqual({ text: 'array(...)' });
+    // Several figures drawn in one cell: stacked into one image by Pillow (it comes with
+    // matplotlib); without it, as here, the last one shows.
+    expect(run('import matplotlib.pyplot as plt\nplt.figure()\nplt.figure()\nNone')).toEqual({ text: '', png: Buffer.from('PNGDATA1').toString('base64') });
+    const pil = [
+      'import types, sys, io',
+      'PIL = types.ModuleType("PIL"); Image = types.ModuleType("PIL.Image"); PIL.Image = Image',
+      'class Frame:\n    def __init__(self, data, w=1, h=1): self.data = data; self.width = w; self.height = h\n    def convert(self, mode): return self\n    def paste(self, f, at): self.data += f.data\n    def save(self, buf, **kw): buf.write(b"SHEET" + self.data)',
+      'Image.open = lambda b: Frame(b.read()); Image.new = lambda mode, size, bg: Frame(b"", *size)',
+      'sys.modules.update({"PIL": PIL, "PIL.Image": Image})',
+    ].join('\n');
+    expect(run(`exec(${JSON.stringify(pil)})\nimport matplotlib.pyplot as plt\nplt.figure()\nplt.figure()\nNone`)?.png).toBe(Buffer.from('SHEETPNGDATA0PNGDATA1').toString('base64'));
+    // A returned figure is that figure alone.
+    expect(run('import matplotlib.pyplot as plt, matplotlib.figure\nplt.figure()\nmatplotlib.figure.Figure()')?.png).toBe(png);
     // Figures are closed after each cell, so the next one draws nothing it didn't make.
     expect(runAll(['import matplotlib.pyplot as plt\nplt.plot([1])\nNone', 'import matplotlib.pyplot as plt\nlen(plt.get_fignums())'])).toEqual([{ text: '', png }, { text: '0' }]);
     // ...even when the cell fails after drawing.
