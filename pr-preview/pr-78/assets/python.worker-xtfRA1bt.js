@@ -562,6 +562,11 @@ def _show(value):
     # returned (lines, a title): figures are closed after every cell, so any open one is this cell's.
     fig = _figure(value)
     figs = [fig] if fig is not None else []
+    if fig is not None:
+        # A figure, or Axes, the cell drew with pyplot: every chart it drew shows, this one included.
+        drawn = _drawn()
+        if any(f is fig for f in drawn):
+            figs = drawn
     if not figs and (value is None or _plotted(value)):
         figs = _drawn()
     if value is None and not figs:
