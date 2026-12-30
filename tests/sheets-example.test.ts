@@ -115,6 +115,9 @@ describe('fill by example', () => {
     expect(fill([['Ada Lovelace', "'Ada"], ['Grace Hopper', '']], 1).grid[1]![1]).toBe("'Grace");
     expect(fill([["'=x y", 'x'], ["'=a b", '']], 1).grid[1]![1]).toBe('a');
     expect(fill([["'=x y", "'=x"], ["'=a b", '']], 1).grid[1]![1]).toBe("'=a");
+    // A result that would read as a formula, or lose its own apostrophe, is marked as text.
+    expect(fill([['Ada', 'Ada'], ["'=x", '']], 1).grid[1]![1]).toBe("'=x");
+    expect(fill([['Ada', 'Ada'], ["''x", '']], 1).grid[1]![1]).toBe("''x");
   });
 
   it('never copies a formula from a row it fills', () => {
