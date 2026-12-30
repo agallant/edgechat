@@ -219,9 +219,10 @@ export function checkCode(code: string, defined: string[], analysis?: { defs: st
 }
 
 /** Whether a name appears in code as a whole word. A Python name is letters (of any script),
- * digits and `_`, none of which a regular expression treats specially. */
+ * digits, combining marks and connectors such as `_`, none of which a regular expression treats
+ * specially; a mark after it (`x\u0301`) makes it a different name. */
 function mentions(code: string, name: string): boolean {
-  return new RegExp(`(?<![\\p{L}\\p{N}_])${name}(?![\\p{L}\\p{N}_])`, 'u').test(code);
+  return new RegExp(`(?<![\\p{L}\\p{N}\\p{M}\\p{Pc}])${name}(?![\\p{L}\\p{N}\\p{M}\\p{Pc}])`, 'u').test(code);
 }
 
 /** The reply as the cell's new text: any of the person's own comments the model dropped go back on top. */

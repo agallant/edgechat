@@ -175,8 +175,9 @@ Steps, each one or more PRs:
 5. **Notebook help**: ~~write a cell's code from its comment~~ (done: **Write**, with the loaded
    model; a suggestion must define no name another cell defines, and must parse when Python is
    running; it runs only when the person presses Run). ~~Explain an error~~ (done: **Explain** on a
-   cell that failed). ~~Check that a suggestion uses only names that exist~~ (done, when Python
-   is running: a name it reads must be a builtin or defined by another cell).
+   cell that failed). ~~Check that a suggestion uses only names that exist~~ (done, a best effort
+   when Python is running: a name it reads must be a builtin or appear in another cell, where a
+   mention in a comment also counts; a star import turns the check off).
 6. **Import**: ~~marimo `.py` (read with Python's own `ast`) and `.ipynb`~~ (done: Open a file
    on the Artifacts screen), Markdown and Marp files.
 7. **Spreadsheets**, starting without the model. ~~A grid with formulas, `.xlsx` and `.csv`~~

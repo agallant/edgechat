@@ -54,6 +54,15 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(missing('print(1)')).toBeUndefined();
     // After `from m import *` any name may come from m.
     expect(missing('from math import *\nprint(tau, data)')).toBeUndefined();
+    // `x += 1` reads x only where the cell hasn't bound it yet.
+    expect(missing('total = 0\nfor i in range(3):\n    total += i\ntotal')).toBeUndefined();
+    expect(missing('total += 1')).toEqual(['total']);
+    expect(missing('if ok:\n    total = 0\ntotal += 1')).toEqual(['ok', 'total']);
+    expect(missing('total = 0\ndef inc():\n    global total\n    total += 1')).toBeUndefined();
+    // A class body has its own __qualname__ and __module__; elsewhere they aren't defined.
+    expect(missing('class C:\n    print(__qualname__, __module__)')).toBeUndefined();
+    expect(missing('print(__qualname__)')).toEqual(['__qualname__']);
+    expect(missing('class C:\n    def f(self):\n        return __module__')).toEqual(['__module__']);
     expect(analyze('def h():\n    global z\n    z += 1').refs).toEqual(['z']);
     expect(analyze('def h():\n    return y').refs).toEqual(['y']);
   });

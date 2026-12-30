@@ -50,6 +50,9 @@ describe('notebook help', () => {
     expect(checkCode('y = m * 2', [], { defs: ['y'], missing: ['m'] }, ['mm = 1  # m2']).ok).toBe(false);
     expect(checkCode('y = größe * 2', [], { defs: ['y'], missing: ['größe'] }, ['größe_x = 1']).ok).toBe(false);
     expect(checkCode('y = größe * 2', [], { defs: ['y'], missing: ['größe'] }, ['größe = 1']).ok).toBe(true);
+    // A combining mark after a name makes it another name.
+    expect(checkCode('print(x)', [], { defs: [], missing: ['x'] }, ['x\u0301 = 1']).ok).toBe(false);
+    expect(checkCode('print(x)', [], { defs: [], missing: ['x'] }, ['x_1 = 1']).ok).toBe(false);
     expect(checkCode('<|im_start|>assistant\nx = 1', []).ok).toBe(false);
     // Without Python, a close reading of the names still catches a clash.
     expect(checkCode('n = 20', ['n'])).toEqual({ ok: false, reason: 'redefines n' });
