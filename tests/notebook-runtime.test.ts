@@ -82,6 +82,15 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(missing('def f():\n    global g\n    g = (x for x in g)\nf()\ng')).toEqual(['g']);
     expect(missing('def f():\n    global g\n    g = [g for _ in range(3)]\nf()\ng')).toEqual(['g']);
     expect(missing('def f():\n    global g\n    g = [y for x in range(3) for y in g]\nf()\ng')).toEqual(['g']);
+    // A lambda's defaults run as it's made; a comprehension's target can read a name.
+    expect(missing('def f():\n    global g\n    g = lambda x=g: x\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = lambda *, x=g: x\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = [0 for g.attr in [1]]\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = [0 for g[0] in [1]]\nf()\ng')).toEqual(['g']);
+    // A generator or lambda inside a call may run at once.
+    expect(missing('def f():\n    global g\n    g = list(g for _ in range(3))\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = sum(g for _ in range(1))\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = list(map(lambda _: g, [1]))\nf()\ng')).toEqual(['g']);
     expect(missing('def f():\n    g = 1\nf()\ng')).toEqual(['g']);
     // A class body has its own __qualname__ and __module__; elsewhere they aren't defined.
     expect(missing('class C:\n    print(__qualname__, __module__)')).toBeUndefined();
