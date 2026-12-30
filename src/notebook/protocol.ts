@@ -37,7 +37,7 @@ export type PyEvent =
   /** Packages a cell imports, being downloaded before it runs (empty once they're in). */
   | { type: 'packages'; names: string[] }
   | { type: 'init-error'; message: string }
-  | { type: 'analyzed'; id: string; cells: { id: string; defs: string[]; refs: string[]; error?: string }[] }
+  | { type: 'analyzed'; id: string; cells: { id: string; defs: string[]; refs: string[]; missing?: string[]; error?: string }[] }
   | { type: 'ran'; id: string; result: CellResult }
   | { type: 'parsed'; id: string; cells: string[] }
   | { type: 'imported'; id: string; modules: string[] }

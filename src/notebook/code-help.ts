@@ -38,7 +38,7 @@ export async function suggestCode(ctx: NotebookContext): Promise<CodeResult> {
       // Python's own parser, when Python is already running (it isn't started just for this).
       const analysis = python.value.kind === 'ready' ? (await analyzeCells([{ id: 'suggestion', code }]))[0] : undefined;
       if (own.signal.aborted) return { kind: 'cancelled' };
-      const check = checkCode(code, ctx.defined, analysis);
+      const check = checkCode(code, ctx.defined, analysis, ctx.others);
       if (check.ok) return { kind: 'ok', code: check.code };
       reason = check.reason;
       if (import.meta.env.DEV) console.info(`Code suggestion dropped (${check.reason}):`, code);

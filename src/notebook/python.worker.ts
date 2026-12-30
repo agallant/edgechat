@@ -41,8 +41,8 @@ async function handle(req: PyRequest): Promise<void> {
   try {
     if (!call) throw new Error('Python isn’t ready.');
     if (req.type === 'analyze') {
-      const cells = req.cells.map((c) => ({ id: c.id, ...(JSON.parse(call!('analyze', c.code)) as { defs?: string[]; refs?: string[]; error?: string }) }));
-      post({ type: 'analyzed', id: req.id, cells: cells.map((c) => ({ id: c.id, defs: c.defs ?? [], refs: c.refs ?? [], error: c.error })) });
+      const cells = req.cells.map((c) => ({ id: c.id, ...(JSON.parse(call!('analyze', c.code)) as { defs?: string[]; refs?: string[]; missing?: string[]; error?: string }) }));
+      post({ type: 'analyzed', id: req.id, cells: cells.map((c) => ({ id: c.id, defs: c.defs ?? [], refs: c.refs ?? [], missing: c.missing, error: c.error })) });
     } else if (req.type === 'imports') {
       const modules = new Set(req.cells.flatMap((code) => JSON.parse(call!('imports', code)) as string[]));
       post({ type: 'imported', id: req.id, modules: [...modules].sort() });

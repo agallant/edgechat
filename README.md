@@ -124,7 +124,10 @@ on it runs on your own device, even offline. Your chats never leave it.
   **Open a file** imports a marimo `.py` or a Jupyter `.ipynb` as a new notebook.
   With a model of 1B parameters or more loaded, **Write** on a cell turns a comment such as
   `# squares of 1..n` into code. It's a preview you accept, checked with Python's own parser
-  when Python is running, and it never redefines a name another cell owns. Nothing runs until
+  when Python is running, and it never redefines a name another cell owns. With Python running,
+  it's also checked for names that don't exist, as a best effort: a name it reads must be
+  Python's own or appear in another cell (even only in a comment there), and after a
+  `from m import *` any name passes. Nothing runs until
   you run the cell. On a cell that failed, **Explain** asks the model why, in a few sentences
   (once the error is from the code the cell has now).
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
