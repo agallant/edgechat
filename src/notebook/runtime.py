@@ -462,13 +462,23 @@ def _figure(value):
 
 
 def _png(fig):
+    """The figure as base64 PNG, or None if it can't be drawn or is too big: the cell's text stays."""
     buf = io.BytesIO()
-    # Drawing the image is this runtime's step, not the cell's: matplotlib's own warnings about it stay out of the output.
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        fig.savefig(buf, format="png", dpi=100, bbox_inches="tight")
+    try:
+        # Drawing the image is this runtime's step, not the cell's: matplotlib's own warnings about it stay out of the output.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fig.savefig(buf, format="png", dpi=100, bbox_inches="tight")
+    except Exception:  # noqa: BLE001 - a chart that can't be drawn isn't shown
+        return None
     data = base64.b64encode(buf.getvalue()).decode("ascii")
     return data if len(data) <= MAX_PNG else None
+
+
+def _plotted(value):
+    """Whether a value is what a pyplot call returns (Line2D lists, Text, BarContainer), not data."""
+    items = value if isinstance(value, (list, tuple)) and value else [value]
+    return all(type(x).__module__.startswith("matplotlib.") for x in items)
 
 
 def _drawn():
@@ -491,8 +501,11 @@ def _close_figures():
 
 
 def _show(value):
-    # A chart the value is, or one the cell drew (figures are closed after every cell, so any open one is this cell's).
-    fig = _figure(value) or _drawn()
+    # A chart the value is; or one the cell drew, when the value is nothing or only what pyplot
+    # returned (lines, a title): figures are closed after every cell, so any open one is this cell's.
+    fig = _figure(value)
+    if fig is None and (value is None or _plotted(value)):
+        fig = _drawn()
     if value is None and fig is None:
         return None
     text = "" if value is None else repr(value)

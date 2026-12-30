@@ -198,13 +198,16 @@ describe('notebook runtime: tables and charts', () => {
     'fig_mod = types.ModuleType("matplotlib.figure"); ax_mod = types.ModuleType("matplotlib.axes"); plt = types.ModuleType("matplotlib.pyplot")',
     'class Figure:\n    def savefig(self, buf, **kw): buf.write(b"PNGDATA")\n    def __repr__(self): return "<Figure>"',
     'class Axes:\n    def __init__(self): self.figure = Figure()',
+    'class Broken(Figure):\n    def savefig(self, buf, **kw): raise RuntimeError("no renderer")',
+    'fig_mod.Broken = Broken',
     'fig_mod.Figure = Figure; ax_mod.Axes = Axes',
     'state = {"open": []}',
     'plt.get_fignums = lambda: list(range(len(state["open"])))',
     'plt.gcf = lambda: state["open"][-1]',
     'def _close(which): state["open"].clear()',
     'plt.close = _close',
-    'plt.plot = lambda *a: state["open"].append(Figure()) or ["<Line2D>"]',
+    'class Line2D:\n    __module__ = "matplotlib.lines"\n    def __repr__(self): return "<Line2D>"',
+    'plt.plot = lambda *a: state["open"].append(Figure()) or [Line2D()]',
     'mpl = types.ModuleType("matplotlib"); mpl.__path__ = []; mpl.figure = fig_mod; mpl.axes = ax_mod; mpl.pyplot = plt',
     'sys.modules.update({"matplotlib": mpl, "matplotlib.figure": fig_mod, "matplotlib.axes": ax_mod, "matplotlib.pyplot": plt})',
   ].join('\n');
@@ -242,7 +245,12 @@ describe('notebook runtime: tables and charts', () => {
     expect(run('import matplotlib.axes\nmatplotlib.axes.Axes()')?.png).toBe(png);
     // Drawn with pyplot and not returned, or with the artists returned: the chart shows.
     expect(run('import matplotlib.pyplot as plt\nplt.plot([1, 2])\nNone')).toEqual({ text: '', png });
-    expect(run('import matplotlib.pyplot as plt\nplt.plot([1, 2])')).toEqual({ text: "['<Line2D>']", png });
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1, 2])')).toEqual({ text: '[<Line2D>]', png });
+    // A value that is data still shows as itself, even if the cell drew a chart too.
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n5')).toEqual({ text: '5' });
+    expect(run('import matplotlib.pyplot as plt, pandas as pd\nplt.plot([1])\npd.DataFrame(["a"], [[1]])')?.png).toBeUndefined();
+    // A chart that can't be drawn leaves the text, not an error.
+    expect(run('import matplotlib.figure\nmatplotlib.figure.Broken()')).toEqual({ text: '<Figure>' });
     // Figures are closed after each cell, so the next one draws nothing it didn't make.
     expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\nx = len(plt.get_fignums())\nplt.close("all")\nx')).toEqual({ text: '1' });
   });
