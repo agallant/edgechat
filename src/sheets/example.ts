@@ -245,9 +245,9 @@ export function fillByExample(grid: Grid, c: number): { grid: Grid; count: numbe
   // Results are text: keep the apostrophe when the examples were marked as text, and where the
   // result would otherwise read as a formula or lose its own leading apostrophe.
   const marked = used.every(({ row }) => (row[c] ?? '').trim().startsWith("'"));
-  // So does a whole number that would read as a different one ("00123", or more digits than a
-  // number holds); other numbers stay numbers.
-  const changes = (v: string) => /^[+-]?\d+$/.test(v) && typeof literal(v) === 'number' && String(literal(v)) !== v.replace(/^\+/, '');
+  // So does a whole number that would read as a different one ("00123", a code like "12E5", or
+  // more digits than a number holds); other numbers stay numbers.
+  const changes = (v: string) => /^[+-]?\d+(?:[eE][+-]?\d+)?$/.test(v) && typeof literal(v) === 'number' && String(literal(v)) !== v.replace(/^\+/, '');
   const asCell = (v: string) => (marked || v.startsWith('=') || v.startsWith("'") || changes(v) ? `'${v}` : v);
   const next = grid.map((row) => [...row]);
   let count = 0;
