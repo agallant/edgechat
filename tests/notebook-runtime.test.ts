@@ -73,6 +73,15 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     // Set first, then read in a later binding; or read only inside a lambda it makes.
     expect(missing('def f():\n    global g\n    g = 1\n    g = g + 1\nf()\ng')).toBeUndefined();
     expect(missing('def f():\n    global g\n    g = lambda: g\nf()\ng')).toBeUndefined();
+    // A generator's body runs later; a comprehension's loop variable is its own.
+    expect(missing('def f():\n    global g\n    g = (g for _ in range(3))\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = [g for g in range(3)]\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = {k: v for k, v in [(1, 2)] if v}\nf()\ng')).toBeUndefined();
+    // Read where it's written: the first iterable, and a list comprehension's body.
+    expect(missing('def f():\n    global g\n    g = [g for g in g]\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = (x for x in g)\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = [g for _ in range(3)]\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = [y for x in range(3) for y in g]\nf()\ng')).toEqual(['g']);
     expect(missing('def f():\n    g = 1\nf()\ng')).toEqual(['g']);
     // A class body has its own __qualname__ and __module__; elsewhere they aren't defined.
     expect(missing('class C:\n    print(__qualname__, __module__)')).toBeUndefined();
