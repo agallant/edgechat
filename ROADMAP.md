@@ -183,8 +183,9 @@ Steps, each one or more PRs:
    EdgeChat's own, as is `.xlsx` reading and writing: SheetJS's npm release is years old with
    open advisories, Univer's `.xlsx` exchange needs its server, and HyperFormula is GPL or paid.
    ~~Fill down, function-name suggestions and number formats~~ (done: formats per cell, kept
-   beside the CSV, read from and written to `.xlsx`). Still to do: fill by example, several
-   sheets in a file. Model help comes last and is narrow: "explain this formula", and "write a formula
+   beside the CSV, read from and written to `.xlsx`). ~~Fill by example~~ (done: whole
+   cells, words and initials, case changes and fixed text, learned from the column's typed cells).
+   Still to do: several sheets in a file. Model help comes last and is narrow: "explain this formula", and "write a formula
    from a description" shown with its result on sample rows.
 
 Collaboration here means the person working with the model. Several people editing together

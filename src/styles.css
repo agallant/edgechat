@@ -2501,6 +2501,8 @@ a {
 
 .sheet-bar {
   display: flex;
+  /* On a narrow phone the buttons go to a second line rather than squeeze the edit bar. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 12px 0;
@@ -2514,7 +2516,7 @@ a {
 }
 
 .sheet-input {
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
   min-height: 44px;
   height: 44px;
