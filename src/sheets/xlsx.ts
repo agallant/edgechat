@@ -223,34 +223,56 @@ function stylesXml(codes: string[]): { xml: string; index: Map<string, number> }
 
 /** One sheet as an .xlsx file, formulas kept, with their current values for apps that don't recalculate. */
 export function toXlsx(grid: Grid, sheetName = 'Sheet1', formats?: Formats): Uint8Array {
-  const g = trimGrid(grid);
-  const values = evaluateGrid(g);
-  // Only the formats of cells that are written, in a fixed order.
-  const used = [...new Set(g.flatMap((row, r) => row.flatMap((raw, c) => (raw !== '' && formats?.[refName(c, r)] ? [formats[refName(c, r)]!] : []))))].sort();
+  return toXlsxBook([formats ? { name: sheetName, grid, formats } : { name: sheetName, grid }]);
+}
+
+/** A sheet's name as Excel allows it: no \\ / ? * [ ] :, at most 31 characters, and not the same as an earlier one. */
+function xlsxName(raw: string, taken: Set<string>): string {
+  const base = raw.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').slice(0, 31).trim() || 'Sheet1';
+  let name = base;
+  for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base.slice(0, 31 - String(i).length - 1).trim()} ${i}`;
+  taken.add(name.toLowerCase());
+  return name;
+}
+
+/** An .xlsx file with these sheets, in order. */
+export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats }[]): Uint8Array {
+  // One list of number formats for the workbook: only those of cells that are written.
+  const book = pages.map((p) => {
+    const g = trimGrid(p.grid);
+    return { ...p, g, values: evaluateGrid(g) };
+  });
+  const used = [
+    ...new Set(book.flatMap(({ g, formats }) => g.flatMap((row, r) => row.flatMap((raw, c) => (raw !== '' && formats?.[refName(c, r)] ? [formats[refName(c, r)]!] : []))))),
+  ].sort();
   const styles = used.length ? stylesXml(used) : null;
-  const rows = g
-    .map((row, r) => {
-      const cells = row
-        .map((raw, c) => {
-          if (raw === '') return '';
-          const ref = refName(c, r);
-          const code = formats?.[ref];
-          return cellXml(ref, raw, values[r]![c]!, code ? (styles?.index.get(code) ?? 0) : 0);
-        })
-        .join('');
-      return cells ? `<row r="${r + 1}">${cells}</row>` : '';
-    })
-    .join('');
-  const name = xml(sheetName.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31).trim() || 'Sheet1');
+  const sheetXml = ({ g, values, formats }: (typeof book)[number]) =>
+    g
+      .map((row, r) => {
+        const cells = row
+          .map((raw, c) => {
+            if (raw === '') return '';
+            const ref = refName(c, r);
+            const code = formats?.[ref];
+            return cellXml(ref, raw, values[r]![c]!, code ? (styles?.index.get(code) ?? 0) : 0);
+          })
+          .join('');
+        return cells ? `<row r="${r + 1}">${cells}</row>` : '';
+      })
+      .join('');
+  const taken = new Set<string>();
+  const names = book.map((p) => xml(xlsxName(p.name, taken)));
+  const n = Math.max(1, book.length);
   const enc = new TextEncoder();
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const each = (f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join('');
   const files: Record<string, string> = {
     '[Content_Types].xml':
       '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
       '<Default Extension="xml" ContentType="application/xml"/>' +
       '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      each((i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`) +
       (styles ? '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' : '') +
       '</Types>',
     '_rels/.rels':
@@ -259,16 +281,19 @@ export function toXlsx(grid: Grid, sheetName = 'Sheet1', formats?: Formats): Uin
       '</Relationships>',
     'xl/workbook.xml':
       '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-      `<sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets>` +
+      `<sheets>${each((i) => `<sheet name="${names[i] ?? 'Sheet1'}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)}</sheets>` +
       // Recalculate on open, so the values follow the formulas in every app.
       '<calcPr fullCalcOnLoad="1"/></workbook>',
     'xl/_rels/workbook.xml.rels':
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
-      (styles ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' : '') +
+      each((i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`) +
+      (styles ? `<Relationship Id="rId${n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` : '') +
       '</Relationships>',
-    'xl/worksheets/sheet1.xml': `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData></worksheet>`,
   };
+  for (let i = 0; i < n; i++) {
+    const page = book[i];
+    files[`xl/worksheets/sheet${i + 1}.xml`] = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${page ? sheetXml(page) : ''}</sheetData></worksheet>`;
+  }
   if (styles) files['xl/styles.xml'] = styles.xml;
   return zip(Object.entries(files).map(([n, s]) => ({ name: n, data: enc.encode(head + s) })));
 }
@@ -369,14 +394,38 @@ function styleFormats(part: string | null): (string | null)[] {
   });
 }
 
-/** The first sheet of an .xlsx file as a grid of what was typed (formulas as "=…", values as text), with the number formats this app understands. */
+/** A sheet read from an .xlsx file: what was typed (formulas as "=…", values as text), with the number formats this app understands. */
+export interface XlsxSheet {
+  name: string;
+  grid: Grid;
+  formats?: Formats;
+}
+
+/** The first sheet of an .xlsx file. */
 export async function fromXlsx(
   bytes: Uint8Array,
   limits: { rows: number; cols: number },
   maxBytes = MAX_PART_BYTES,
 ): Promise<{ grid: Grid; name: string; cut: boolean; formats?: Formats }> {
-  // First the workbook and its relationships, which say where the first sheet and the shared
-  // strings are; then only those. Nothing else in the file (pictures, other sheets) is unpacked.
+  const { sheets, cut } = await fromXlsxBook(bytes, limits, 1, maxBytes);
+  const first = sheets[0]!;
+  const out = { grid: first.grid, name: first.name, cut };
+  return first.formats ? { ...out, formats: first.formats } : out;
+}
+
+/**
+ * The worksheets of an .xlsx file in order, up to `maxSheets` of them. `cut` says cells beyond the
+ * limits were left out, `more` that sheets beyond `maxSheets` were. Chart sheets and other parts
+ * aren't read.
+ */
+export async function fromXlsxBook(
+  bytes: Uint8Array,
+  limits: { rows: number; cols: number },
+  maxSheets: number,
+  maxBytes = MAX_PART_BYTES,
+): Promise<{ sheets: XlsxSheet[]; cut: boolean; more: boolean }> {
+  // First the workbook and its relationships, which say where the sheets and the shared strings
+  // are; then only those. Nothing else in the file (pictures, charts) is unpacked.
   const dec = new TextDecoder();
   const files = new Map<string, Uint8Array>();
   // One budget for everything unpacked, across both steps.
@@ -394,24 +443,51 @@ export async function fromXlsx(
   await load(['xl/workbook.xml', 'xl/_rels/workbook.xml.rels']);
   const book = text('xl/workbook.xml');
   if (!book) throw new Error('This isn’t an Excel workbook.');
-  const first = /<(?:[\w.-]+:)?sheet\b([^>]*)>/.exec(book)?.[1] ?? '';
-  const name = attr(first, 'name') ?? 'Sheet1';
-  const rid = attr(first, '[\\w.-]+:id');
   const rels = [...(text('xl/_rels/workbook.xml.rels') ?? '').matchAll(/<(?:[\w.-]+:)?Relationship\b([^>]*)>/g)].map((m) => m[1]!);
-  const target = rid ? rels.find((a) => attr(a, 'Id') === rid) : undefined;
-  const sheetPath = partPath((target && attr(target, 'Target')) ?? 'worksheets/sheet1.xml');
+  // Each sheet listed in the workbook with the part it's in. A chart, dialog or macro sheet is
+  // passed over; a sheet whose relationship isn't found is taken, when it's the first, to be in
+  // the usual first worksheet part, as before.
+  const listed = [...withoutComments(book).matchAll(/<(?:[\w.-]+:)?sheet\b([^>]*)>/g)].map((m) => m[1]!);
+  const found: { name: string; path: string }[] = [];
+  listed.forEach((a, i) => {
+    const rid = attr(a, '[\\w.-]+:id');
+    const target = rid ? rels.find((r) => attr(r, 'Id') === rid) : undefined;
+    if (target && /\/(?:chartsheet|dialogsheet|macrosheet)$/i.test(attr(target, 'Type') ?? '')) return;
+    const path = target && attr(target, 'Target') ? partPath(attr(target, 'Target')!) : i === 0 ? 'xl/worksheets/sheet1.xml' : null;
+    if (path) found.push({ name: attr(a, 'name') ?? `Sheet${i + 1}`, path });
+  });
+  if (!found.length) found.push({ name: 'Sheet1', path: 'xl/worksheets/sheet1.xml' });
+  const wanted = found.slice(0, Math.max(1, maxSheets));
   const stringsRel = rels.find((a) => /\/sharedStrings$/.test(attr(a, 'Type') ?? ''));
   const stringsPath = partPath((stringsRel && attr(stringsRel, 'Target')) ?? 'sharedStrings.xml');
   const stylesRel = rels.find((a) => /\/styles$/.test(attr(a, 'Type') ?? ''));
   const stylesPath = partPath((stylesRel && attr(stylesRel, 'Target')) ?? 'styles.xml');
-  await load([sheetPath, stringsPath, stylesPath]);
+  await load([...wanted.map((w) => w.path), stringsPath, stylesPath]);
   const cellFormats = styleFormats(text(stylesPath));
-  const formats: Formats = {};
-  const sheet = text(sheetPath);
-  if (!sheet) throw new Error('This workbook’s first sheet couldn’t be read.');
   // An empty item may be written <si/>; it still takes its place in the list.
   const siRe = new RegExp(`${el('si')}\\b[^>]*?(?:/>|>([\\s\\S]*?)${close('si')})`, 'g');
   const shared = [...(text(stringsPath) ?? '').matchAll(siRe)].map((m) => runs(m[1] ?? ''));
+  const sheets: XlsxSheet[] = [];
+  let cut = false;
+  for (const w of wanted) {
+    const part = text(w.path);
+    if (part === null) continue;
+    const read = readCells(part, shared, cellFormats, limits);
+    cut ||= read.cut;
+    sheets.push(read.formats ? { name: w.name, grid: read.grid, formats: read.formats } : { name: w.name, grid: read.grid });
+  }
+  if (!sheets.length) throw new Error('This workbook’s first sheet couldn’t be read.');
+  return { sheets, cut, more: found.length > wanted.length };
+}
+
+/** The cells of one worksheet part. */
+function readCells(
+  sheet: string,
+  shared: string[],
+  cellFormats: (string | null)[],
+  limits: { rows: number; cols: number },
+): { grid: Grid; cut: boolean; formats?: Formats } {
+  const formats: Formats = {};
   /** Shared formulas by their `si`: the first cell's formula and where that cell is. */
   const sharedFormulas = new Map<string, { src: string; c: number; r: number }>();
   const grid: Grid = [];
@@ -455,6 +531,6 @@ export async function fromXlsx(
     const format = cellFormats[Number(attr(attrs, 's') ?? 0)];
     if (format) formats[refName(p.c, p.r)] = format;
   }
-  const out = { grid: grid.map((row) => Array.from({ length: row.length }, (_, c) => row[c] ?? '')), name, cut };
+  const out = { grid: grid.map((row) => Array.from({ length: row.length }, (_, c) => row[c] ?? '')), cut };
   return Object.keys(formats).length ? { ...out, formats } : out;
 }

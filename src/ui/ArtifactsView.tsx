@@ -84,8 +84,8 @@ function ArtifactList() {
         if (here()) openArtifact(a.id);
         return;
       }
-      const { title, content, cut, formats } = await sheetFromFile(file);
-      const a = await createDoc(title, content, 'sheet', formats);
+      const { title, content, cut, ...sheets } = await sheetFromFile(file);
+      const a = await createDoc(title, content, 'sheet', sheets);
       if (cut) importNote.value = `“${a.title}” was larger than a sheet here holds, so only its first part was imported.`;
       if (here() && !cut) openArtifact(a.id);
     } catch (err) {

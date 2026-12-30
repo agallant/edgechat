@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
+import { cleanSheets, storedLength, type SheetPage } from '../sheets/book';
 import { cleanFormats, type Formats } from '../sheets/numfmt';
 
 /**
@@ -18,6 +19,10 @@ export interface Artifact {
   content: string;
   /** A sheet's number formats, by cell name ("B2" → "#,##0.00"), kept beside its CSV. */
   formats?: Formats;
+  /** A sheet file's first sheet's name, when it isn't "Sheet1". */
+  sheetName?: string;
+  /** A sheet file's other sheets, after the first (which is `content` and `formats`). */
+  moreSheets?: SheetPage[];
   createdAt: number;
   updatedAt: number;
   /**
@@ -55,6 +60,11 @@ export const MAX_TITLE = 120;
 /** A generous cap (about 5 MB of text) that keeps one document from filling the device. */
 export const MAX_CONTENT = 5_000_000;
 
+/** The text an artifact keeps, for its size limit: a sheet file's other sheets count too. */
+export function artifactLength(a: Pick<Artifact, 'kind' | 'content' | 'moreSheets'>): number {
+  return a.kind === 'sheet' ? storedLength(a) : a.content.length;
+}
+
 export async function listArtifacts(): Promise<Artifact[]> {
   return (await (await db()).getAllFromIndex('artifacts', 'updatedAt')).reverse();
 }
@@ -84,7 +94,7 @@ export type SaveResult = { kind: 'saved'; artifact: Artifact } | { kind: 'confli
  * since (another tab saved it), neither is lost: this one is saved as a new "conflict copy".
  */
 export async function saveArtifact(a: Artifact, now = Date.now()): Promise<SaveResult> {
-  if (a.content.length > MAX_CONTENT) throw new Error('This document is too large to save on this device.');
+  if (artifactLength(a) > MAX_CONTENT) throw new Error('This document is too large to save on this device.');
   const tx = (await db()).transaction(['artifacts', 'meta'], 'readwrite');
   const store = tx.objectStore('artifacts');
   const stored = await store.get(a.id);
@@ -154,13 +164,19 @@ export interface ArtifactExport {
   title: string;
   content: string;
   formats?: Formats;
+  sheetName?: string;
+  moreSheets?: SheetPage[];
   createdAt: number;
   updatedAt: number;
 }
 
 export function toExport(a: Artifact): ArtifactExport {
   const out: ArtifactExport = { id: a.id, kind: a.kind, title: a.title, content: a.content, createdAt: a.createdAt, updatedAt: a.updatedAt };
-  if (a.kind === 'sheet' && a.formats) out.formats = a.formats;
+  if (a.kind === 'sheet') {
+    if (a.formats) out.formats = a.formats;
+    if (a.sheetName) out.sheetName = a.sheetName;
+    if (a.moreSheets?.length) out.moreSheets = a.moreSheets;
+  }
   return out;
 }
 
@@ -186,10 +202,15 @@ export function parseArtifacts(value: unknown): ArtifactExport[] {
     )
     .map((a) => {
       const out: ArtifactExport = { id: a.id, kind: a.kind, title: cleanTitle(a.title), content: a.content, createdAt: a.createdAt, updatedAt: a.updatedAt };
-      const formats = a.kind === 'sheet' ? cleanFormats(a.formats) : undefined;
-      if (formats) out.formats = formats;
+      if (a.kind === 'sheet') {
+        const formats = cleanFormats(a.formats);
+        if (formats) out.formats = formats;
+        Object.assign(out, cleanSheets(a.sheetName, a.moreSheets));
+      }
       return out;
-    });
+    })
+    // A sheet file's sheets together must fit as one artifact does.
+    .filter((a) => artifactLength(a) <= MAX_CONTENT);
 }
 
 /** Add artifacts from a backup, keeping the newer copy when an id is already here. */

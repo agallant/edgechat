@@ -103,7 +103,9 @@ on it runs on your own device, even offline. Your chats never leave it.
   series. The menu beside it sets how the picked cell shows a number (`1,234.56`, `12%`,
   `$1,234.56` and others) without changing the number; Fill ↓ copies it too. Formats are kept
   beside the sheet's CSV, come along in backups, and go to and from Excel files. **Open a file** on the Artifacts screen
-  imports a CSV or Excel file as a new sheet; Export saves Excel (`.xlsx`, formulas kept), CSV of the values, a web page or PDF.
+  imports a CSV or Excel file as a new sheet, every sheet of a workbook included; Export saves Excel (`.xlsx`, formulas kept, every sheet), CSV of the shown sheet's values, a web page or PDF.
+  A file can hold up to 20 sheets: **+** beside the tabs adds one, and tapping the shown sheet's
+  tab renames or deletes it. For now a formula reads cells of its own sheet only.
 - **Notebooks**: Python cells that run on the device ([Pyodide](https://pyodide.org), Python
   3.14 and its standard library, about 13 MB the first time). A cell that imports a package
   Pyodide builds, such as numpy, pandas or matplotlib, downloads it from Pyodide's CDN
