@@ -1,4 +1,6 @@
-function e(e){let t=/^Loading (.+)$/.exec(e.trim());return t?.[1]?t[1].split(/,\s*|\s+and\s+/).map(e=>e.trim()).filter(e=>/^[\w.-]+$/.test(e)):[]}function t(e,t,n){let r=e.length?e.join(`, `):`the packages this cell imports`;return n?`Couldn’t download ${r} from Pyodide’s package server. ${[...new Set(t.map(e=>e.trim()).filter(Boolean))].join(` `)}`.trim():`Couldn’t download ${r}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`}function n(e,t){return!e.error||!e.importError?e:{...e,error:`${t}\n\n${e.error}`}}new Map(Object.entries({Bio:`biopython`,bs4:`beautifulsoup4`,cv2:`opencv-python`,dateutil:`python-dateutil`,docx:`python-docx`,jwt:`pyjwt`,mpl_toolkits:`matplotlib`,PIL:`pillow`,pptx:`python-pptx`,pywt:`PyWavelets`,sklearn:`scikit-learn`,skimage:`scikit-image`,yaml:`pyyaml`}));var r=`"""EdgeChat's notebook runtime, run inside Pyodide: marimo's rules, and running one cell.
+function e(e){let t=/^Loading (.+)$/.exec(e.trim());return t?.[1]?t[1].split(/,\s*|\s+and\s+/).map(e=>e.trim()).filter(e=>/^[\w.-]+$/.test(e)):[]}function t(e,t){return!e.error||!e.importError?e:{...e,error:`${t}
+
+${e.error}`}}new Map(Object.entries({Bio:`biopython`,bs4:`beautifulsoup4`,cv2:`opencv-python`,dateutil:`python-dateutil`,docx:`python-docx`,jwt:`pyjwt`,mpl_toolkits:`matplotlib`,PIL:`pillow`,pptx:`python-pptx`,pywt:`PyWavelets`,sklearn:`scikit-learn`,skimage:`scikit-image`,yaml:`pyyaml`}));var n=`"""EdgeChat's notebook runtime, run inside Pyodide: marimo's rules, and running one cell.
 
 analyze(code) finds the global names a cell defines and reads, with Python's own symtable, so
 scoping is exactly Python's: names in functions, classes and comprehensions are their own.
@@ -475,10 +477,19 @@ def _png(fig):
     return data if len(data) <= MAX_PNG else None
 
 
-def _plotted(value):
-    """Whether a value is what a pyplot call returns (Line2D lists, Text, BarContainer), not data."""
-    items = value if isinstance(value, (list, tuple)) and value else [value]
-    return all(type(x).__module__.startswith("matplotlib.") for x in items)
+def _plotted(value, depth=2):
+    """Whether a value is what a pyplot call returns, not data: a matplotlib object (Text, a
+    BarContainer), or lists, tuples or dicts holding one, two levels deep (plt.pie's lists of
+    wedges and labels, plt.boxplot's dict, plt.hist's arrays and bars)."""
+    if type(value).__module__.startswith("matplotlib."):
+        return True
+    if depth <= 0:
+        return False
+    if isinstance(value, dict):
+        value = value.values()
+    elif not isinstance(value, (list, tuple)):
+        return False
+    return any(_plotted(x, depth - 1) for x in value)
 
 
 def _drawn():
@@ -640,6 +651,6 @@ def parse_marimo(source):
     if not cells:
         return json.dumps({"error": "No marimo cells (@app.cell) were found in this file."})
     return json.dumps({"cells": cells})
-`;const i=e=>self.postMessage(e);let a=null,o=null;async function s(e,t){try{let{loadPyodide:n}=await import(
+`;const r=e=>self.postMessage(e);let i=null,a=null;async function o(e,t){try{let{loadPyodide:o}=await import(
 /* @vite-ignore */
-`${e}pyodide.mjs`);a=await n({indexURL:e,packageBaseUrl:t,stdout:()=>void 0,stderr:()=>void 0}),a.runPython(r);let s=a.globals;o=(e,...t)=>s.get(e)(...t),i({type:`ready`,version:String(a.runPython(`import sys; sys.version.split()[0]`))})}catch(e){i({type:`init-error`,message:e instanceof Error?e.message:String(e)})}}async function c(e){if(e.type===`forget`)o?.(`forget`,JSON.stringify(e.defs));else if(e.type!==`init`)try{if(!o)throw Error(`Python isn’t ready.`);if(e.type===`analyze`){let t=e.cells.map(e=>({id:e.id,...JSON.parse(o(`analyze`,e.code))}));i({type:`analyzed`,id:e.id,cells:t.map(e=>({id:e.id,defs:e.defs??[],refs:e.refs??[],error:e.error}))})}else if(e.type===`imports`){let t=new Set(e.cells.flatMap(e=>JSON.parse(o(`imports`,e))));i({type:`imported`,id:e.id,modules:[...t].sort()})}else if(e.type===`parse-marimo`){let t=JSON.parse(o(`parse_marimo`,e.source));if(t.error)throw Error(t.error);i({type:`parsed`,id:e.id,cells:t.cells??[]})}else{let t=await l(e.code),r=JSON.parse(o(`run_cell`,e.code,JSON.stringify(e.refs),JSON.stringify(e.defs)));i({type:`ran`,id:e.id,result:t?n(r,t):r})}}catch(t){i({type:`failed`,id:e.id,message:t instanceof Error?t.message:String(t)})}}async function l(n){if(!a)return null;let r=[],o=[];try{await a.loadPackagesFromImports(n,{messageCallback:t=>{let n=e(t);n.length&&(o=n,i({type:`packages`,names:o}))},errorCallback:e=>r.push(e)})}catch(e){r.push(e instanceof Error?e.message:String(e))}finally{o.length&&i({type:`packages`,names:[]})}return r.length?t(o,r,navigator.onLine):null}let u=null,d=Promise.resolve();self.addEventListener(`message`,e=>{if(e.origin&&e.origin!==self.location.origin)return;let t=e.data;if(t.type===`init`){u??=s(t.indexURL,t.packageBaseUrl);return}let n=u??Promise.resolve();d=d.then(()=>n).then(()=>c(t))});
+`${e}pyodide.mjs`);i=await o({indexURL:e,packageBaseUrl:t,stdout:()=>void 0,stderr:()=>void 0}),i.runPython(n);let s=i.globals;a=(e,...t)=>s.get(e)(...t),r({type:`ready`,version:String(i.runPython(`import sys; sys.version.split()[0]`))})}catch(e){r({type:`init-error`,message:e instanceof Error?e.message:String(e)})}}async function s(e){if(e.type===`forget`)a?.(`forget`,JSON.stringify(e.defs));else if(e.type!==`init`)try{if(!a)throw Error(`Python isn’t ready.`);if(e.type===`analyze`){let t=e.cells.map(e=>({id:e.id,...JSON.parse(a(`analyze`,e.code))}));r({type:`analyzed`,id:e.id,cells:t.map(e=>({id:e.id,defs:e.defs??[],refs:e.refs??[],error:e.error}))})}else if(e.type===`imports`){let t=new Set(e.cells.flatMap(e=>JSON.parse(a(`imports`,e))));r({type:`imported`,id:e.id,modules:[...t].sort()})}else if(e.type===`parse-marimo`){let t=JSON.parse(a(`parse_marimo`,e.source));if(t.error)throw Error(t.error);r({type:`parsed`,id:e.id,cells:t.cells??[]})}else{let n=await c(e.code),i=JSON.parse(a(`run_cell`,e.code,JSON.stringify(e.refs),JSON.stringify(e.defs)));r({type:`ran`,id:e.id,result:n?t(i,n):i})}}catch(t){r({type:`failed`,id:e.id,message:t instanceof Error?t.message:String(t)})}}async function c(t){if(!i)return null;let n=[],a=[];try{await i.loadPackagesFromImports(t,{messageCallback:t=>{let n=e(t);n.length&&(a=n,r({type:`packages`,names:a}))},errorCallback:e=>n.push(e)})}catch(e){n.push(e instanceof Error?e.message:String(e))}finally{a.length&&r({type:`packages`,names:[]})}return n.length?function(e,t,n){let r=e.length?e.join(`, `):`the packages this cell imports`;return n?`Couldn’t download ${r} from Pyodide’s package server. ${[...new Set(t.map(e=>e.trim()).filter(Boolean))].join(` `)}`.trim():`Couldn’t download ${r}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`}(a,n,navigator.onLine):null}let l=null,u=Promise.resolve();self.addEventListener(`message`,e=>{if(e.origin&&e.origin!==self.location.origin)return;let t=e.data;if(t.type===`init`){l??=o(t.indexURL,t.packageBaseUrl);return}let n=l??Promise.resolve();u=u.then(()=>n).then(()=>s(t))});
