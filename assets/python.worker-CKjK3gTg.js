@@ -9,16 +9,23 @@ Names starting with "_" stay in the cell.
 """
 
 import ast
+import base64
 import builtins
 import contextlib
 import io
 import json
+import os
 import re
 import symtable
 import sys
 import traceback
+import warnings
 
 GLOBALS = {}
+
+# Charts are drawn to an image, so matplotlib uses its image backend, and plt.show() says nothing.
+os.environ.setdefault("MPLBACKEND", "Agg")
+warnings.filterwarnings("ignore", message=".*non-interactive.*")
 
 
 def _walk_free(table, local, out):
@@ -409,11 +416,125 @@ def _last_expr(code):
     return compile(tree, "<cell>", "exec"), None
 
 
-def _show(value):
-    if value is None:
+TABLE_ROWS = 50
+TABLE_COLS = 30
+TABLE_CELL = 200
+MAX_PNG = 1_500_000
+
+
+def _cell_text(x):
+    text = str(x)
+    return text[:TABLE_CELL] + ("…" if len(text) > TABLE_CELL else "")
+
+
+def _table(value):
+    """A pandas DataFrame or Series as rows of text to show as a table: its first rows and
+    columns, the index first. None for anything else. pandas is only looked at if a cell imported it."""
+    pd = sys.modules.get("pandas")
+    if pd is None:
         return None
-    text = repr(value)
-    return {"text": text[:20000] + ("…" if len(text) > 20000 else "")}
+    if isinstance(value, pd.Series):
+        value = value.to_frame()
+    if not isinstance(value, pd.DataFrame):
+        return None
+    columns = list(value.columns)
+    shown = columns[:TABLE_COLS]
+    index_name = value.index.name
+    header = [_cell_text("" if index_name is None else index_name)] + [_cell_text(c) for c in shown]
+    rows = []
+    for row in value.head(TABLE_ROWS).itertuples(index=True, name=None):
+        rows.append([_cell_text(x) for x in row[: len(shown) + 1]])
+    return {
+        "columns": header,
+        "rows": rows,
+        "moreRows": max(0, len(value) - TABLE_ROWS),
+        "moreColumns": max(0, len(columns) - TABLE_COLS),
+    }
+
+
+def _figure(value):
+    """The matplotlib figure a value is or belongs to (a Figure, or Axes from plt.subplots), or None."""
+    figure = sys.modules.get("matplotlib.figure")
+    if figure is not None and isinstance(value, figure.Figure):
+        return value
+    axes = sys.modules.get("matplotlib.axes")
+    if axes is not None and isinstance(value, axes.Axes):
+        return value.figure
+    return None
+
+
+def _png(fig):
+    """The figure as base64 PNG, or None if it can't be drawn or is too big: the cell's text stays."""
+    buf = io.BytesIO()
+    try:
+        # Drawing the image is this runtime's step, not the cell's: matplotlib's own warnings about it stay out of the output.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fig.savefig(buf, format="png", dpi=100, bbox_inches="tight")
+    except Exception:  # noqa: BLE001 - a chart that can't be drawn isn't shown
+        return None
+    data = base64.b64encode(buf.getvalue()).decode("ascii")
+    return data if len(data) <= MAX_PNG else None
+
+
+def _plotted(value, depth=2):
+    """Whether a value is what a pyplot call returns, not data: a matplotlib object (Text, a
+    BarContainer), or lists, tuples, dicts or numpy object arrays holding one, two levels deep
+    (plt.pie's lists of wedges and labels, plt.boxplot's dict, plt.hist's arrays and bars,
+    df.hist()'s array of Axes)."""
+    if type(value).__module__.startswith("matplotlib."):
+        return True
+    if depth <= 0:
+        return False
+    np = sys.modules.get("numpy")
+    if np is not None and isinstance(value, np.ndarray) and value.dtype == object:
+        # df.hist() and df.plot(subplots=True) return an array of Axes; a numeric array is data.
+        value = value.flat
+    elif isinstance(value, dict):
+        value = value.values()
+    elif not isinstance(value, (list, tuple)):
+        return False
+    return any(_plotted(x, depth - 1) for x in value)
+
+
+def _drawn():
+    """The chart a cell drew with pyplot without returning it (plt.plot(...), plt.show()), or None.
+    Every open figure is closed after, so the next cell starts with none."""
+    plt = sys.modules.get("matplotlib.pyplot")
+    if plt is None:
+        return None
+    try:
+        return plt.gcf() if plt.get_fignums() else None
+    except Exception:  # noqa: BLE001 - a chart that can't be found isn't shown
+        return None
+
+
+def _close_figures():
+    plt = sys.modules.get("matplotlib.pyplot")
+    if plt is not None:
+        with contextlib.suppress(Exception):
+            plt.close("all")
+
+
+def _show(value):
+    # A chart the value is; or one the cell drew, when the value is nothing or only what pyplot
+    # returned (lines, a title): figures are closed after every cell, so any open one is this cell's.
+    fig = _figure(value)
+    if fig is None and (value is None or _plotted(value)):
+        fig = _drawn()
+    if value is None and fig is None:
+        return None
+    text = "" if value is None else repr(value)
+    out = {"text": text[:20000] + ("…" if len(text) > 20000 else "")}
+    if fig is not None:
+        png = _png(fig)
+        if png:
+            out["png"] = png
+    else:
+        table = _table(value)
+        if table:
+            out["table"] = table
+    return out
 
 
 def run_cell(code, refs_json, defs_json):
@@ -433,7 +554,7 @@ def run_cell(code, refs_json, defs_json):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             exec(body, ns)
             value = eval(last, ns) if last is not None else None
-        result["output"] = _show(value)
+            result["output"] = _show(value)
     except BaseException as e:  # noqa: BLE001 - a cell's error is its output
         tb = traceback.TracebackException.from_exception(e)
         # Only the frames in the cell itself.
@@ -442,6 +563,8 @@ def run_cell(code, refs_json, defs_json):
         # Said apart from the text: an unrelated error may mention ImportError in its message.
         if isinstance(e, ImportError):
             result["importError"] = True
+    finally:
+        _close_figures()
     for name in defs:
         if name in ns and not name.startswith("_"):
             GLOBALS[name] = ns[name]
