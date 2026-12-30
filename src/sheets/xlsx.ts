@@ -320,19 +320,46 @@ function partPath(target: string): string {
   return parts.join('/');
 }
 
+/** XML text without its comments, in one pass. An unclosed comment runs to the end. */
+function withoutComments(xml: string): string {
+  let out = '';
+  let at = 0;
+  for (let open = xml.indexOf('<!--'); open >= 0; open = xml.indexOf('<!--', at)) {
+    out += xml.slice(at, open);
+    const end = xml.indexOf('-->', open + 4);
+    if (end < 0) return out;
+    at = end + 3;
+  }
+  return out + xml.slice(at);
+}
+
+/**
+ * What's inside the first element of this name, or '' if there is none or it isn't closed. Each
+ * scan runs once over the text, so a part with many unclosed tags doesn't take quadratic time.
+ */
+function section(xml: string, name: string): string {
+  const open = new RegExp(`${el(name)}(?:\\s[^<>]*)?>`).exec(xml);
+  if (!open || open[0].endsWith('/>')) return '';
+  const rest = xml.slice(open.index + open[0].length);
+  const end = rest.search(new RegExp(close(name)));
+  return end < 0 ? '' : rest.slice(0, end);
+}
+
 /**
  * Each cell style's number format (by the style's index), from a workbook's styles part: only the
  * formats this app understands, written as the menu writes them.
  */
-function styleFormats(styles: string | null): (string | null)[] {
-  if (!styles) return [];
+function styleFormats(part: string | null): (string | null)[] {
+  if (!part) return [];
+  const styles = withoutComments(part);
   const custom = new Map<number, string>();
-  for (const m of styles.matchAll(new RegExp(`${el('numFmt')}\\b([^>]*)>`, 'g'))) {
+  // Only the workbook's own formats: a differential format (`<dxf>`) may reuse an ID for another code.
+  for (const m of section(styles, 'numFmts').matchAll(new RegExp(`${el('numFmt')}\\b([^>]*)>`, 'g'))) {
     const id = Number(attr(m[1]!, 'numFmtId'));
     const code = attr(m[1]!, 'formatCode');
     if (Number.isInteger(id) && code !== undefined) custom.set(id, code);
   }
-  const xfs = new RegExp(`${el('cellXfs')}\\b[^>]*>([\\s\\S]*?)${close('cellXfs')}`).exec(styles)?.[1] ?? '';
+  const xfs = section(styles, 'cellXfs');
   return [...xfs.matchAll(new RegExp(`${el('xf')}\\b([^>]*)>`, 'g'))].map((m) => {
     const id = Number(attr(m[1]!, 'numFmtId') ?? 0);
     const code = custom.get(id) ?? BUILTIN_FORMATS[id];

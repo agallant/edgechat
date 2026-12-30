@@ -284,4 +284,34 @@ describe('Excel files', () => {
     expect(back.grid).toEqual([['1', '2', '45000', '0.5', '9', '9', '9']]);
     expect(back.formats).toEqual({ A1: '#,##0.00', B1: '£#,##0.00', D1: '0.00%', E1: '$#,##0' });
   });
+
+  const withStyles = (styles: string) =>
+    deflatedZip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':
+        '<Relationships><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://x/relationships/styles" Target="styles.xml"/></Relationships>',
+      'xl/styles.xml': styles,
+      'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>1</v></c></row></sheetData></worksheet>',
+    });
+
+  it('reads cell formats only from the workbook\u2019s own list, not a differential format or a comment', async () => {
+    const styles =
+      '<styleSheet><!-- <cellXfs><xf/><xf numFmtId="10"/></cellXfs> --><numFmts count="1"><numFmt numFmtId="164" formatCode="0%"/></numFmts>' +
+      '<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs>' +
+      '<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="#,##0.00"/></dxf></dxfs></styleSheet>';
+    expect((await fromXlsx(await withStyles(styles), { rows: 10, cols: 10 })).formats).toEqual({ A1: '0%' });
+  });
+
+  it('reads a styles part full of unclosed tags in linear time', async () => {
+    const junk = (n: number) => `<styleSheet>${'<cellXfs>'.repeat(n)}<!-- ${'<numFmts>'.repeat(n)}</styleSheet>`;
+    const time = async (n: number) => {
+      const bytes = await withStyles(junk(n));
+      const t = performance.now();
+      const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
+      expect(back.formats ?? {}).toEqual({});
+      return performance.now() - t;
+    };
+    // 64,000 of each would take seconds if every unclosed tag rescanned the rest.
+    expect(await time(64_000)).toBeLessThan(1000);
+  });
 });
