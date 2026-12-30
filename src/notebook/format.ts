@@ -3,7 +3,8 @@
  * Exports: marimo's `.py` (cells as functions taking the names they read and returning those
  * they define) and Jupyter's `.ipynb`.
  */
-import type { CellResult } from './protocol';
+import { MAX_CONTENT } from '../artifacts/store';
+import type { CellOutput, CellResult, OutputTable } from './protocol';
 
 export interface NotebookCell {
   id: string;
@@ -27,12 +28,61 @@ export function emptyNotebook(): Notebook {
   return { cells: [{ id: newCellId(), code: '' }] };
 }
 
+/** As the runtime caps them: a chart's PNG, and a table's rows, columns and cells. */
+const MAX_PNG = 1_500_000;
+const TABLE_ROWS = 50;
+const TABLE_COLS = 31;
+const TABLE_CELL = 201;
+
+/** A cell's length as the runtime counts it, in code points (an emoji is one); the UTF-16 check first bounds the work. */
+const fitsCell = (x: unknown) => typeof x === 'string' && x.length <= 2 * TABLE_CELL && (x.length <= TABLE_CELL || Array.from(x).length <= TABLE_CELL);
+const cellTexts = (v: unknown, max: number): string[] | null => (Array.isArray(v) && v.length <= max && v.every(fitsCell) ? (v as string[]) : null);
+const count = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
+
+function cleanTable(v: unknown): OutputTable | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const t = v as Record<string, unknown>;
+  const columns = cellTexts(t.columns, TABLE_COLS);
+  if (!columns?.length || !Array.isArray(t.rows) || t.rows.length > TABLE_ROWS) return undefined;
+  const rows = t.rows.map((r) => cellTexts(r, columns.length));
+  if (rows.some((r) => r === null)) return undefined;
+  return { columns, rows: rows as string[][], moreRows: count(t.moreRows), moreColumns: count(t.moreColumns) };
+}
+
+/** Well-formed base64 (whole groups of four, padding only at the end) of a PNG (its signature first). */
+const isPngBase64 = (s: string) => s.startsWith('iVBORw0KGgo') && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s);
+
+function cleanOutput(v: unknown): CellOutput | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.text !== 'string') return null;
+  const out: CellOutput = { text: o.text.slice(0, MAX_OUT) };
+  if (typeof o.png === 'string' && o.png.length <= MAX_PNG && isPngBase64(o.png)) out.png = o.png;
+  const table = cleanTable(o.table);
+  if (table) out.table = table;
+  return out.text || out.png || out.table ? out : null;
+}
+
 function cleanResult(v: unknown): CellResult | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const r = v as Record<string, unknown>;
   const text = (x: unknown) => (typeof x === 'string' ? x.slice(0, MAX_OUT) : null);
-  const out = r.output && typeof r.output === 'object' ? text((r.output as Record<string, unknown>).text) : null;
-  return { stdout: text(r.stdout) ?? '', output: out === null ? null : { text: out }, error: text(r.error) };
+  return { stdout: text(r.stdout) ?? '', output: cleanOutput(r.output), error: text(r.error) };
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** A table output as HTML, every cell escaped. */
+export function tableHtml(t: OutputTable): string {
+  const head = `<tr>${t.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr>`;
+  const body = t.rows.map((r) => `<tr>${r.map((c, i) => (i === 0 ? `<th>${escapeHtml(c)}</th>` : `<td>${escapeHtml(c)}</td>`)).join('')}</tr>`).join('');
+  return `<table><thead>${head}</thead><tbody>${body}</tbody></table>${tableNote(t) ? `<p>${escapeHtml(tableNote(t))}</p>` : ''}`;
+}
+
+/** "120 more rows and 4 more columns", or '' when the table is whole. */
+export function tableNote(t: OutputTable): string {
+  const parts = [t.moreRows ? `${t.moreRows} more row${t.moreRows === 1 ? '' : 's'}` : '', t.moreColumns ? `${t.moreColumns} more column${t.moreColumns === 1 ? '' : 's'}` : ''].filter(Boolean);
+  return parts.length ? `${parts.join(' and ')} not shown` : '';
 }
 
 /** The stored notebook, or a new one if the text isn't one (an empty artifact, or damage). */
@@ -63,8 +113,55 @@ export function isStale(cell: NotebookCell): boolean {
   return !!cell.result && cell.ran !== undefined && cell.ran !== cell.code;
 }
 
+/** The notebook as saved, with the charts of only these cells. */
+function serializeWith(nb: Notebook, kept: ReadonlySet<string>): string {
+  if (!nb.cells.some((c) => c.result?.output?.png)) return JSON.stringify({ cells: nb.cells });
+  const cells = nb.cells.map((c) => {
+    const out = c.result?.output;
+    if (!out?.png || kept.has(c.id)) return c;
+    const output = { ...out };
+    delete output.png;
+    return { ...c, result: { ...c.result!, output } };
+  });
+  return JSON.stringify({ cells });
+}
+
+/** The store's limit for one document, less a margin. */
+const SAVE_LIMIT = MAX_CONTENT - 1000;
+
+/** The charts chosen for each notebook state, measured once. */
+const chosen = new WeakMap<Notebook, ReadonlySet<string>>();
+
+/** What a saved chart adds besides its data: `,"png":""`. */
+const PNG_FIELD = ',"png":""'.length;
+
+/**
+ * The cells whose chart is saved with the notebook: in order, while the whole saved notebook
+ * stays within `limit` (the store's limit for one document, less a margin), so code and text
+ * always save. Charts past it show until a reload, and go into exports.
+ */
+export function savedCharts(nb: Notebook, limit = SAVE_LIMIT): ReadonlySet<string> {
+  const kept = new Set<string>();
+  // A notebook without charts keeps nothing, with no need to measure it.
+  if (!nb.cells.some((c) => c.result?.output?.png)) return kept;
+  // Notebooks are replaced, never changed in place, so a choice holds for the same object: saving
+  // and rendering one state measure it once.
+  const known = limit === SAVE_LIMIT ? chosen.get(nb) : undefined;
+  if (known) return known;
+  let left = limit - serializeWith(nb, kept).length;
+  for (const c of nb.cells) {
+    const png = c.result?.output?.png;
+    if (png && png.length + PNG_FIELD <= left) {
+      kept.add(c.id);
+      left -= png.length + PNG_FIELD;
+    }
+  }
+  if (limit === SAVE_LIMIT) chosen.set(nb, kept);
+  return kept;
+}
+
 export function serializeNotebook(nb: Notebook): string {
-  return JSON.stringify({ cells: nb.cells });
+  return serializeWith(nb, savedCharts(nb));
 }
 
 const indent = (code: string) =>
@@ -132,7 +229,12 @@ export function toIpynb(nb: Notebook, pythonVersion = '3.14'): string {
         const outputs: unknown[] = [];
         const r = c.result;
         if (r?.stdout) outputs.push({ output_type: 'stream', name: 'stdout', text: lines(r.stdout) });
-        if (r?.output) outputs.push({ output_type: 'execute_result', execution_count: i + 1, data: { 'text/plain': lines(r.output.text) }, metadata: {} });
+        if (r?.output) {
+          const data: Record<string, unknown> = { 'text/plain': lines(r.output.text) };
+          if (r.output.png) data['image/png'] = r.output.png;
+          if (r.output.table) data['text/html'] = lines(tableHtml(r.output.table));
+          outputs.push({ output_type: 'execute_result', execution_count: i + 1, data, metadata: {} });
+        }
         if (r?.error) {
           const last = r.error.trim().split('\n').at(-1) ?? '';
           const [ename = 'Error', ...rest] = last.split(': ');

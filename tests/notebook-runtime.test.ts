@@ -184,3 +184,97 @@ describe('notebook runtime: reading a marimo file', () => {
     expect(marimo(src)).toEqual(['text = """hello\nworld\n"""\nt2 = """a\nb"""']);
   });
 });
+
+describe('notebook runtime: tables and charts', () => {
+  // pandas and matplotlib aren't installed here, so small stand-ins take their place in
+  // sys.modules: the runtime only looks at modules a cell already imported.
+  const fakes = [
+    'import types, sys',
+    'pd = types.ModuleType("pandas")',
+    'class Index:\n    def __init__(self, name): self.name = name',
+    'class DataFrame:\n    def __init__(self, cols, rows, index_name=None): self.columns = cols; self._rows = rows; self.index = Index(index_name)\n    def __len__(self): return len(self._rows)\n    def head(self, n): return DataFrame(self.columns, self._rows[:n], self.index.name)\n    def itertuples(self, index=True, name=None): return [tuple([i] + list(r)) for i, r in enumerate(self._rows)]',
+    'class Series:\n    def __init__(self, values, name): self.values = values; self.name = name\n    def to_frame(self): return DataFrame([self.name], [[v] for v in self.values])',
+    'pd.DataFrame = DataFrame; pd.Series = Series; sys.modules["pandas"] = pd',
+    'fig_mod = types.ModuleType("matplotlib.figure"); ax_mod = types.ModuleType("matplotlib.axes"); plt = types.ModuleType("matplotlib.pyplot")',
+    'class Figure:\n    def savefig(self, buf, **kw): buf.write(b"PNGDATA")\n    def __repr__(self): return "<Figure>"',
+    'class Axes:\n    def __init__(self): self.figure = Figure()',
+    'class Broken(Figure):\n    def savefig(self, buf, **kw): raise RuntimeError("no renderer")',
+    'fig_mod.Broken = Broken',
+    'fig_mod.Figure = Figure; ax_mod.Axes = Axes',
+    'state = {"open": []}',
+    'plt.get_fignums = lambda: list(range(len(state["open"])))',
+    'plt.gcf = lambda: state["open"][-1]',
+    'def _close(which): state["open"].clear()',
+    'plt.close = _close',
+    'class Line2D:\n    __module__ = "matplotlib.lines"\n    def __repr__(self): return "<Line2D>"',
+    'plt.plot = lambda *a: state["open"].append(Figure()) or [Line2D()]',
+    'plt.Line2D = Line2D',
+    'np = types.ModuleType("numpy")',
+    'class ndarray:\n    def __init__(self, items, dtype): self.flat = items; self.dtype = dtype\n    def __repr__(self): return "array(...)"',
+    'np.ndarray = ndarray; np.array = lambda items, dtype=float: ndarray(items, dtype); sys.modules["numpy"] = np',
+    'mpl = types.ModuleType("matplotlib"); mpl.__path__ = []; mpl.figure = fig_mod; mpl.axes = ax_mod; mpl.pyplot = plt',
+    'sys.modules.update({"matplotlib": mpl, "matplotlib.figure": fig_mod, "matplotlib.axes": ax_mod, "matplotlib.pyplot": plt})',
+  ].join('\n');
+  type Out = { text: string; png?: string; table?: { columns: string[]; rows: string[][]; moreRows: number; moreColumns: number } } | null;
+  const run = (code: string): Out => {
+    const setup = JSON.stringify(fakes);
+    const out = execFileSync(
+      'python3',
+      ['-I', '-c', `import sys; sys.path.insert(0, sys.argv[1]); exec(${setup}); import runtime, json; print(runtime.run_cell(sys.argv[2], "[]", "[]"))`, dir, code],
+      { encoding: 'utf8' },
+    );
+    return (JSON.parse(out) as { output: Out }).output;
+  };
+  // Several cells, one after another in the same Python.
+  const runAll = (codes: string[]): Out[] => {
+    const setup = JSON.stringify(fakes);
+    const out = execFileSync(
+      'python3',
+      ['-I', '-c', `import sys, json; sys.path.insert(0, sys.argv[1]); exec(${setup}); import runtime; print(json.dumps([json.loads(runtime.run_cell(c, "[]", "[]"))["output"] for c in json.loads(sys.argv[2])]))`, dir, JSON.stringify(codes)],
+      { encoding: 'utf8' },
+    );
+    return JSON.parse(out) as Out[];
+  };
+
+  it('shows a DataFrame or Series as a table: its index first, and how much is left out', () => {
+    expect(run('import pandas as pd\npd.DataFrame(["a", "b"], [[1, "<x>"], [2, "y"]], "id")')?.table).toEqual({
+      columns: ['id', 'a', 'b'],
+      rows: [['0', '1', '<x>'], ['1', '2', 'y']],
+      moreRows: 0,
+      moreColumns: 0,
+    });
+    const big = run('import pandas as pd\npd.DataFrame([f"c{i}" for i in range(35)], [[i] * 35 for i in range(60)])')!.table!;
+    expect(big.rows).toHaveLength(50);
+    expect(big.columns).toHaveLength(31);
+    expect(big.rows[0]).toHaveLength(31);
+    expect([big.moreRows, big.moreColumns]).toEqual([10, 5]);
+    expect(run('import pandas as pd\npd.Series([1.5, 2.5], "v")')?.table?.columns).toEqual(['', 'v']);
+    // Anything else is text, as before.
+    expect(run('[1, 2]')).toEqual({ text: '[1, 2]' });
+  });
+
+  it('shows a chart a cell returns or draws, as PNG, and closes it after', () => {
+    const png = Buffer.from('PNGDATA').toString('base64');
+    expect(run('import matplotlib.figure\nmatplotlib.figure.Figure()')).toEqual({ text: '<Figure>', png });
+    expect(run('import matplotlib.axes\nmatplotlib.axes.Axes()')?.png).toBe(png);
+    // Drawn with pyplot and not returned, or with the artists returned: the chart shows.
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1, 2])\nNone')).toEqual({ text: '', png });
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1, 2])')).toEqual({ text: '[<Line2D>]', png });
+    // A value that is data still shows as itself, even if the cell drew a chart too.
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n5')).toEqual({ text: '5' });
+    expect(run('import matplotlib.pyplot as plt, pandas as pd\nplt.plot([1])\npd.DataFrame(["a"], [[1]])')?.png).toBeUndefined();
+    // A chart that can't be drawn leaves the text, not an error.
+    expect(run('import matplotlib.figure\nmatplotlib.figure.Broken()')).toEqual({ text: '<Figure>' });
+    // What plt.pie, plt.boxplot and plt.hist return: matplotlib objects inside lists, tuples or a dict.
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n([plt.Line2D()], [plt.Line2D()])')?.png).toBe(png);
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n{"whiskers": [plt.Line2D()], "caps": []}')?.png).toBe(png);
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n([1.0, 2.0], [0, 1], plt.Line2D())')?.png).toBe(png);
+    // df.hist() returns a numpy array of Axes; a numeric array stays data.
+    expect(run('import matplotlib.pyplot as plt, numpy as np\nplt.plot([1])\nnp.array([plt.Line2D()], dtype=object)')?.png).toBe(png);
+    expect(run('import matplotlib.pyplot as plt, numpy as np\nplt.plot([1])\nnp.array([1.0, 2.0])')).toEqual({ text: 'array(...)' });
+    // Figures are closed after each cell, so the next one draws nothing it didn't make.
+    expect(runAll(['import matplotlib.pyplot as plt\nplt.plot([1])\nNone', 'import matplotlib.pyplot as plt\nlen(plt.get_fignums())'])).toEqual([{ text: '', png }, { text: '0' }]);
+    // ...even when the cell fails after drawing.
+    expect(runAll(['import matplotlib.pyplot as plt\nplt.plot([1])\n1 / 0', 'import matplotlib.pyplot as plt\nlen(plt.get_fignums())'])).toEqual([null, { text: '0' }]);
+  });
+});

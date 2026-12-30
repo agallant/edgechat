@@ -2738,6 +2738,61 @@ table.sheet {
   overflow: auto;
 }
 
+/* A chart: matplotlib draws on white, so it keeps a white card in the dark theme too. */
+.cell-figure {
+  display: block;
+  margin: 6px 0 0;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.cell-table {
+  margin: 6px 0 0;
+}
+
+.cell-table-scroll {
+  max-width: 100%;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.cell-table table {
+  border-collapse: collapse;
+  font: 0.85rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cell-table th,
+.cell-table td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cell-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-soft);
+}
+
+.cell-table tbody th {
+  color: var(--text-soft);
+  font-weight: normal;
+}
+
+.cell-table .hint {
+  margin: 4px 0 0;
+}
+
+.cell-out.stale .cell-figure,
+.cell-out.stale .cell-table-scroll {
+  border-left: 3px dashed var(--text-soft);
+}
+
 .cell-error,
 .cell-blocked {
   color: var(--danger);

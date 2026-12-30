@@ -110,6 +110,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   (jsDelivr) the first time, then keeps it on the device for offline use. They follow
   [marimo](https://marimo.io)'s rules: each name is defined in one cell, and running a cell runs
   the cells that use its names too, in order. Shift+Enter runs a cell; Stop restarts Python.
+  A cell ending in a pandas DataFrame or Series shows it as a table (its first 50 rows and 30
+  columns), and a matplotlib chart, returned or drawn with `plt.plot(...)`, shows as an image.
   An output whose cell was edited after it ran is marked until the cell runs again (or is edited
   back to the code that ran); outputs saved before this was added aren’t marked.
   Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF.

@@ -170,8 +170,8 @@ Steps, each one or more PRs:
    downloaded from its CDN the first time a cell imports one, then cached for offline use).
    ~~A PEP 723 header listing them in the export~~ (done: `uv run` installs what it needs; the list is inferred, so it may need editing).
    ~~Marking an output whose cell was edited since it ran~~ (done).
-   Still to do: rich outputs (tables, charts), and
-   measuring memory on an iPhone with a model loaded.
+   ~~Rich outputs~~ (done: pandas tables and matplotlib charts, kept with the notebook and in its
+   exports). Still to do: measuring memory on an iPhone with a model loaded.
 5. **Notebook help**: ~~write a cell's code from its comment~~ (done: **Write**, with the loaded
    model; a suggestion must define no name another cell defines, and must parse when Python is
    running; it runs only when the person presses Run). ~~Explain an error~~ (done: **Explain** on a
