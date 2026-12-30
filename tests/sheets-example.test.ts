@@ -102,4 +102,38 @@ describe('fill by example', () => {
     expect(fill([['Zoë Ångström', 'Å.'], ['Émile Zola', '']], 1).grid[1]![1]).toBe('Z.');
     expect(fill([['=A2', 'x'], ['=A3', '']], 1).count).toBe(0);
   });
+
+  it('keeps marks with their letters, and takes a whole first letter', () => {
+    expect(fill([['राम कुमार', 'राम'], ['सीता शर्मा', '']], 1).grid[1]![1]).toBe('सीता');
+    expect(fill([['Jose\u0301 Diaz', 'Jose\u0301'], ['Anne Roy', '']], 1).grid[1]![1]).toBe('Anne');
+    expect(fill([['Ada', 'A.'], ['\u{10400}da', '']], 1).grid[1]![1]).toBe('\u{10400}.');
+    expect(fill([['Ada', 'A.'], ['e\u0301mile', '']], 1).grid[1]![1]).toBe('e\u0301.');
+  });
+
+  it('reads a text-marked cell without its apostrophe, and keeps the mark on results', () => {
+    expect(fill([["'Ada Lovelace", 'Ada Lovelace'], ["'Grace Brewster Hopper", '']], 1).grid[1]![1]).toBe('Grace Brewster Hopper');
+    expect(fill([['Ada Lovelace', "'Ada"], ['Grace Hopper', '']], 1).grid[1]![1]).toBe("'Grace");
+    expect(fill([["'=x y", 'x'], ["'=a b", '']], 1).grid[1]![1]).toBe('a');
+    expect(fill([["'=x y", "'=x"], ["'=a b", '']], 1).grid[1]![1]).toBe("'=a");
+  });
+
+  it('never copies a formula from a row it fills', () => {
+    const out = fill([['Ada Lovelace', '1', 'Ada Lovelace'], ['=B2&C2', '2', '']], 2);
+    expect(out.count).toBe(0);
+    expect(out.grid[1]![2]).toBe('');
+  });
+
+  it('leaves out a heading that shares a word with its source heading', () => {
+    const first = fill([['Name', 'First name'], ['Ada Lovelace', 'Ada'], ['Grace Hopper', 'Grace'], ['Alan Turing', '']], 1);
+    expect(first.grid[3]![1]).toBe('Alan');
+    const last = fill([['Full name', 'Last name'], ['Ada Lovelace', 'Lovelace'], ['Grace Hopper', 'Hopper'], ['Alan Turing', '']], 1);
+    expect(last.grid[3]![1]).toBe('Turing');
+  });
+
+  it('splits each cell once, so a cell of many words stays quick', () => {
+    const long = Array.from({ length: 1600 }, (_, i) => `w${i}`).join(' ');
+    const t = performance.now();
+    fill([[long, 'w0'], [long, '']], 1);
+    expect(performance.now() - t).toBeLessThan(400);
+  });
 });

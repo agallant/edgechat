@@ -12,29 +12,51 @@ type Pick = { kind: 'all' } | { kind: 'word' | 'initial'; i: number };
 type Case = 'same' | 'lower' | 'upper' | 'title';
 export type Part = { kind: 'text'; text: string } | { kind: 'take'; col: number; pick: Pick; case: Case };
 
-/** Words are runs of letters and digits, in any script. */
-const WORD = /[\p{L}\p{N}]+/gu;
-const words = (s: string) => s.match(WORD) ?? [];
+/** Words are runs of letters, digits and their marks (vowel signs, decomposed accents), in any script. */
+const WORD = /[\p{L}\p{M}\p{N}]+/gu;
+const WORD_CH = /[\p{L}\p{M}\p{N}]/u;
+// Each cell is split into words once: the search asks for the same cells' words many times.
+const split = new Map<string, string[]>();
+function words(s: string): string[] {
+  let w = split.get(s);
+  if (!w) {
+    if (split.size >= 2000) split.clear();
+    w = s.match(WORD) ?? [];
+    split.set(s, w);
+  }
+  return w;
+}
+/** A word's first letter with any marks on it, whole even beyond 16 bits ("𐐀", "सी"). */
+const initial = (word: string) => word.match(/^[^]\p{M}*/u)?.[0];
+/**
+ * A cell's text as a source or an example, or null for a formula. A leading apostrophe only marks
+ * the cell as text (see `literal` in ./formula), so it isn't part of the text.
+ */
+export function cellText(raw: string | undefined): string | null {
+  const t = (raw ?? '').trim();
+  if (t.startsWith('=')) return null;
+  return (t.startsWith("'") ? t.slice(1) : t).trim();
+}
 const CASES: Case[] = ['same', 'lower', 'upper', 'title'];
 
 function recase(s: string, c: Case): string {
   if (c === 'lower') return s.toLocaleLowerCase();
   if (c === 'upper') return s.toLocaleUpperCase();
-  if (c === 'title') return s.toLocaleLowerCase().replace(/(^|[^\p{L}\p{N}])(\p{L})/gu, (_, a: string, b: string) => a + b.toLocaleUpperCase());
+  if (c === 'title') return s.toLocaleLowerCase().replace(/(^|[^\p{L}\p{M}\p{N}])(\p{L})/gu, (_, a: string, b: string) => a + b.toLocaleUpperCase());
   return s;
 }
 
 /** What a part gives for a row, or null when the row hasn't that piece (no third word). */
 function value(part: Part, row: readonly string[]): string | null {
   if (part.kind === 'text') return part.text;
-  const cell = (row[part.col] ?? '').trim();
+  const cell = cellText(row[part.col]);
   if (!cell) return null;
   let s: string | undefined;
   if (part.pick.kind === 'all') s = cell;
   else {
     const w = words(cell);
     const word = w[part.pick.i < 0 ? w.length + part.pick.i : part.pick.i];
-    s = part.pick.kind === 'word' ? word : word?.[0];
+    s = part.pick.kind === 'word' ? word : word && initial(word);
   }
   return s === undefined ? null : recase(s, part.case);
 }
@@ -56,8 +78,8 @@ function cost(part: Part): number {
 function pieces(row: readonly string[], skip: number): Part[] {
   const out: Part[] = [];
   row.forEach((raw, col) => {
-    const cell = raw.trim();
-    if (col === skip || !cell || cell.startsWith('=')) return;
+    const cell = cellText(raw);
+    if (col === skip || !cell) return;
     const n = words(cell).length;
     const picks: Pick[] = [{ kind: 'all' }];
     for (let i = 0; i < n; i++) {
@@ -91,7 +113,7 @@ export function learn(examples: Example[], col: number): Part[] | null {
     .filter((x): x is { p: Part; v: string } => !!x.v);
   // Within one word of the result, parts are all pieces ("AL" from two initials) or all fixed
   // text: the "l" of a fixed "example.org" isn't taken from "Lovelace".
-  const alnum = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+  const alnum = (ch: string | undefined) => !!ch && WORD_CH.test(ch);
   const midWord = (j: number) => alnum(target[j - 1]) && alnum(target[j]);
   type State = { at: number; parts: Part[]; done: string[]; cost: number };
   const queue = new Heap<State>((a, b) => a.cost - b.cost);
@@ -184,36 +206,46 @@ export function apply(parts: Part[], row: readonly string[]): string | null {
 
 /** A rule that takes something from the row: one made only of fixed text would copy it. */
 const useful = (parts: Part[] | null): parts is Part[] => !!parts?.some((p) => p.kind === 'take');
+/**
+ * A rule the top cell makes on its own that shows it isn't a heading: it takes something from the
+ * row and its fixed text has no letters or digits. A heading such as "First name" beside "Name"
+ * fits "First " and the word "name", which says nothing about the cells below it.
+ */
+const ownRule = (parts: Part[] | null): boolean => useful(parts) && parts.every((p) => p.kind === 'take' || words(p.text).length === 0);
 
 /**
  * Fill column `c` by example. The examples are the column's typed cells (not formulas) on rows
  * with something else in them; when no rule fits them all, the top one is left out, as it's
- * likely a heading. The cells filled are the empty ones below the top example, on rows with
+ * likely a heading, unless it makes a rule of its own (see `ownRule`). The cells filled are the empty ones below the top example, on rows with
  * something else in them that has every piece the rule takes.
  */
 export function fillByExample(grid: Grid, c: number): { grid: Grid; count: number; examples: number } {
-  const hasOther = (row: readonly string[]) => row.some((v, x) => x !== c && v.trim() !== '' && !v.trim().startsWith('='));
+  const hasOther = (row: readonly string[]) => row.some((v, x) => x !== c && !!cellText(v));
   const rows = grid.map((row, r) => ({ row, r })).filter(({ row }) => hasOther(row));
-  const typed = rows.filter(({ row }) => (row[c] ?? '').trim() !== '' && !(row[c] ?? '').trim().startsWith('='));
+  const typed = rows.filter(({ row }) => !!cellText(row[c]));
   const empty = rows.filter(({ row }) => (row[c] ?? '').trim() === '');
   if (!typed.length || !empty.length) return { grid, count: 0, examples: 0 };
-  const tryWith = (ex: typeof typed) => (ex.length ? learn(ex.map(({ row }) => ({ row, out: (row[c] ?? '').trim() })), c) : null);
+  const tryWith = (ex: typeof typed) => (ex.length ? learn(ex.map(({ row }) => ({ row, out: cellText(row[c])! })), c) : null);
   let used = typed;
   let parts = tryWith(used);
   // Only a top example that fits no rule of its own is taken for a heading.
-  if (!parts && typed.length > 1 && !useful(tryWith(typed.slice(0, 1)))) {
+  if (!parts && typed.length > 1 && !ownRule(tryWith(typed.slice(0, 1)))) {
     used = typed.slice(1);
     parts = tryWith(used);
   }
   if (!useful(parts)) return { grid, count: 0, examples: 0 };
   const top = used[0]!.r;
+  // Results are text: keep the apostrophe when the examples were marked as text, and where the
+  // result would otherwise read as a formula or lose its own leading apostrophe.
+  const marked = used.every(({ row }) => (row[c] ?? '').trim().startsWith("'"));
+  const asCell = (v: string) => (marked || v.startsWith('=') || v.startsWith("'") ? `'${v}` : v);
   const next = grid.map((row) => [...row]);
   let count = 0;
   for (const { row, r } of empty) {
     if (r < top) continue;
     const v = apply(parts, row);
     if (v === null || v === '') continue;
-    next[r]![c] = v;
+    next[r]![c] = asCell(v);
     count++;
   }
   return { grid: count ? next : grid, count, examples: used.length };
