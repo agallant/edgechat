@@ -6,6 +6,7 @@
  * gives every example wins; fixed letters and digits cost more than a piece of a cell, so "Ada" is
  * read as the first word of the name, not as the text "Ada". Pure, so it's tested without a screen.
  */
+import { literal } from './formula';
 import type { Grid } from './grid';
 
 type Pick = { kind: 'all' } | { kind: 'word' | 'initial'; i: number };
@@ -113,8 +114,14 @@ export function learn(examples: Example[], col: number): Part[] | null {
     .filter((x): x is { p: Part; v: string } => !!x.v);
   // Within one word of the result, parts are all pieces ("AL" from two initials) or all fixed
   // text: the "l" of a fixed "example.org" isn't taken from "Lovelace".
+  // Places are UTF-16 offsets, so the characters either side are read as whole code points, and
+  // a place inside a surrogate pair (half of "𐐀") counts as inside a word.
   const alnum = (ch: string | undefined) => !!ch && WORD_CH.test(ch);
-  const midWord = (j: number) => alnum(target[j - 1]) && alnum(target[j]);
+  const high = (j: number) => /[\uD800-\uDBFF]/.test(target[j] ?? '');
+  const low = (j: number) => /[\uDC00-\uDFFF]/.test(target[j] ?? '');
+  const before = (j: number) => (low(j - 1) && high(j - 2) ? target.slice(j - 2, j) : target[j - 1]);
+  const after = (j: number) => (j < target.length ? String.fromCodePoint(target.codePointAt(j)!) : undefined);
+  const midWord = (j: number) => (high(j - 1) && low(j)) || (alnum(before(j)) && alnum(after(j)));
   type State = { at: number; parts: Part[]; done: string[]; cost: number };
   const queue = new Heap<State>((a, b) => a.cost - b.cost);
   queue.push({ at: 0, parts: [], done: examples.map(() => ''), cost: 0 });
@@ -238,7 +245,10 @@ export function fillByExample(grid: Grid, c: number): { grid: Grid; count: numbe
   // Results are text: keep the apostrophe when the examples were marked as text, and where the
   // result would otherwise read as a formula or lose its own leading apostrophe.
   const marked = used.every(({ row }) => (row[c] ?? '').trim().startsWith("'"));
-  const asCell = (v: string) => (marked || v.startsWith('=') || v.startsWith("'") ? `'${v}` : v);
+  // So does a whole number that would read as a different one ("00123", or more digits than a
+  // number holds); other numbers stay numbers.
+  const changes = (v: string) => /^[+-]?\d+$/.test(v) && typeof literal(v) === 'number' && String(literal(v)) !== v.replace(/^\+/, '');
+  const asCell = (v: string) => (marked || v.startsWith('=') || v.startsWith("'") || changes(v) ? `'${v}` : v);
   const next = grid.map((row) => [...row]);
   let count = 0;
   for (const { row, r } of empty) {

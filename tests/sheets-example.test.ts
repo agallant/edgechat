@@ -108,6 +108,7 @@ describe('fill by example', () => {
     expect(fill([['Jose\u0301 Diaz', 'Jose\u0301'], ['Anne Roy', '']], 1).grid[1]![1]).toBe('Anne');
     expect(fill([['Ada', 'A.'], ['\u{10400}da', '']], 1).grid[1]![1]).toBe('\u{10400}.');
     expect(fill([['Ada', 'A.'], ['e\u0301mile', '']], 1).grid[1]![1]).toBe('e\u0301.');
+    expect(fill([['Ada', '\u{10400}', 'Ada \u{10400}'], ['Grace', '\u{10401}', '']], 2).grid[1]![2]).toBe('Grace \u{10401}');
   });
 
   it('reads a text-marked cell without its apostrophe, and keeps the mark on results', () => {
@@ -118,6 +119,10 @@ describe('fill by example', () => {
     // A result that would read as a formula, or lose its own apostrophe, is marked as text.
     expect(fill([['Ada', 'Ada'], ["'=x", '']], 1).grid[1]![1]).toBe("'=x");
     expect(fill([['Ada', 'Ada'], ["''x", '']], 1).grid[1]![1]).toBe("''x");
+    // A code with leading zeros (or too many digits for a number) keeps its digits; plain numbers stay numbers.
+    expect(fill([['Code A', 'A'], ['Code 00123', '']], 1).grid[1]![1]).toBe("'00123");
+    expect(fill([['Code A', 'A'], ['Code 12345678901234567890', '']], 1).grid[1]![1]).toBe("'12345678901234567890");
+    expect(fill([['Code A', 'A'], ['Code 123', '']], 1).grid[1]![1]).toBe('123');
   });
 
   it('never copies a formula from a row it fills', () => {
