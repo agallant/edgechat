@@ -192,7 +192,7 @@ export type CodeCheck = { ok: true; code: string } | { ok: false; reason: string
  * Python (`analysis`, from Python's own parser, when Python is running), and no name another
  * cell defines (read with `roughDefs` when Python isn't running).
  */
-export function checkCode(code: string, defined: string[], analysis?: { defs: string[]; error?: string }): CodeCheck {
+export function checkCode(code: string, defined: string[], analysis?: { defs: string[]; missing?: string[]; error?: string }, others: string[] = []): CodeCheck {
   const fail = (reason: string): CodeCheck => ({ ok: false, reason });
   if (!code.trim() || !/^\s*[^#\s]/m.test(code)) return fail('no code');
   if (code.length > 4000 || code.split('\n').length > 80) return fail('too long');
@@ -210,7 +210,19 @@ export function checkCode(code: string, defined: string[], analysis?: { defs: st
   }
   const clash = (analysis?.defs ?? roughDefs(code)).filter((d) => defined.includes(d));
   if (clash.length) return fail(`redefines ${clash.join(', ')}`);
+  // A name it reads that no other cell defines, and that isn't a builtin, would be a NameError on
+  // Run. Only with Python's analysis. A name that appears anywhere in another cell's text passes:
+  // `defined` may come from the rough reading of a cell that doesn't parse, which can miss some.
+  const unknown = (analysis?.missing ?? []).filter((n) => !defined.includes(n) && !others.some((o) => mentions(o, n)));
+  if (unknown.length) return fail(`uses ${unknown.join(', ')}, which no cell defines`);
   return { ok: true, code };
+}
+
+/** Whether a name appears in code as a whole word. A Python name is letters (of any script),
+ * digits, combining marks and connectors such as `_`, none of which a regular expression treats
+ * specially; a mark after it (`x\u0301`) makes it a different name. */
+function mentions(code: string, name: string): boolean {
+  return new RegExp(`(?<![\\p{L}\\p{N}\\p{M}\\p{Pc}])${name}(?![\\p{L}\\p{N}\\p{M}\\p{Pc}])`, 'u').test(code);
 }
 
 /** The reply as the cell's new text: any of the person's own comments the model dropped go back on top. */

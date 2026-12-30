@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// Each check starts a Python process, which takes far longer on a busy CI runner than here.
+vi.setConfig({ testTimeout: 60_000 });
 
 // The notebook runtime is plain Python; the system's Python runs it here (Pyodide runs it in the app).
 const dir = fileURLToPath(new URL('../src/notebook/', import.meta.url));
@@ -48,6 +51,56 @@ describe('notebook runtime: the names a cell defines and reads', () => {
 
   it('counts `x += 1` as a read at the top level, and in a function that declares x global', () => {
     expect(analyze('x += 1').refs).toEqual(['x']);
+    // What a cell reads that Python doesn't provide: not builtins or the module's own names.
+    const missing = (code: string) => (py(`runtime.analyze(${JSON.stringify(code)})`) as { missing?: string[] }).missing;
+    expect(missing('print(len(data), __name__)\ntotal = sum(data)')).toEqual(['data']);
+    expect(missing('print(1)')).toBeUndefined();
+    // After `from m import *` any name may come from m.
+    expect(missing('from math import *\nprint(tau, data)')).toBeUndefined();
+    // `x += 1` reads x only where the cell hasn't bound it yet.
+    expect(missing('total = 0\nfor i in range(3):\n    total += i\ntotal')).toBeUndefined();
+    expect(missing('total += 1')).toEqual(['total']);
+    expect(missing('if ok:\n    total = 0\ntotal += 1')).toEqual(['ok', 'total']);
+    expect(missing('total = 0\ndef inc():\n    global total\n    total += 1')).toBeUndefined();
+    // A function that declares a name global and sets it may define it for the cell.
+    expect(missing('def f():\n    global g\n    g = 1\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    for g in range(2):\n        pass\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g += 1\nf()\ng')).toEqual(['g']);
+    // A binding that reads the global it sets needs it set already.
+    expect(missing('def f():\n    global g\n    g = g + 1\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    for g in g:\n        pass\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    if (g := g + 1):\n        pass\nf()\ng')).toEqual(['g']);
+    // Set first, then read in a later binding; or read only inside a lambda it makes.
+    expect(missing('def f():\n    global g\n    g = 1\n    g = g + 1\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = lambda: g\nf()\ng')).toBeUndefined();
+    // A generator's body runs later; a comprehension's loop variable is its own.
+    expect(missing('def f():\n    global g\n    g = (g for _ in range(3))\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = [g for g in range(3)]\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = {k: v for k, v in [(1, 2)] if v}\nf()\ng')).toBeUndefined();
+    // Read where it's written: the first iterable, and a list comprehension's body.
+    expect(missing('def f():\n    global g\n    g = [g for g in g]\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = (x for x in g)\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = [g for _ in range(3)]\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = [y for x in range(3) for y in g]\nf()\ng')).toEqual(['g']);
+    // A lambda's defaults run as it's made; a comprehension's target can read a name.
+    expect(missing('def f():\n    global g\n    g = lambda x=g: x\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = lambda *, x=g: x\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = [0 for g.attr in [1]]\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = [0 for g[0] in [1]]\nf()\ng')).toEqual(['g']);
+    // A generator or lambda inside a call may run at once.
+    expect(missing('def f():\n    global g\n    g = list(g for _ in range(3))\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = sum(g for _ in range(1))\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = list(map(lambda _: g, [1]))\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = (lambda: g)()\nf()\ng')).toEqual(['g']);
+    // A lambda's own parameters aren't the global.
+    expect(missing('def f():\n    global g\n    g = (lambda g: g)(1)\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = list(map(lambda g: g, range(3)))\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = (lambda *g, **k: (g, k))(1)\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    g = 1\nf()\ng')).toEqual(['g']);
+    // A class body has its own __qualname__ and __module__; elsewhere they aren't defined.
+    expect(missing('class C:\n    print(__qualname__, __module__)')).toBeUndefined();
+    expect(missing('print(__qualname__)')).toEqual(['__qualname__']);
+    expect(missing('class C:\n    def f(self):\n        return __module__')).toEqual(['__module__']);
     expect(analyze('def h():\n    global z\n    z += 1').refs).toEqual(['z']);
     expect(analyze('def h():\n    return y').refs).toEqual(['y']);
   });
