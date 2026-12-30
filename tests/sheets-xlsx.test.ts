@@ -248,4 +248,75 @@ describe('Excel files', () => {
   it('exports values for CSV', () => {
     expect(valuesGrid(grid)[3]).toEqual(['', '', 'Sum', '16']);
   });
+
+  it('writes number formats as Excel styles, and reads them back', async () => {
+    const grid = [['1234.5', '0.256', 'text'], ['=A1*2', '3', '']];
+    const formats = { A1: '€#,##0.00', B1: '0.0%', C1: '0%', A2: '#,##0', C2: '0' };
+    const bytes = toXlsx(grid, 'S', formats);
+    const parts = await unzip(bytes);
+    const styles = dec.decode(parts.get('xl/styles.xml')!);
+    // Excel's own ids where it has one; a custom code, its currency sign quoted, from 164 up.
+    expect(styles).toContain('<numFmt numFmtId="164" formatCode="0.0%"/>');
+    expect(styles).toContain('<numFmt numFmtId="165" formatCode="&quot;€&quot;#,##0.00"/>');
+    expect(styles).toMatch(/<xf numFmtId="3" [^>]*applyNumberFormat="1"\/>/);
+    expect(dec.decode(parts.get('xl/_rels/workbook.xml.rels')!)).toContain('Target="styles.xml"');
+    expect(dec.decode(parts.get('[Content_Types].xml')!)).toContain('/xl/styles.xml');
+    const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
+    // Formats of empty cells aren't written; a text cell keeps its format (as in Excel).
+    expect(back.formats).toEqual({ A1: '€#,##0.00', B1: '0.0%', C1: '0%', A2: '#,##0' });
+    // A sheet without formats gets no styles part.
+    expect((await unzip(toXlsx(grid, 'S'))).has('xl/styles.xml')).toBe(false);
+  });
+
+  it('reads number formats as Excel writes them: by id, quoted or bracketed signs, and others left out', async () => {
+    const bytes = await deflatedZip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':
+        '<Relationships><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://x/relationships/styles" Target="/xl/theme/../styles.xml"/></Relationships>',
+      'xl/styles.xml':
+        '<styleSheet><numFmts count="3"><numFmt numFmtId="170" formatCode="[$£-809]#,##0.00"/><numFmt numFmtId="171" formatCode="yyyy-mm-dd"/><numFmt numFmtId="172" formatCode="\\$#,##0"/></numFmts>' +
+        '<cellStyleXfs count="1"><xf numFmtId="4"/></cellStyleXfs>' +
+        '<cellXfs count="6"><xf numFmtId="0"/><xf numFmtId="4" applyNumberFormat="1"><alignment horizontal="right"/></xf><xf numFmtId="170"/><xf numFmtId="171"/><xf numFmtId="10"/><xf numFmtId="172"/></cellXfs></styleSheet>',
+      'xl/worksheets/sheet1.xml':
+        '<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1" s="2"><v>2</v></c><c r="C1" s="3"><v>45000</v></c><c r="D1" s="4"><v>0.5</v></c><c r="E1" s="5"><v>9</v></c><c r="F1" s="0"><v>9</v></c><c r="G1" s="9"><v>9</v></c></row></sheetData></worksheet>',
+    });
+    const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
+    expect(back.grid).toEqual([['1', '2', '45000', '0.5', '9', '9', '9']]);
+    expect(back.formats).toEqual({ A1: '#,##0.00', B1: '£#,##0.00', D1: '0.00%', E1: '$#,##0' });
+  });
+
+  const withStyles = (styles: string) =>
+    deflatedZip({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':
+        '<Relationships><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://x/relationships/styles" Target="styles.xml"/></Relationships>',
+      'xl/styles.xml': styles,
+      'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>1</v></c></row></sheetData></worksheet>',
+    });
+
+  it('reads cell formats only from the workbook\u2019s own list, not a differential format or a comment', async () => {
+    const styles =
+      '<styleSheet><!-- <cellXfs><xf/><xf numFmtId="10"/></cellXfs> --><numFmts count="1"><numFmt formatCode="0%" note="a>b" numFmtId="164"/></numFmts>' +
+      '<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs>' +
+      '<dxfs count="1"><dxf><numFmt numFmtId="164" formatCode="#,##0.00"/></dxf></dxfs></styleSheet>';
+    expect((await fromXlsx(await withStyles(styles), { rows: 10, cols: 10 })).formats).toEqual({ A1: '0%' });
+  });
+
+  it('reads a styles part full of unclosed tags in linear time', async () => {
+    const junk = (n: number) => `<styleSheet>${'<cellXfs>'.repeat(n)}<!-- ${'<numFmts>'.repeat(n)}</styleSheet>`;
+    const time = async (n: number) => {
+      const bytes = await withStyles(junk(n));
+      const t = performance.now();
+      const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
+      expect(back.formats ?? {}).toEqual({});
+      return performance.now() - t;
+    };
+    // 64,000 of each would take seconds if every unclosed tag rescanned the rest.
+    expect(await time(64_000)).toBeLessThan(1000);
+    // Closed sections full of unclosed child tags.
+    const children = (n: number) => `<styleSheet><numFmts>${'<numFmt '.repeat(n)}</numFmts><cellXfs>${'<xf '.repeat(n)}</cellXfs></styleSheet>`;
+    const t = performance.now();
+    expect((await fromXlsx(await withStyles(children(64_000)), { rows: 10, cols: 10 })).formats ?? {}).toEqual({});
+    expect(performance.now() - t).toBeLessThan(1000);
+  });
 });
