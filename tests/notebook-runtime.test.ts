@@ -208,6 +208,7 @@ describe('notebook runtime: tables and charts', () => {
     'plt.close = _close',
     'class Line2D:\n    __module__ = "matplotlib.lines"\n    def __repr__(self): return "<Line2D>"',
     'plt.plot = lambda *a: state["open"].append(Figure()) or [Line2D()]',
+    'plt.Line2D = Line2D',
     'mpl = types.ModuleType("matplotlib"); mpl.__path__ = []; mpl.figure = fig_mod; mpl.axes = ax_mod; mpl.pyplot = plt',
     'sys.modules.update({"matplotlib": mpl, "matplotlib.figure": fig_mod, "matplotlib.axes": ax_mod, "matplotlib.pyplot": plt})',
   ].join('\n');
@@ -220,6 +221,16 @@ describe('notebook runtime: tables and charts', () => {
       { encoding: 'utf8' },
     );
     return (JSON.parse(out) as { output: Out }).output;
+  };
+  // Several cells, one after another in the same Python.
+  const runAll = (codes: string[]): Out[] => {
+    const setup = JSON.stringify(fakes);
+    const out = execFileSync(
+      'python3',
+      ['-I', '-c', `import sys, json; sys.path.insert(0, sys.argv[1]); exec(${setup}); import runtime; print(json.dumps([json.loads(runtime.run_cell(c, "[]", "[]"))["output"] for c in json.loads(sys.argv[2])]))`, dir, JSON.stringify(codes)],
+      { encoding: 'utf8' },
+    );
+    return JSON.parse(out) as Out[];
   };
 
   it('shows a DataFrame or Series as a table: its index first, and how much is left out', () => {
@@ -251,7 +262,13 @@ describe('notebook runtime: tables and charts', () => {
     expect(run('import matplotlib.pyplot as plt, pandas as pd\nplt.plot([1])\npd.DataFrame(["a"], [[1]])')?.png).toBeUndefined();
     // A chart that can't be drawn leaves the text, not an error.
     expect(run('import matplotlib.figure\nmatplotlib.figure.Broken()')).toEqual({ text: '<Figure>' });
+    // What plt.pie, plt.boxplot and plt.hist return: matplotlib objects inside lists, tuples or a dict.
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n([plt.Line2D()], [plt.Line2D()])')?.png).toBe(png);
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n{"whiskers": [plt.Line2D()], "caps": []}')?.png).toBe(png);
+    expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\n([1.0, 2.0], [0, 1], plt.Line2D())')?.png).toBe(png);
     // Figures are closed after each cell, so the next one draws nothing it didn't make.
-    expect(run('import matplotlib.pyplot as plt\nplt.plot([1])\nx = len(plt.get_fignums())\nplt.close("all")\nx')).toEqual({ text: '1' });
+    expect(runAll(['import matplotlib.pyplot as plt\nplt.plot([1])\nNone', 'import matplotlib.pyplot as plt\nlen(plt.get_fignums())'])).toEqual([{ text: '', png }, { text: '0' }]);
+    // ...even when the cell fails after drawing.
+    expect(runAll(['import matplotlib.pyplot as plt\nplt.plot([1])\n1 / 0', 'import matplotlib.pyplot as plt\nlen(plt.get_fignums())'])).toEqual([null, { text: '0' }]);
   });
 });

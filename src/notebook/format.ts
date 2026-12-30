@@ -33,8 +33,9 @@ const TABLE_ROWS = 50;
 const TABLE_COLS = 31;
 const TABLE_CELL = 201;
 
-const cellTexts = (v: unknown, max: number): string[] | null =>
-  Array.isArray(v) && v.length <= max && v.every((x) => typeof x === 'string' && x.length <= TABLE_CELL) ? (v as string[]) : null;
+/** A cell's length as the runtime counts it, in code points (an emoji is one); the UTF-16 check first bounds the work. */
+const fitsCell = (x: unknown) => typeof x === 'string' && x.length <= 2 * TABLE_CELL && (x.length <= TABLE_CELL || Array.from(x).length <= TABLE_CELL);
+const cellTexts = (v: unknown, max: number): string[] | null => (Array.isArray(v) && v.length <= max && v.every(fitsCell) ? (v as string[]) : null);
 const count = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
 
 function cleanTable(v: unknown): OutputTable | undefined {
@@ -108,8 +109,36 @@ export function isStale(cell: NotebookCell): boolean {
   return !!cell.result && cell.ran !== undefined && cell.ran !== cell.code;
 }
 
+/**
+ * How much chart data a saved notebook keeps in all, well under the store's limit for one
+ * document, so code and text always save. Charts past it show until a reload, and go into exports.
+ */
+export const CHART_BUDGET = 3_000_000;
+
+/** The cells whose chart is saved with the notebook: in order, while they fit in the budget. */
+export function savedCharts(nb: Notebook): Set<string> {
+  const kept = new Set<string>();
+  let left = CHART_BUDGET;
+  for (const c of nb.cells) {
+    const png = c.result?.output?.png;
+    if (png && png.length <= left) {
+      kept.add(c.id);
+      left -= png.length;
+    }
+  }
+  return kept;
+}
+
 export function serializeNotebook(nb: Notebook): string {
-  return JSON.stringify({ cells: nb.cells });
+  const kept = savedCharts(nb);
+  const cells = nb.cells.map((c) => {
+    const out = c.result?.output;
+    if (!out?.png || kept.has(c.id)) return c;
+    const output = { ...out };
+    delete output.png;
+    return { ...c, result: { ...c.result!, output } };
+  });
+  return JSON.stringify({ cells });
 }
 
 const indent = (code: string) =>

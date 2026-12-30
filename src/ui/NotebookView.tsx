@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
-import { emptyNotebook, fromIpynb, isStale, newCellId, parseNotebook, serializeNotebook, tableHtml, tableNote, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
+import { emptyNotebook, fromIpynb, isStale, newCellId, parseNotebook, savedCharts, serializeNotebook, tableHtml, tableNote, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
 import { affected, buildGraph, readersOf } from '../notebook/graph';
 import type { CellResult, OutputTable } from '../notebook/protocol';
 import {
@@ -415,6 +415,7 @@ export function NotebookView({ id }: { id: string }) {
   };
 
   const py = python.value;
+  const chartsKept = savedCharts(nb);
   return (
     <div class="page doc-page notebook-page">
       <ArtifactBar
@@ -576,7 +577,7 @@ export function NotebookView({ id }: { id: string }) {
                   )}
                 </div>
               )}
-              <CellOutput result={c.result} blocked={blocked[c.id]} stale={isStale(c)} />
+              <CellOutput result={c.result} blocked={blocked[c.id]} stale={isStale(c)} unsaved={!!c.result?.output?.png && !chartsKept.has(c.id)} />
               {canHelp && c.result?.error && !blocked[c.id] && !isStale(c) && (help?.id !== c.id || help.kind === 'note') && (
                 <button
                   type="button"
@@ -599,7 +600,7 @@ export function NotebookView({ id }: { id: string }) {
   );
 }
 
-function CellOutput({ result, blocked, stale }: { result?: CellResult; blocked?: string; stale: boolean }) {
+function CellOutput({ result, blocked, stale, unsaved }: { result?: CellResult; blocked?: string; stale: boolean; unsaved: boolean }) {
   if (blocked) return <p class="cell-blocked">{blocked}</p>;
   if (!result) return null;
   return (
@@ -607,7 +608,10 @@ function CellOutput({ result, blocked, stale }: { result?: CellResult; blocked?:
       {stale && <p class="cell-stale">Edited since this ran: Run to update it.</p>}
       {result.stdout && <pre class="cell-stdout">{result.stdout}</pre>}
       {result.output?.png ? (
-        <img class="cell-figure" src={`data:image/png;base64,${result.output.png}`} alt="Chart drawn by this cell" />
+        <>
+          <img class="cell-figure" src={`data:image/png;base64,${result.output.png}`} alt="Chart drawn by this cell" />
+          {unsaved && <p class="hint">The notebook's charts are too big to save together, so this one shows only until you reload. Exports include it.</p>}
+        </>
       ) : result.output?.table ? (
         <OutputTableView table={result.output.table} />
       ) : (

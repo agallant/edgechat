@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isStale, parseNotebook, serializeNotebook, tableHtml, tableNote, toIpynb, toMarimo, type Notebook } from '../src/notebook/format';
+import { CHART_BUDGET, isStale, parseNotebook, savedCharts, serializeNotebook, tableHtml, tableNote, toIpynb, toMarimo, type Notebook } from '../src/notebook/format';
 
 const nb: Notebook = {
   cells: [
@@ -53,6 +53,23 @@ describe('notebook format', () => {
     expect(parseNotebook(JSON.stringify({ cells: [{ id: 'd', code: 'y', ran: 'x' }] })).cells[0]).toEqual({ id: 'd', code: 'y' });
   });
 
+  it('saves charts only while they fit, so code and text always save', () => {
+    const big = 'A'.repeat(1_400_000);
+    const charts: Notebook = {
+      cells: ['a', 'b', 'c'].map((id) => ({ id, code: id, result: { stdout: '', output: { text: id, png: big }, error: null } })),
+    };
+    expect(3 * big.length).toBeGreaterThan(CHART_BUDGET);
+    expect([...savedCharts(charts)]).toEqual(['a', 'b']);
+    const saved = parseNotebook(serializeNotebook(charts));
+    expect(saved.cells.map((c) => c.result?.output)).toEqual([
+      { text: 'a', png: big },
+      { text: 'b', png: big },
+      { text: 'c' },
+    ]);
+    // The notebook in memory keeps every chart.
+    expect(charts.cells[2]!.result!.output!.png).toBe(big);
+  });
+
   it('exports Jupyter cells with their outputs', () => {
     const j = JSON.parse(toIpynb(nb, '3.14.2'));
     expect(j.nbformat).toBe(4);
@@ -87,6 +104,10 @@ describe('notebook format', () => {
     expect(tableHtml(table)).toContain('<td>&#60;b&#62;Ann&#60;/b&#62;</td>');
     expect(tableNote(table)).toBe('120 more rows and 1 more column not shown');
     expect(tableNote({ ...table, moreRows: 0, moreColumns: 0 })).toBe('');
+    // Cell lengths count code points, as the runtime does: an emoji is one, and a cut cell ends in "…".
+    const emoji = { columns: ['', '😀'.repeat(101)], rows: [['0', `${'😀' + 'x'.repeat(199)}…`]], moreRows: 0, moreColumns: 0 };
+    const withEmoji: Notebook = { cells: [{ id: 'e', code: 'df', result: { stdout: '', output: { text: 'df', table: emoji }, error: null } }] };
+    expect(parseNotebook(serializeNotebook(withEmoji))).toEqual(withEmoji);
     const j = JSON.parse(toIpynb(rich));
     expect(j.cells[0].outputs[0].data['image/png']).toBe('iVBORw0KGgo=');
     expect(j.cells[1].outputs[0].data['text/html'].join('')).toBe(tableHtml(table));

@@ -475,10 +475,19 @@ def _png(fig):
     return data if len(data) <= MAX_PNG else None
 
 
-def _plotted(value):
-    """Whether a value is what a pyplot call returns (Line2D lists, Text, BarContainer), not data."""
-    items = value if isinstance(value, (list, tuple)) and value else [value]
-    return all(type(x).__module__.startswith("matplotlib.") for x in items)
+def _plotted(value, depth=2):
+    """Whether a value is what a pyplot call returns, not data: a matplotlib object (Text, a
+    BarContainer), or lists, tuples or dicts holding one, two levels deep (plt.pie's lists of
+    wedges and labels, plt.boxplot's dict, plt.hist's arrays and bars)."""
+    if type(value).__module__.startswith("matplotlib."):
+        return True
+    if depth <= 0:
+        return False
+    if isinstance(value, dict):
+        value = value.values()
+    elif not isinstance(value, (list, tuple)):
+        return False
+    return any(_plotted(x, depth - 1) for x in value)
 
 
 def _drawn():
