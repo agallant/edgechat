@@ -85,6 +85,13 @@ describe('notebook format', () => {
     const exact = serializeNotebook(one).length;
     expect([...savedCharts(one, exact)]).toEqual(['z']);
     expect([...savedCharts(one, exact - 1)]).toEqual([]);
+    // Saving and rendering the same state measure it once; a new state is measured again.
+    expect(savedCharts(charts)).toBe(savedCharts(charts));
+    expect(savedCharts({ cells: [...charts.cells] })).not.toBe(savedCharts(charts));
+    // A notebook without charts saves as it is.
+    const plain: Notebook = { cells: [{ id: 'x', code: 'x', result: { stdout: 'y', output: { text: 'y' }, error: null } }] };
+    expect(savedCharts(plain).size).toBe(0);
+    expect(serializeNotebook(plain)).toBe(JSON.stringify(plain));
   });
 
   it('exports Jupyter cells with their outputs', () => {

@@ -115,6 +115,7 @@ export function isStale(cell: NotebookCell): boolean {
 
 /** The notebook as saved, with the charts of only these cells. */
 function serializeWith(nb: Notebook, kept: ReadonlySet<string>): string {
+  if (!nb.cells.some((c) => c.result?.output?.png)) return JSON.stringify({ cells: nb.cells });
   const cells = nb.cells.map((c) => {
     const out = c.result?.output;
     if (!out?.png || kept.has(c.id)) return c;
@@ -125,6 +126,12 @@ function serializeWith(nb: Notebook, kept: ReadonlySet<string>): string {
   return JSON.stringify({ cells });
 }
 
+/** The store's limit for one document, less a margin. */
+const SAVE_LIMIT = MAX_CONTENT - 1000;
+
+/** The charts chosen for each notebook state, measured once. */
+const chosen = new WeakMap<Notebook, ReadonlySet<string>>();
+
 /** What a saved chart adds besides its data: `,"png":""`. */
 const PNG_FIELD = ',"png":""'.length;
 
@@ -133,8 +140,14 @@ const PNG_FIELD = ',"png":""'.length;
  * stays within `limit` (the store's limit for one document, less a margin), so code and text
  * always save. Charts past it show until a reload, and go into exports.
  */
-export function savedCharts(nb: Notebook, limit = MAX_CONTENT - 1000): Set<string> {
+export function savedCharts(nb: Notebook, limit = SAVE_LIMIT): ReadonlySet<string> {
   const kept = new Set<string>();
+  // A notebook without charts keeps nothing, with no need to measure it.
+  if (!nb.cells.some((c) => c.result?.output?.png)) return kept;
+  // Notebooks are replaced, never changed in place, so a choice holds for the same object: saving
+  // and rendering one state measure it once.
+  const known = limit === SAVE_LIMIT ? chosen.get(nb) : undefined;
+  if (known) return known;
   let left = limit - serializeWith(nb, kept).length;
   for (const c of nb.cells) {
     const png = c.result?.output?.png;
@@ -143,6 +156,7 @@ export function savedCharts(nb: Notebook, limit = MAX_CONTENT - 1000): Set<strin
       left -= png.length + PNG_FIELD;
     }
   }
+  if (limit === SAVE_LIMIT) chosen.set(nb, kept);
   return kept;
 }
 
