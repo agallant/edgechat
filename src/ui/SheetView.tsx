@@ -163,7 +163,7 @@ export function SheetView({ id }: { id: string }) {
   const exportAs = (kind: 'xlsx' | 'csv' | 'html' | 'pdf') => {
     const a = latest.current ?? doc;
     if (kind === 'xlsx') {
-      const bytes = toXlsx(grid, a.title);
+      const bytes = toXlsx(grid, a.title, formats);
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const link = document.createElement('a');
       link.href = url;
@@ -408,12 +408,12 @@ function tableHtml(title: string, grid: Grid, formats?: Formats): string {
 export const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
 
 /** A new sheet's contents from a CSV or Excel file picked on the device. */
-export async function sheetFromFile(file: File): Promise<{ title: string; content: string; cut: boolean }> {
+export async function sheetFromFile(file: File): Promise<{ title: string; content: string; cut: boolean; formats?: Formats }> {
   const base = file.name.replace(/\.[^.]+$/, '') || 'Imported sheet';
   if (file.size > MAX_IMPORT_BYTES) throw new Error(`That file is too large to open here (over ${MAX_IMPORT_BYTES / 1024 / 1024} MB).`);
   if (/\.xlsx$/i.test(file.name)) {
-    const { grid, cut } = await fromXlsx(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS });
-    return { title: base, content: toCsv(grid), cut };
+    const { grid, cut, formats } = await fromXlsx(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS });
+    return { title: base, content: toCsv(grid), cut, formats };
   }
   if (/\.(?:csv|tsv|txt)$/i.test(file.name) || file.type.startsWith('text/')) {
     const text = await file.text();

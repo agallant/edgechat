@@ -115,3 +115,18 @@ export function withFormats(formats: Formats | undefined, refs: string[], code: 
   }
   return Object.keys(next).length ? next : undefined;
 }
+
+/** A code this app understands, written the way the menu writes it (`"€"#,##0.00` → `€#,##0.00`), or null. */
+export function canonicalFormat(code: string): string | null {
+  const f = parseFormat(code);
+  if (!f) return null;
+  return `${f.prefix}${f.grouping ? '#,##0' : '0'}${f.decimals ? `.${'0'.repeat(f.decimals)}` : ''}${f.percent ? '%' : ''}`;
+}
+
+/** Excel's own number formats, by id, for the codes here: a file may name one by id alone. */
+export const BUILTIN_FORMATS: Record<number, string> = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%' };
+
+/** A code as written into an `.xlsx` file: a currency sign other than `$` in quotes, as Excel expects. */
+export function xlsxFormatCode(code: string): string {
+  return code.replace(/^([€£¥])/, '"$1"');
+}
