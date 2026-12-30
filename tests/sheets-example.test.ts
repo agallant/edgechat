@@ -124,6 +124,8 @@ describe('fill by example', () => {
     expect(fill([['Code A', 'A'], ['Code 12345678901234567890', '']], 1).grid[1]![1]).toBe("'12345678901234567890");
     expect(fill([['Code A', 'A'], ['Code 123', '']], 1).grid[1]![1]).toBe('123');
     expect(fill([['Code A', 'A'], ['Code 12E5', '']], 1).grid[1]![1]).toBe("'12E5");
+    expect(fill([['A', 'A'], ['00123.50', '']], 1).grid[1]![1]).toBe("'00123.50");
+    expect(fill([['A', 'A'], ['1.50', '']], 1).grid[1]![1]).toBe('1.50');
   });
 
   it('never copies a formula from a row it fills', () => {
