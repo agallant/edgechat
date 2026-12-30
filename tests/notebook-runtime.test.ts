@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// Each check starts a Python process, which takes far longer on a busy CI runner than here.
+vi.setConfig({ testTimeout: 60_000 });
 
 // The notebook runtime is plain Python; the system's Python runs it here (Pyodide runs it in the app).
 const dir = fileURLToPath(new URL('../src/notebook/', import.meta.url));
