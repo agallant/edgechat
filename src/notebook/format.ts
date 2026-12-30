@@ -3,6 +3,7 @@
  * Exports: marimo's `.py` (cells as functions taking the names they read and returning those
  * they define) and Jupyter's `.ipynb`.
  */
+import { MAX_CONTENT } from '../artifacts/store';
 import type { CellOutput, CellResult, OutputTable } from './protocol';
 
 export interface NotebookCell {
@@ -112,28 +113,8 @@ export function isStale(cell: NotebookCell): boolean {
   return !!cell.result && cell.ran !== undefined && cell.ran !== cell.code;
 }
 
-/**
- * How much chart data a saved notebook keeps in all, well under the store's limit for one
- * document, so code and text always save. Charts past it show until a reload, and go into exports.
- */
-export const CHART_BUDGET = 3_000_000;
-
-/** The cells whose chart is saved with the notebook: in order, while they fit in the budget. */
-export function savedCharts(nb: Notebook): Set<string> {
-  const kept = new Set<string>();
-  let left = CHART_BUDGET;
-  for (const c of nb.cells) {
-    const png = c.result?.output?.png;
-    if (png && png.length <= left) {
-      kept.add(c.id);
-      left -= png.length;
-    }
-  }
-  return kept;
-}
-
-export function serializeNotebook(nb: Notebook): string {
-  const kept = savedCharts(nb);
+/** The notebook as saved, with the charts of only these cells. */
+function serializeWith(nb: Notebook, kept: ReadonlySet<string>): string {
   const cells = nb.cells.map((c) => {
     const out = c.result?.output;
     if (!out?.png || kept.has(c.id)) return c;
@@ -142,6 +123,31 @@ export function serializeNotebook(nb: Notebook): string {
     return { ...c, result: { ...c.result!, output } };
   });
   return JSON.stringify({ cells });
+}
+
+/** What a saved chart adds besides its data: `,"png":""`. */
+const PNG_FIELD = ',"png":""'.length;
+
+/**
+ * The cells whose chart is saved with the notebook: in order, while the whole saved notebook
+ * stays within `limit` (the store's limit for one document, less a margin), so code and text
+ * always save. Charts past it show until a reload, and go into exports.
+ */
+export function savedCharts(nb: Notebook, limit = MAX_CONTENT - 1000): Set<string> {
+  const kept = new Set<string>();
+  let left = limit - serializeWith(nb, kept).length;
+  for (const c of nb.cells) {
+    const png = c.result?.output?.png;
+    if (png && png.length + PNG_FIELD <= left) {
+      kept.add(c.id);
+      left -= png.length + PNG_FIELD;
+    }
+  }
+  return kept;
+}
+
+export function serializeNotebook(nb: Notebook): string {
+  return serializeWith(nb, savedCharts(nb));
 }
 
 const indent = (code: string) =>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CHART_BUDGET, isStale, parseNotebook, savedCharts, serializeNotebook, tableHtml, tableNote, toIpynb, toMarimo, type Notebook } from '../src/notebook/format';
+import { MAX_CONTENT } from '../src/artifacts/store';
+import { isStale, parseNotebook, savedCharts, serializeNotebook, tableHtml, tableNote, toIpynb, toMarimo, type Notebook } from '../src/notebook/format';
 
 const nb: Notebook = {
   cells: [
@@ -53,21 +54,37 @@ describe('notebook format', () => {
     expect(parseNotebook(JSON.stringify({ cells: [{ id: 'd', code: 'y', ran: 'x' }] })).cells[0]).toEqual({ id: 'd', code: 'y' });
   });
 
-  it('saves charts only while they fit, so code and text always save', () => {
-    const big = `iVBORw0KGgoA${'A'.repeat(1_400_000 - 12)}`;
+  it('saves charts only while the whole notebook fits, so code and text always save', () => {
+    const chart = (n: number) => `iVBORw0KGgoA${'A'.repeat(n - 12)}`;
+    const big = chart(1_400_000);
     const charts: Notebook = {
-      cells: ['a', 'b', 'c'].map((id) => ({ id, code: id, result: { stdout: '', output: { text: id, png: big }, error: null } })),
+      cells: ['a', 'b', 'c', 'd'].map((id) => ({ id, code: id, result: { stdout: '', output: { text: id, png: big }, error: null } })),
     };
-    expect(3 * big.length).toBeGreaterThan(CHART_BUDGET);
-    expect([...savedCharts(charts)]).toEqual(['a', 'b']);
-    const saved = parseNotebook(serializeNotebook(charts));
-    expect(saved.cells.map((c) => c.result?.output)).toEqual([
+    expect([...savedCharts(charts)]).toEqual(['a', 'b', 'c']);
+    const saved = serializeNotebook(charts);
+    expect(saved.length).toBeLessThanOrEqual(MAX_CONTENT);
+    expect(parseNotebook(saved).cells.map((c) => c.result?.output)).toEqual([
       { text: 'a', png: big },
       { text: 'b', png: big },
-      { text: 'c' },
+      { text: 'c', png: big },
+      { text: 'd' },
     ]);
     // The notebook in memory keeps every chart.
-    expect(charts.cells[2]!.result!.output!.png).toBe(big);
+    expect(charts.cells[3]!.result!.output!.png).toBe(big);
+    // Text output counts too: two charts and 111 cells of 20,000 characters don't all fit.
+    const text: Notebook = {
+      cells: [
+        ...['p', 'q'].map((id) => ({ id, code: id, result: { stdout: '', output: { text: id, png: big }, error: null } })),
+        ...Array.from({ length: 111 }, (_, i) => ({ id: `t${i}`, code: 'x', result: { stdout: 'y'.repeat(20_000), output: null, error: null } })),
+      ],
+    };
+    expect([...savedCharts(text)]).toEqual(['p']);
+    expect(serializeNotebook(text).length).toBeLessThanOrEqual(MAX_CONTENT);
+    // The count is exact: a chart that just fits is kept.
+    const one: Notebook = { cells: [{ id: 'z', code: 'z', result: { stdout: '', output: { text: 'z', png: chart(400) }, error: null } }] };
+    const exact = serializeNotebook(one).length;
+    expect([...savedCharts(one, exact)]).toEqual(['z']);
+    expect([...savedCharts(one, exact - 1)]).toEqual([]);
   });
 
   it('exports Jupyter cells with their outputs', () => {
