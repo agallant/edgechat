@@ -63,6 +63,13 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(missing('def f():\n    global g\n    g = 1\nf()\ng')).toBeUndefined();
     expect(missing('def f():\n    global g\n    for g in range(2):\n        pass\nf()\ng')).toBeUndefined();
     expect(missing('def f():\n    global g\n    g += 1\nf()\ng')).toEqual(['g']);
+    // A binding that reads the global it sets needs it set already.
+    expect(missing('def f():\n    global g\n    g = g + 1\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    for g in g:\n        pass\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    if (g := g + 1):\n        pass\nf()\ng')).toEqual(['g']);
+    // Set first, then read in a later binding; or read only inside a lambda it makes.
+    expect(missing('def f():\n    global g\n    g = 1\n    g = g + 1\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = lambda: g\nf()\ng')).toBeUndefined();
     expect(missing('def f():\n    g = 1\nf()\ng')).toEqual(['g']);
     // A class body has its own __qualname__ and __module__; elsewhere they aren't defined.
     expect(missing('class C:\n    print(__qualname__, __module__)')).toBeUndefined();

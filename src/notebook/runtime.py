@@ -367,7 +367,11 @@ class _EmptyFunctions(ast.NodeTransformer):
 
 
 def _set_by_functions(tree):
-    """The globals some function in the code binds (not with `x += 1`), having declared them `global`."""
+    """The globals some function in the code binds (not with `x += 1`), having declared them `global`.
+
+    A binding that reads the name as it binds it (`g = g + 1`, `for g in g`) needs it set already,
+    so it doesn't count.
+    """
     out = set()
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -377,15 +381,23 @@ def _set_by_functions(tree):
             continue
         bound = set()
         for node in _walk_scope(fn.body):
-            bound |= _assigned(node)
+            names, source = _assigned(node), getattr(node, "value", None)
             if isinstance(node, (ast.For, ast.AsyncFor)):
-                bound |= _bound_names(node.target)
+                names, source = _bound_names(node.target), node.iter
             elif isinstance(node, ast.withitem) and node.optional_vars is not None:
-                bound |= _bound_names(node.optional_vars)
+                names, source = _bound_names(node.optional_vars), node.context_expr
             elif isinstance(node, ast.NamedExpr):
-                bound |= _bound_names(node.target)
+                names = _bound_names(node.target)
+            if names and isinstance(source, ast.AST):
+                names -= _reads(source)
+            bound |= names
         out |= bound & declared
     return out
+
+
+def _reads(expr):
+    """The names an expression reads as it runs: not those read only in a lambda it makes."""
+    return {n.id for n in _walk_scope([expr]) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
 
 
 def _read_outside_classes(table):
