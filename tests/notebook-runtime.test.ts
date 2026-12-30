@@ -196,24 +196,29 @@ describe('notebook runtime: tables and charts', () => {
     'class Series:\n    def __init__(self, values, name): self.values = values; self.name = name\n    def to_frame(self): return DataFrame([self.name], [[v] for v in self.values])',
     'pd.DataFrame = DataFrame; pd.Series = Series; sys.modules["pandas"] = pd',
     'fig_mod = types.ModuleType("matplotlib.figure"); ax_mod = types.ModuleType("matplotlib.axes"); plt = types.ModuleType("matplotlib.pyplot")',
-    'class Figure:\n    def savefig(self, buf, **kw): buf.write(b"PNGDATA")\n    def __repr__(self): return "<Figure>"',
+    'class Figure:\n    def __init__(self, data=b"DATA"): self.data = data\n    def savefig(self, buf, **kw): buf.write(b"PNG" + self.data)\n    def __repr__(self): return "<Figure>"',
     'class Axes:\n    def __init__(self): self.figure = Figure()',
     'class Broken(Figure):\n    def savefig(self, buf, **kw): raise RuntimeError("no renderer")',
     'fig_mod.Broken = Broken',
     'fig_mod.Figure = Figure; ax_mod.Axes = Axes',
     'state = {"open": []}',
-    'plt.get_fignums = lambda: list(range(len(state["open"])))',
-    'plt.gcf = lambda: state["open"][-1]',
+    // Like pyplot: figures in the order made, and one made again with its number moves last.
+    'def _fig(num=None, data=None):\n    nums = [n for n, _ in state["open"]]\n    if num in nums:\n        state["open"].append(state["open"].pop(nums.index(num)))\n        return state["open"][-1][1]\n    num = num if num is not None else max(nums, default=0) + 1\n    f = Figure(data if data is not None else b"DATA%d" % num)\n    state["open"].append((num, f))\n    return f',
+    'plt.figure = _fig',
+    'plt.get_fignums = lambda: sorted(n for n, _ in state["open"])',
+    'helpers = types.ModuleType("matplotlib._pylab_helpers")',
+    'class Gcf:\n    @staticmethod\n    def get_all_fig_managers(): return [types.SimpleNamespace(canvas=types.SimpleNamespace(figure=f)) for _, f in state["open"]]',
+    'helpers.Gcf = Gcf',
     'def _close(which): state["open"].clear()',
     'plt.close = _close',
     'class Line2D:\n    __module__ = "matplotlib.lines"\n    def __repr__(self): return "<Line2D>"',
-    'plt.plot = lambda *a: state["open"].append(Figure()) or [Line2D()]',
+    'plt.plot = lambda *a: _fig(data=b"DATA") and [Line2D()]',
     'plt.Line2D = Line2D',
     'np = types.ModuleType("numpy")',
     'class ndarray:\n    def __init__(self, items, dtype): self.flat = items; self.dtype = dtype\n    def __repr__(self): return "array(...)"',
     'np.ndarray = ndarray; np.array = lambda items, dtype=float: ndarray(items, dtype); sys.modules["numpy"] = np',
     'mpl = types.ModuleType("matplotlib"); mpl.__path__ = []; mpl.figure = fig_mod; mpl.axes = ax_mod; mpl.pyplot = plt',
-    'sys.modules.update({"matplotlib": mpl, "matplotlib.figure": fig_mod, "matplotlib.axes": ax_mod, "matplotlib.pyplot": plt})',
+    'sys.modules.update({"matplotlib": mpl, "matplotlib.figure": fig_mod, "matplotlib.axes": ax_mod, "matplotlib.pyplot": plt, "matplotlib._pylab_helpers": helpers})',
   ].join('\n');
   type Out = { text: string; png?: string; table?: { columns: string[]; rows: string[][]; moreRows: number; moreColumns: number } } | null;
   const run = (code: string): Out => {
@@ -272,6 +277,32 @@ describe('notebook runtime: tables and charts', () => {
     // df.hist() returns a numpy array of Axes; a numeric array stays data.
     expect(run('import matplotlib.pyplot as plt, numpy as np\nplt.plot([1])\nnp.array([plt.Line2D()], dtype=object)')?.png).toBe(png);
     expect(run('import matplotlib.pyplot as plt, numpy as np\nplt.plot([1])\nnp.array([1.0, 2.0])')).toEqual({ text: 'array(...)' });
+    // Several figures drawn in one cell: stacked into one image by Pillow (it comes with
+    // matplotlib); without it, as here, the last one shows.
+    expect(run('import matplotlib.pyplot as plt\nplt.figure()\nplt.figure()\nNone')).toEqual({ text: '', png: Buffer.from('PNGDATA2').toString('base64') });
+    // A stand-in Pillow that reports the sheet it makes: a figure's "PNG" names its size.
+    const pil = [
+      'import types, sys, io, json',
+      'PIL = types.ModuleType("PIL"); Image = types.ModuleType("PIL.Image"); PIL.Image = Image',
+      'class Frame:\n    def __init__(self, name, w, h): self.name = name; self.width = w; self.height = h; self.log = []\n    def convert(self, mode): return self\n    def paste(self, f, at): self.log.append([f.name, list(at)])\n    def save(self, buf, **kw): buf.write(json.dumps({"size": [self.width, self.height], "paste": self.log}).encode())',
+      'def _open(b):\n    name, _, size = b.read().decode().partition(":")\n    w, h = (int(x) for x in size.split("x"))\n    return Frame(name, w, h)',
+      'Image.open = _open; Image.new = lambda mode, size, bg: Frame("white", *size); Image.alpha_composite = lambda bg, im: im',
+      'sys.modules.update({"PIL": PIL, "PIL.Image": Image})',
+    ].join('\n');
+    const sheet = (code: string, last = 'None') => {
+      const out = run(`exec(${JSON.stringify(pil)})\nimport matplotlib.pyplot as plt\n${code}\n${last}`)?.png;
+      return out && (JSON.parse(Buffer.from(out, 'base64').toString()) as unknown);
+    };
+    // Top to bottom, as wide as the widest, as tall as all of them; in the order made, even
+    // with explicit figure numbers out of order.
+    expect(sheet('plt.figure(10, data=b"A:30x20")\nplt.figure(2, data=b"B:50x10")')).toEqual({ size: [50, 30], paste: [['PNGA', [0, 0]], ['PNGB', [0, 20]]] });
+    // Too big together: the last chart alone, not none.
+    expect(run(`exec(${JSON.stringify(pil)})\nimport sys, matplotlib.pyplot as plt\nsys.modules["runtime"].MAX_PNG = 20\nplt.figure(1, data=b"A:3x2")\nplt.figure(2, data=b"B:5x1")\nNone`)?.png).toBe(Buffer.from('PNGB:5x1').toString('base64'));
+    // A figure or Axes the cell drew with pyplot, returned: every chart the cell drew shows.
+    expect(sheet('import matplotlib.axes\nf = plt.figure(1, data=b"A:30x20")\nplt.figure(2, data=b"B:50x10")\nax = matplotlib.axes.Axes()\nax.figure = f', 'ax')).toEqual({ size: [50, 30], paste: [['PNGA', [0, 0]], ['PNGB', [0, 20]]] });
+    expect(sheet('f = plt.figure(1, data=b"A:30x20")\nplt.figure(2, data=b"B:50x10")', 'f')).toEqual({ size: [50, 30], paste: [['PNGA', [0, 0]], ['PNGB', [0, 20]]] });
+    // A returned figure pyplot doesn't hold is that figure alone.
+    expect(run('import matplotlib.pyplot as plt, matplotlib.figure\nplt.figure()\nmatplotlib.figure.Figure()')?.png).toBe(png);
     // Figures are closed after each cell, so the next one draws nothing it didn't make.
     expect(runAll(['import matplotlib.pyplot as plt\nplt.plot([1])\nNone', 'import matplotlib.pyplot as plt\nlen(plt.get_fignums())'])).toEqual([{ text: '', png }, { text: '0' }]);
     // ...even when the cell fails after drawing.
