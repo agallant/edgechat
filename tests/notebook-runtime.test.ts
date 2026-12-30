@@ -289,8 +289,8 @@ describe('notebook runtime: tables and charts', () => {
       'Image.open = _open; Image.new = lambda mode, size, bg: Frame("white", *size); Image.alpha_composite = lambda bg, im: im',
       'sys.modules.update({"PIL": PIL, "PIL.Image": Image})',
     ].join('\n');
-    const sheet = (code: string) => {
-      const out = run(`exec(${JSON.stringify(pil)})\nimport matplotlib.pyplot as plt\n${code}\nNone`)?.png;
+    const sheet = (code: string, last = 'None') => {
+      const out = run(`exec(${JSON.stringify(pil)})\nimport matplotlib.pyplot as plt\n${code}\n${last}`)?.png;
       return out && (JSON.parse(Buffer.from(out, 'base64').toString()) as unknown);
     };
     // Top to bottom, as wide as the widest, as tall as all of them; in the order made, even
@@ -298,7 +298,10 @@ describe('notebook runtime: tables and charts', () => {
     expect(sheet('plt.figure(10, data=b"A:30x20")\nplt.figure(2, data=b"B:50x10")')).toEqual({ size: [50, 30], paste: [['PNGA', [0, 0]], ['PNGB', [0, 20]]] });
     // Too big together: the last chart alone, not none.
     expect(run(`exec(${JSON.stringify(pil)})\nimport sys, matplotlib.pyplot as plt\nsys.modules["runtime"].MAX_PNG = 20\nplt.figure(1, data=b"A:3x2")\nplt.figure(2, data=b"B:5x1")\nNone`)?.png).toBe(Buffer.from('PNGB:5x1').toString('base64'));
-    // A returned figure is that figure alone.
+    // A figure or Axes the cell drew with pyplot, returned: every chart the cell drew shows.
+    expect(sheet('import matplotlib.axes\nf = plt.figure(1, data=b"A:30x20")\nplt.figure(2, data=b"B:50x10")\nax = matplotlib.axes.Axes()\nax.figure = f', 'ax')).toEqual({ size: [50, 30], paste: [['PNGA', [0, 0]], ['PNGB', [0, 20]]] });
+    expect(sheet('f = plt.figure(1, data=b"A:30x20")\nplt.figure(2, data=b"B:50x10")', 'f')).toEqual({ size: [50, 30], paste: [['PNGA', [0, 0]], ['PNGB', [0, 20]]] });
+    // A returned figure pyplot doesn't hold is that figure alone.
     expect(run('import matplotlib.pyplot as plt, matplotlib.figure\nplt.figure()\nmatplotlib.figure.Figure()')?.png).toBe(png);
     // Figures are closed after each cell, so the next one draws nothing it didn't make.
     expect(runAll(['import matplotlib.pyplot as plt\nplt.plot([1])\nNone', 'import matplotlib.pyplot as plt\nlen(plt.get_fignums())'])).toEqual([{ text: '', png }, { text: '0' }]);
