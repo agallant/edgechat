@@ -481,7 +481,12 @@ def _stacked(images):
     try:
         from PIL import Image
 
-        frames = [Image.open(io.BytesIO(b)).convert("RGB") for b in images]
+        # Each figure over white, so a transparent one (savefig.transparent, facecolor="none")
+        # doesn't turn black.
+        frames = [
+            Image.alpha_composite(Image.new("RGBA", (im.width, im.height), "white"), im).convert("RGB")
+            for im in (Image.open(io.BytesIO(b)).convert("RGBA") for b in images)
+        ]
         sheet = Image.new("RGB", (max(f.width for f in frames), sum(f.height for f in frames)), "white")
         top = 0
         for f in frames:
@@ -500,9 +505,12 @@ def _png(figs):
     images = [b for b in (_png_bytes(f) for f in figs) if b]
     if not images:
         return None
-    image = (_stacked(images) if len(images) > 1 else None) or images[-1]
-    data = base64.b64encode(image).decode("ascii")
-    return data if len(data) <= MAX_PNG else None
+    # The stacked image, or if it can't be made or is too big, the last chart alone.
+    for image in ([_stacked(images)] if len(images) > 1 else []) + [images[-1]]:
+        data = base64.b64encode(image).decode("ascii") if image else ""
+        if data and len(data) <= MAX_PNG:
+            return data
+    return None
 
 
 def _plotted(value, depth=2):
@@ -527,12 +535,16 @@ def _plotted(value, depth=2):
 
 def _drawn():
     """The charts a cell drew with pyplot without returning them (plt.plot(...), plt.figure(),
-    plt.show()), in the order made: [] if none. Every open figure is closed after, so the next
-    cell starts with none."""
+    plt.show()), in the order made, as Jupyter shows them (a figure made again with plt.figure(n)
+    moves last): [] if none. Every open figure is closed after, so the next cell starts with none."""
     plt = sys.modules.get("matplotlib.pyplot")
     if plt is None:
         return []
     try:
+        # pyplot keeps its figures in that order; get_fignums() sorts them by number instead.
+        helpers = sys.modules.get("matplotlib._pylab_helpers")
+        if helpers is not None:
+            return [m.canvas.figure for m in helpers.Gcf.get_all_fig_managers()]
         return [plt.figure(n) for n in plt.get_fignums()]
     except Exception:  # noqa: BLE001 - a chart that can't be found isn't shown
         return []
