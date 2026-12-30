@@ -91,6 +91,11 @@ describe('notebook runtime: the names a cell defines and reads', () => {
     expect(missing('def f():\n    global g\n    g = list(g for _ in range(3))\nf()\ng')).toEqual(['g']);
     expect(missing('def f():\n    global g\n    g = sum(g for _ in range(1))\nf()\ng')).toEqual(['g']);
     expect(missing('def f():\n    global g\n    g = list(map(lambda _: g, [1]))\nf()\ng')).toEqual(['g']);
+    expect(missing('def f():\n    global g\n    g = (lambda: g)()\nf()\ng')).toEqual(['g']);
+    // A lambda's own parameters aren't the global.
+    expect(missing('def f():\n    global g\n    g = (lambda g: g)(1)\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = list(map(lambda g: g, range(3)))\nf()\ng')).toBeUndefined();
+    expect(missing('def f():\n    global g\n    g = (lambda *g, **k: (g, k))(1)\nf()\ng')).toBeUndefined();
     expect(missing('def f():\n    g = 1\nf()\ng')).toEqual(['g']);
     // A class body has its own __qualname__ and __module__; elsewhere they aren't defined.
     expect(missing('class C:\n    print(__qualname__, __module__)')).toBeUndefined();
