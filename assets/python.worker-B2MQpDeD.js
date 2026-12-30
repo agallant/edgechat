@@ -329,7 +329,134 @@ def analyze(code):
     _aug_targets(tree.body, refs)
     # Builtins stay in: a cell may define \`sum\` itself, and then the cells that read it read that.
     # A name no cell defines links nothing, and Python finds the builtin.
-    return json.dumps({"defs": sorted(defs), "refs": sorted(refs)})
+    out = {"defs": sorted(defs), "refs": sorted(refs)}
+    # The names read that Python doesn't provide, so another cell must: what a suggestion may use
+    # only if one does. After \`from m import *\` any name may come from m, so none is listed.
+    # \`refs\` counts every top-level \`x += 1\` as a read, so the graph links the cell to a cell that
+    # defines x; here a name the cell binds counts only where it isn't certainly bound before
+    # (\`total += 1\` alone, not after \`total = 0\`). A function's \`global total; total += 1\` runs
+    # when it's called, after the cell has bound total, so function bodies are left out.
+    star = any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in ast.walk(tree))
+    unbound = set()
+    try:
+        _ClassWalk(set(), set(), unbound).block(_EmptyFunctions().visit(ast.parse(code)).body, set())
+    except _TooBig:
+        unbound = set()
+    class_only = _CLASS_NAMES - _read_outside_classes(table)
+    # A function's \`global g; g = 1\` may set g before it's read (\`f()\` then \`g\`): a best effort,
+    # it counts as set. A \`g += 1\` there sets nothing that wasn't there already.
+    by_functions = _set_by_functions(tree)
+    missing = [] if star else sorted(r for r in refs if r not in _PROVIDED and r not in class_only and r not in by_functions and (r not in defs or r in unbound))
+    if missing:
+        out["missing"] = missing
+    return json.dumps(out)
+
+
+# What every cell can read without another cell defining it: the builtins and the module's own names.
+_PROVIDED = frozenset(dir(builtins)) | {"__name__", "__builtins__"}
+# What a class body can read because Python sets it there as the class statement starts.
+_CLASS_NAMES = frozenset({"__qualname__", "__module__", "__firstlineno__"})
+
+
+class _EmptyFunctions(ast.NodeTransformer):
+    """The tree with every function's body cut to \`pass\`: what runs as the cell runs."""
+
+    def visit_FunctionDef(self, node):
+        node.body = [ast.Pass()]
+        return node
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+
+def _set_by_functions(tree):
+    """The globals some function in the code binds (not with \`x += 1\`), having declared them \`global\`.
+
+    A binding that reads the name as it binds it (\`g = g + 1\`, \`for g in g\`) needs it set already,
+    so it doesn't count.
+    """
+    out = set()
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        declared = _own_decls(fn, ast.Global)
+        if not declared:
+            continue
+        bound = set()
+        for node in _walk_scope(fn.body):
+            names, source = _assigned(node), getattr(node, "value", None)
+            if isinstance(node, (ast.For, ast.AsyncFor)):
+                names, source = _bound_names(node.target), node.iter
+            elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+                names, source = _bound_names(node.optional_vars), node.context_expr
+            elif isinstance(node, ast.NamedExpr):
+                names = _bound_names(node.target)
+            if names and isinstance(source, ast.AST):
+                names -= _reads(source)
+            bound |= names
+        out |= bound & declared
+    return out
+
+
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def _reads(expr):
+    """The names from outside an expression that it reads as it runs, not counting a comprehension's
+    own loop variables.
+
+    When the whole expression is a lambda or a generator, its body runs later, when it's called or
+    used, so only what runs now counts: a lambda's defaults, a generator's first iterable. Anywhere
+    else (\`list(x for x in ...)\`, \`map(lambda: ..., ...)\`) the body may run at once, so it counts.
+    """
+    out = set()
+
+    def visit(node, local, root=False):
+        if isinstance(node, ast.Lambda):
+            args = node.args
+            for default in [*args.defaults, *(d for d in args.kw_defaults if d is not None)]:
+                visit(default, local)
+            if not root:
+                # It may be called at once; its parameters are its own names.
+                params = {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg] if a}
+                visit(node.body, local | params)
+            return
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load) and node.id not in local:
+                out.add(node.id)
+            return
+        if isinstance(node, _COMPREHENSIONS):
+            # Only the first iterable is evaluated where the comprehension is written.
+            visit(node.generators[0].iter, local)
+            if isinstance(node, ast.GeneratorExp) and root:
+                return
+            inner = set(local)
+            for gen in node.generators:
+                inner |= _bound_names(gen.target)
+            for i, gen in enumerate(node.generators):
+                # A target like \`x.attr\` or \`x[0]\` reads \`x\`; a plain name is bound, not read.
+                visit(gen.target, inner)
+                if i:
+                    visit(gen.iter, inner)
+                for cond in gen.ifs:
+                    visit(cond, inner)
+            for part in (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,):
+                visit(part, inner)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, local)
+
+    visit(expr, set(), root=True)
+    return out
+
+
+def _read_outside_classes(table):
+    """Which of _CLASS_NAMES the code reads somewhere other than a class body."""
+    out = set()
+    if str(table.get_type()) != "class":
+        out |= {s.get_name() for s in table.get_symbols() if s.get_name() in _CLASS_NAMES and s.is_referenced()}
+    for child in table.get_children():
+        out |= _read_outside_classes(child)
+    return out
 
 
 # Modules that come with Pyodide rather than from PyPI.
@@ -705,4 +832,4 @@ def parse_marimo(source):
     return json.dumps({"cells": cells})
 `;const r=e=>self.postMessage(e);let i=null,a=null;async function o(e,t){try{let{loadPyodide:o}=await import(
 /* @vite-ignore */
-`${e}pyodide.mjs`);i=await o({indexURL:e,packageBaseUrl:t,stdout:()=>void 0,stderr:()=>void 0}),i.runPython(n);let s=i.globals;a=(e,...t)=>s.get(e)(...t),r({type:`ready`,version:String(i.runPython(`import sys; sys.version.split()[0]`))})}catch(e){r({type:`init-error`,message:e instanceof Error?e.message:String(e)})}}async function s(e){if(e.type===`forget`)a?.(`forget`,JSON.stringify(e.defs));else if(e.type!==`init`)try{if(!a)throw Error(`Python isn’t ready.`);if(e.type===`analyze`){let t=e.cells.map(e=>({id:e.id,...JSON.parse(a(`analyze`,e.code))}));r({type:`analyzed`,id:e.id,cells:t.map(e=>({id:e.id,defs:e.defs??[],refs:e.refs??[],error:e.error}))})}else if(e.type===`imports`){let t=new Set(e.cells.flatMap(e=>JSON.parse(a(`imports`,e))));r({type:`imported`,id:e.id,modules:[...t].sort()})}else if(e.type===`parse-marimo`){let t=JSON.parse(a(`parse_marimo`,e.source));if(t.error)throw Error(t.error);r({type:`parsed`,id:e.id,cells:t.cells??[]})}else{let n=await c(e.code),i=JSON.parse(a(`run_cell`,e.code,JSON.stringify(e.refs),JSON.stringify(e.defs)));r({type:`ran`,id:e.id,result:n?t(i,n):i})}}catch(t){r({type:`failed`,id:e.id,message:t instanceof Error?t.message:String(t)})}}async function c(t){if(!i)return null;let n=[],a=[];try{await i.loadPackagesFromImports(t,{messageCallback:t=>{let n=e(t);n.length&&(a=n,r({type:`packages`,names:a}))},errorCallback:e=>n.push(e)})}catch(e){n.push(e instanceof Error?e.message:String(e))}finally{a.length&&r({type:`packages`,names:[]})}return n.length?function(e,t,n){let r=e.length?e.join(`, `):`the packages this cell imports`;return n?`Couldn’t download ${r} from Pyodide’s package server. ${[...new Set(t.map(e=>e.trim()).filter(Boolean))].join(` `)}`.trim():`Couldn’t download ${r}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`}(a,n,navigator.onLine):null}let l=null,u=Promise.resolve();self.addEventListener(`message`,e=>{if(e.origin&&e.origin!==self.location.origin)return;let t=e.data;if(t.type===`init`){l??=o(t.indexURL,t.packageBaseUrl);return}let n=l??Promise.resolve();u=u.then(()=>n).then(()=>s(t))});
+`${e}pyodide.mjs`);i=await o({indexURL:e,packageBaseUrl:t,stdout:()=>void 0,stderr:()=>void 0}),i.runPython(n);let s=i.globals;a=(e,...t)=>s.get(e)(...t),r({type:`ready`,version:String(i.runPython(`import sys; sys.version.split()[0]`))})}catch(e){r({type:`init-error`,message:e instanceof Error?e.message:String(e)})}}async function s(e){if(e.type===`forget`)a?.(`forget`,JSON.stringify(e.defs));else if(e.type!==`init`)try{if(!a)throw Error(`Python isn’t ready.`);if(e.type===`analyze`){let t=e.cells.map(e=>({id:e.id,...JSON.parse(a(`analyze`,e.code))}));r({type:`analyzed`,id:e.id,cells:t.map(e=>({id:e.id,defs:e.defs??[],refs:e.refs??[],missing:e.missing,error:e.error}))})}else if(e.type===`imports`){let t=new Set(e.cells.flatMap(e=>JSON.parse(a(`imports`,e))));r({type:`imported`,id:e.id,modules:[...t].sort()})}else if(e.type===`parse-marimo`){let t=JSON.parse(a(`parse_marimo`,e.source));if(t.error)throw Error(t.error);r({type:`parsed`,id:e.id,cells:t.cells??[]})}else{let n=await c(e.code),i=JSON.parse(a(`run_cell`,e.code,JSON.stringify(e.refs),JSON.stringify(e.defs)));r({type:`ran`,id:e.id,result:n?t(i,n):i})}}catch(t){r({type:`failed`,id:e.id,message:t instanceof Error?t.message:String(t)})}}async function c(t){if(!i)return null;let n=[],a=[];try{await i.loadPackagesFromImports(t,{messageCallback:t=>{let n=e(t);n.length&&(a=n,r({type:`packages`,names:a}))},errorCallback:e=>n.push(e)})}catch(e){n.push(e instanceof Error?e.message:String(e))}finally{a.length&&r({type:`packages`,names:[]})}return n.length?function(e,t,n){let r=e.length?e.join(`, `):`the packages this cell imports`;return n?`Couldn’t download ${r} from Pyodide’s package server. ${[...new Set(t.map(e=>e.trim()).filter(Boolean))].join(` `)}`.trim():`Couldn’t download ${r}: you’re offline. A package is downloaded the first time a notebook imports it, then kept on this device.`}(a,n,navigator.onLine):null}let l=null,u=Promise.resolve();self.addEventListener(`message`,e=>{if(e.origin&&e.origin!==self.location.origin)return;let t=e.data;if(t.type===`init`){l??=o(t.indexURL,t.packageBaseUrl);return}let n=l??Promise.resolve();u=u.then(()=>n).then(()=>s(t))});
