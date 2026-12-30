@@ -397,9 +397,45 @@ def _set_by_functions(tree):
     return out
 
 
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
 def _reads(expr):
-    """The names an expression reads as it runs: not those read only in a lambda it makes."""
-    return {n.id for n in _walk_scope([expr]) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    """The names from outside an expression that it reads as it runs.
+
+    Not those read only in a lambda it makes, or in a generator's body (which runs later, as the
+    generator is used), nor a comprehension's own loop variables.
+    """
+    out = set()
+
+    def visit(node, local):
+        if isinstance(node, ast.Lambda):
+            return
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load) and node.id not in local:
+                out.add(node.id)
+            return
+        if isinstance(node, _COMPREHENSIONS):
+            # Only the first iterable is evaluated where the comprehension is written.
+            visit(node.generators[0].iter, local)
+            if isinstance(node, ast.GeneratorExp):
+                return
+            inner = set(local)
+            for gen in node.generators:
+                inner |= _bound_names(gen.target)
+            for i, gen in enumerate(node.generators):
+                if i:
+                    visit(gen.iter, inner)
+                for cond in gen.ifs:
+                    visit(cond, inner)
+            for part in (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,):
+                visit(part, inner)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, local)
+
+    visit(expr, set())
+    return out
 
 
 def _read_outside_classes(table):
