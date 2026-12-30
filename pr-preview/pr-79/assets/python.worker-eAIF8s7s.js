@@ -332,8 +332,18 @@ def analyze(code):
     out = {"defs": sorted(defs), "refs": sorted(refs)}
     # The names read that Python doesn't provide, so another cell must: what a suggestion may use
     # only if one does. After \`from m import *\` any name may come from m, so none is listed.
+    # \`refs\` counts every top-level \`x += 1\` as a read, so the graph links the cell to a cell that
+    # defines x; here a name the cell binds counts only where it isn't certainly bound before
+    # (\`total += 1\` alone, not after \`total = 0\`). A function's \`global total; total += 1\` runs
+    # when it's called, after the cell has bound total, so function bodies are left out.
     star = any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in ast.walk(tree))
-    missing = [] if star else sorted(r for r in refs if r not in _PROVIDED)
+    unbound = set()
+    try:
+        _ClassWalk(set(), set(), unbound).block(_EmptyFunctions().visit(ast.parse(code)).body, set())
+    except _TooBig:
+        unbound = set()
+    class_only = _CLASS_NAMES - _read_outside_classes(table)
+    missing = [] if star else sorted(r for r in refs if r not in _PROVIDED and r not in class_only and (r not in defs or r in unbound))
     if missing:
         out["missing"] = missing
     return json.dumps(out)
@@ -341,6 +351,28 @@ def analyze(code):
 
 # What every cell can read without another cell defining it: the builtins and the module's own names.
 _PROVIDED = frozenset(dir(builtins)) | {"__name__", "__builtins__"}
+# What a class body can read because Python sets it there as the class statement starts.
+_CLASS_NAMES = frozenset({"__qualname__", "__module__", "__firstlineno__"})
+
+
+class _EmptyFunctions(ast.NodeTransformer):
+    """The tree with every function's body cut to \`pass\`: what runs as the cell runs."""
+
+    def visit_FunctionDef(self, node):
+        node.body = [ast.Pass()]
+        return node
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+
+def _read_outside_classes(table):
+    """Which of _CLASS_NAMES the code reads somewhere other than a class body."""
+    out = set()
+    if str(table.get_type()) != "class":
+        out |= {s.get_name() for s in table.get_symbols() if s.get_name() in _CLASS_NAMES and s.is_referenced()}
+    for child in table.get_children():
+        out |= _read_outside_classes(child)
+    return out
 
 
 # Modules that come with Pyodide rather than from PyPI.
