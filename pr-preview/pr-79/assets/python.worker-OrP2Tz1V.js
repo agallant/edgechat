@@ -343,7 +343,10 @@ def analyze(code):
     except _TooBig:
         unbound = set()
     class_only = _CLASS_NAMES - _read_outside_classes(table)
-    missing = [] if star else sorted(r for r in refs if r not in _PROVIDED and r not in class_only and (r not in defs or r in unbound))
+    # A function's \`global g; g = 1\` may set g before it's read (\`f()\` then \`g\`): a best effort,
+    # it counts as set. A \`g += 1\` there sets nothing that wasn't there already.
+    by_functions = _set_by_functions(tree)
+    missing = [] if star else sorted(r for r in refs if r not in _PROVIDED and r not in class_only and r not in by_functions and (r not in defs or r in unbound))
     if missing:
         out["missing"] = missing
     return json.dumps(out)
@@ -363,6 +366,28 @@ class _EmptyFunctions(ast.NodeTransformer):
         return node
 
     visit_AsyncFunctionDef = visit_FunctionDef
+
+
+def _set_by_functions(tree):
+    """The globals some function in the code binds (not with \`x += 1\`), having declared them \`global\`."""
+    out = set()
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        declared = _own_decls(fn, ast.Global)
+        if not declared:
+            continue
+        bound = set()
+        for node in _walk_scope(fn.body):
+            bound |= _assigned(node)
+            if isinstance(node, (ast.For, ast.AsyncFor)):
+                bound |= _bound_names(node.target)
+            elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+                bound |= _bound_names(node.optional_vars)
+            elif isinstance(node, ast.NamedExpr):
+                bound |= _bound_names(node.target)
+        out |= bound & declared
+    return out
 
 
 def _read_outside_classes(table):
