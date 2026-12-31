@@ -345,6 +345,19 @@ describe('formulas, at the edges', () => {
     expect(evaluateSheet(pages, 0)[399]![2]).toBe(400);
   });
 
+  it("doesn't work out what a call it turns down would have read", () => {
+    const data = Array.from({ length: 1000 }, () => Array<string>(52).fill('1'));
+    const work = Array.from({ length: 100 }, () => ['=SUM(Data!A1:AZ1000)']);
+    const s = [['=NOPE(SUM(Work!A1:A100))', '=PI(SUM(Work!A1:A100))', '=NOPE(C1)', '=D1']];
+    const pages = [{ name: 'S', grid: s }, { name: 'Work', grid: work }, { name: 'Data', grid: data }];
+    const started = performance.now();
+    const [a, b, c] = evaluateCells(pages, 0, [{ c: 0, r: 0 }, { c: 1, r: 0 }, { c: 2, r: 0 }]);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect([a, b]).toEqual([new CellError('#NAME?'), new CellError('#ERROR!')]);
+    // Still a cycle, as what it names counts for that whatever it reads.
+    expect(c).toEqual(new CellError('#CYCLE!'));
+  });
+
   it('keeps running counts over formula cells quick, however many', () => {
     // 16 columns of 1000, each cell counting the formulas above it: ranges over 8 million formula cells in all.
     const cols = 'ABCDEFGHIJKLMNOP';

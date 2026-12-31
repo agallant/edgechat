@@ -824,7 +824,8 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
       else if (n.t === 'bin') todo.push({ n: n.a, sure }, { n: n.b, sure });
       else if (n.t === 'call') {
         // Only the branch taken is worked out (see `evaluate`): IF's branches, and IFERROR's fallback.
-        const maybe = n.name === 'IF' && n.args.length >= 2 ? 1 : n.name === 'IFERROR' ? 1 : Infinity;
+        // A call `evaluate` turns down (an unknown name, or the wrong number of arguments) reads none.
+        const maybe = rejected(n) ? 0 : n.name === 'IF' && n.args.length >= 2 ? 1 : n.name === 'IFERROR' ? 1 : Infinity;
         n.args.forEach((a, i) => todo.push({ n: a, sure: sure && i < maybe }));
       }
     }
@@ -994,6 +995,15 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
   }
   for (const at of cells) if (pages[at.s] && at.r >= 0 && at.c >= 0 && at.r < shape[at.s]!.rows && at.c < shape[at.s]!.cols) want(at);
   return out as Value[][][];
+}
+
+/** Whether `evaluate` turns a call down before reading any of its arguments. */
+function rejected(n: Extract<Node, { t: 'call' }>): boolean {
+  if (n.name.startsWith('#NAME:')) return true;
+  if (n.name === 'IFERROR') return n.args.length !== 2;
+  if ((n.name === 'IF' && n.args.length >= 2) || n.name === 'VLOOKUP') return false;
+  const f = FUNCTIONS[n.name];
+  return !f || n.args.length < f.min || n.args.length > f.max;
 }
 
 /** A cell's value from the formula's point of view, read through `cell`. */
