@@ -648,7 +648,8 @@ function evaluateSheets(pages: readonly NamedGrid[], targets: number[]): Value[]
 }
 
 function evaluatePass(pages: readonly NamedGrid[], targets: number[], cyclic: Set<number>): Value[][][] {
-  const shape = pages.map(({ grid }) => ({ rows: grid.length, cols: grid[0]?.length ?? 0 }));
+  // The widest row sets a sheet's width: rows from a backup or a file may be uneven.
+  const shape = pages.map(({ grid }) => ({ rows: grid.length, cols: grid.reduce((w, row) => Math.max(w, row.length), 0) }));
   /** Where each sheet's cells start among the keys that name a cell in any sheet. */
   const offset: number[] = [];
   let total = 0;

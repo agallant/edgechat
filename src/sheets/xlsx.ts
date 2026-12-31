@@ -3,7 +3,7 @@
  * years out of date and carries known advisories, and newer builds come only from its own server.
  * An .xlsx is a zip of XML parts; one sheet of values and formulas needs only a few of them.
  */
-import { CellError, display, evaluateBook, evaluateGrid, isErrorCode, literal, type Value } from './formula';
+import { CellError, display, evaluateBook, evaluateGrid, isErrorCode, literal, renameSheetRefs, type Value } from './formula';
 import { parseRef, refName, shiftFormula, trimGrid, type Grid } from './grid';
 import { BUILTIN_FORMATS, canonicalFormat, xlsxFormatCode, type Formats } from './numfmt';
 
@@ -246,7 +246,17 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
   // One list of number formats for the workbook: only those of cells that are written.
   // Worked out together, so a formula that reads another sheet stores that sheet's value.
   const all = evaluateBook(pages.map((p) => ({ name: p.name, grid: trimGrid(p.grid) })));
-  const book = pages.map((p, i) => ({ ...p, g: trimGrid(p.grid), values: all[i]! }));
+  // The names as the file can hold them; formulas that read a sheet whose name had to change
+  // there follow it, so they still read it when the file is opened.
+  const taken = new Set<string>();
+  const exported = pages.map((p) => xlsxName(p.name, taken));
+  const renames = new Map<string, string>();
+  pages.forEach((p, i) => {
+    const k = p.name.toLocaleLowerCase();
+    if (exported[i] !== p.name && !renames.has(k)) renames.set(k, exported[i]!);
+  });
+  const follow = (raw: string) => (renames.size && raw.startsWith('=') && raw.includes('!') ? renameSheetRefs(raw, (n) => renames.get(n.toLocaleLowerCase())) : raw);
+  const book = pages.map((p, i) => ({ ...p, g: trimGrid(p.grid).map((row) => row.map(follow)), values: all[i]! }));
   const used = [
     ...new Set(book.flatMap(({ g, formats }) => g.flatMap((row, r) => row.flatMap((raw, c) => (raw !== '' && formats?.[refName(c, r)] ? [formats[refName(c, r)]!] : []))))),
   ].sort();
@@ -265,8 +275,7 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
         return cells ? `<row r="${r + 1}">${cells}</row>` : '';
       })
       .join('');
-  const taken = new Set<string>();
-  const names = book.map((p) => xml(xlsxName(p.name, taken)));
+  const names = exported.map(xml);
   const n = Math.max(1, book.length);
   const enc = new TextEncoder();
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';

@@ -162,6 +162,8 @@ export function trimGrid(g: Grid): Grid {
 }
 
 const REF = /(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![\w(!])/y;
+/** A sheet's name without quotes and its !, as formulas read it (Q1.2024!, Ventes_é!). */
+const BARE_SHEET = /[\p{L}_][\p{L}\p{N}_.]*!/uy;
 
 /**
  * A formula moved `dc` columns and `dr` rows, as a copy-paste moves it: relative references shift,
@@ -190,7 +192,17 @@ export function shiftFormula(src: string, dc: number, dr: number): string {
     }
     // A reference starts where a name can't be going on: not after a letter, digit, _ or . .
     // A sheet's name (Q1!A1) isn't one: the ! after it says so.
-    if (/[A-Za-z$]/.test(ch) && !/[\p{L}\p{N}_.$]/u.test(src[i - 1] ?? '')) {
+    const nameStart = !/[\p{L}\p{N}_.$]/u.test(src[i - 1] ?? '');
+    // A whole sheet name is copied as it is, so its start (the Q1 of Q1.2024!) isn't taken for a cell.
+    if (nameStart && /[\p{L}_]/u.test(ch)) {
+      BARE_SHEET.lastIndex = i;
+      if (BARE_SHEET.exec(src)) {
+        out += src.slice(i, BARE_SHEET.lastIndex);
+        i = BARE_SHEET.lastIndex;
+        continue;
+      }
+    }
+    if (/[A-Za-z$]/.test(ch) && nameStart) {
       REF.lastIndex = i;
       const m = REF.exec(src);
       if (m) {

@@ -65,7 +65,9 @@ export function SheetView({ id }: { id: string }) {
 
   // The shown sheet's values; its formulas can read the other sheets, which change only while
   // shown (or renamed, which changes this sheet's formulas too).
-  const values = useMemo(() => (grid ? evaluateSheet(pages.current.map((p, i) => (i === active ? { ...p, grid } : p)), active) : []), [grid, active]);
+  // A rename changes what a formula's sheet name finds even when no formula's text changes.
+  const sheetNames = pages.current.map((p) => p.name).join('\n');
+  const values = useMemo(() => (grid ? evaluateSheet(pages.current.map((p, i) => (i === active ? { ...p, grid } : p)), active) : []), [grid, active, sheetNames]);
 
   // Keep the picked cell in view and focused, unless the edit bar has the focus.
   useEffect(() => {

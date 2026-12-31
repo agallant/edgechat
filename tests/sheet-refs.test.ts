@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renameRefs } from '../src/sheets/book';
 import { display, evaluateBook, evaluateGrid, evaluateSheet, references, renameSheetRefs, sheetRef } from '../src/sheets/formula';
 import { shiftFormula } from '../src/sheets/grid';
-import { toXlsxBook, unzip, valuesGrid } from '../src/sheets/xlsx';
+import { fromXlsxBook, toXlsxBook, unzip, valuesGrid } from '../src/sheets/xlsx';
 
 const dec = new TextDecoder();
 const shown = (g: unknown[][]) => g.map((r) => r.map((v) => display(v as never)));
@@ -113,5 +113,34 @@ describe('exports of formulas that read another sheet', () => {
 
   it('writes the values in a CSV', () => {
     expect(valuesGrid(book[0]!.grid, evaluateSheet(book, 0))).toEqual([['5', '9']]);
+  });
+});
+
+describe('review fixes for formulas that read another sheet', () => {
+  it('moves a reference after a sheet name that starts like a cell, keeping the whole name', () => {
+    expect(shiftFormula('=Q1.2024!B2', 0, 1)).toBe('=Q1.2024!B3');
+    expect(shiftFormula('=Q1é!B2+A1', 1, 0)).toBe('=Q1é!C2+B1');
+    expect(shiftFormula('=SUM(Q1.2024!B2:B4)', 0, 2)).toBe('=SUM(Q1.2024!B4:B6)');
+    // A cell is still a cell, and a function still a function.
+    expect(shiftFormula('=Q1+SUM(A1)', 0, 1)).toBe('=Q2+SUM(A2)');
+  });
+
+  it('reads a cell of a sheet whose rows are uneven', () => {
+    const pages = [
+      { name: 'Sheet1', grid: [['=Costs!B2']] },
+      { name: 'Costs', grid: [['Header'], ['x', '7']] },
+    ];
+    expect(evaluateSheet(pages, 0)[0]![0]).toBe(7);
+  });
+
+  it('points formulas at a sheet whose name had to change in the Excel file', async () => {
+    const bytes = toXlsxBook([
+      { name: 'Sheet1', grid: [["='Plan\uFFFE'!A1"]] },
+      { name: 'Plan\uFFFE', grid: [['7']] },
+    ]);
+    const { sheets } = await fromXlsxBook(bytes, { rows: 10, cols: 10 }, 20);
+    expect(sheets.map((s) => s.name)).toEqual(['Sheet1', 'Plan']);
+    expect(sheets[0]!.grid[0]![0]).toBe('=Plan!A1');
+    expect(evaluateSheet(sheets, 0)[0]![0]).toBe(7);
   });
 });
