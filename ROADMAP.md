@@ -191,8 +191,9 @@ Steps, each one or more PRs:
    ~~Several sheets in a file~~ (done: tabs to add, rename and delete, up to 20, every sheet to
    and from `.xlsx`, in backups too). ~~Formulas that read another sheet~~ (done: `Costs!B2`,
    `'My sheet'!A1:B3`, kept up to date when a sheet is renamed, and in Excel files).
-   Still to do: model help, which comes last and is narrow: "explain this formula", and "write a formula
-   from a description" shown with its result on sample rows.
+   ~~Model help~~ (done, and narrow): **Explain** a cell's formula in a few sentences, and
+   **Write a formula** from a description, checked (it parses, uses only functions the sheet has,
+   reads only cells that exist) and shown with its result on the rows below before it goes in.
 
 Collaboration here means the person working with the model. Several people editing together
 would need at least a signalling server, which this app doesn't have; sharing works by exporting
@@ -209,9 +210,9 @@ and to be accurate or say plainly when it may not be.
   `{resources}` (the sources and smart answers that are on) are filled in for each request; a
   model under 0.5B parameters gets a shorter wording; writing help keeps its formatting rules
   even with the prompt off.
-- **A task per artifact** as each lands: slides (a slide's bullets and notes), notebooks (code
-  for the cells that exist) and spreadsheets (formulas over real cells) each get their own
-  `{task}` sentence.
+- ~~A task per artifact~~ (done): slides (a slide's bullets and notes), notebooks (code for the
+  cells that exist) and spreadsheets (formulas over real cells) each have their own `{task}`
+  sentence.
 - ~~The offline library in `{resources}`~~ (done): offline collections on the device are named
   first among the sources.
 - **Check it per model on real devices**, and tweak the wording for one model only where it

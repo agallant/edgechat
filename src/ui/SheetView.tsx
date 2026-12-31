@@ -10,6 +10,7 @@ import { fromXlsxBook, toXlsxBook, valuesGrid } from '../sheets/xlsx';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
+import { SheetHelp } from './SheetHelp';
 import { closeArtifact } from './nav';
 
 /** Rows and columns kept free below and right of what's filled in, so there's always room to type. */
@@ -397,6 +398,13 @@ export function SheetView({ id }: { id: string }) {
         <p class="sheet-value hint" aria-live="polite">
           {raw.startsWith('=') && draft === null ? `= ${shown(v, formats?.[pickedRef])}` : ' '}
         </p>
+      )}
+      {draft === null && (
+        <SheetHelp
+          context={() => ({ pages: pages.current.map((p, i) => (i === active ? { ...p, grid } : p)), active, c: at.c, r: at.r })}
+          raw={raw}
+          onAccept={(formula) => setCell(at.c, at.r, formula)}
+        />
       )}
       <div class="sheet-tabs" role="group" aria-label="Sheets">
         {pages.current.map((p, i) =>

@@ -820,6 +820,38 @@ export function functionNames(): string[] {
   return [...new Set([...Object.keys(FUNCTIONS), 'IFERROR', 'VLOOKUP'])].sort();
 }
 
+/**
+ * The functions a formula calls (capitals, as written, unknown ones too), and the cells it reads
+ * as {c, r, s}; null when it doesn't parse.
+ */
+export function formulaParts(src: string): { functions: string[]; cells: { c: number; r: number; s?: string }[] } | null {
+  let tree: Node;
+  try {
+    tree = parseFormula(src.replace(/^=/, ''));
+  } catch {
+    return null;
+  }
+  const functions: string[] = [];
+  const cells: { c: number; r: number; s?: string }[] = [];
+  const at = (c: number, r: number, s: string | undefined) => cells.push(s === undefined ? { c, r } : { c, r, s });
+  const walk = (n: Node) => {
+    if (n.t === 'ref') at(n.c, n.r, n.s);
+    else if (n.t === 'range') {
+      at(n.c1, n.r1, n.s);
+      at(n.c2, n.r2, n.s);
+    } else if (n.t === 'neg' || n.t === 'pct') walk(n.x);
+    else if (n.t === 'bin') {
+      walk(n.a);
+      walk(n.b);
+    } else if (n.t === 'call') {
+      functions.push(n.name.startsWith('#NAME:') ? n.name.slice(6) : n.name);
+      n.args.forEach(walk);
+    }
+  };
+  walk(tree);
+  return { functions, cells };
+}
+
 /** Cells a formula reads, as names ("A1", "B2:B9", "Costs!B2"), for showing what a cell depends on. */
 export function references(src: string): string[] {
   try {
