@@ -128,6 +128,12 @@ describe('fill by example', () => {
     expect(fill([['A', 'A'], ['1.50', '']], 1).grid[1]![1]).toBe('1.50');
     expect(fill([['A', 'A'], ['1.500000000000000', '']], 1).grid[1]![1]).toBe('1.500000000000000');
     expect(fill([['A', 'A'], ['0.000000000000001', '']], 1).grid[1]![1]).toBe('0.000000000000001');
+    // A whole code longer than a number holds, even one ending in zeros, and a value the number
+    // doesn't give back (too many digits, or so small it becomes 0) stay text.
+    expect(fill([['A', 'A'], ["'10000000000000000000000000", '']], 1).grid[1]![1]).toBe("'10000000000000000000000000");
+    expect(fill([['A', 'A'], ["'1.23456789012345678", '']], 1).grid[1]![1]).toBe("'1.23456789012345678");
+    const tiny = `0.${'0'.repeat(323)}1`;
+    expect(fill([['A', 'A'], [`'${tiny}`, '']], 1).grid[1]![1]).toBe(`'${tiny}`);
   });
 
   it('never copies a formula from a row it fills', () => {
