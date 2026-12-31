@@ -643,9 +643,9 @@ export function evaluateCells(pages: readonly NamedGrid[], index: number, cells:
   return cells.map(({ c, r }) => out[index]?.[r]?.[c] ?? null);
 }
 
-/** Thrown when a formula reads a formula cell that isn't worked out yet, naming it. */
+/** Thrown when a formula reads formula cells that aren't worked out yet, naming them. */
 class Need {
-  constructor(readonly at: CellAt) {}
+  constructor(readonly at: CellAt[]) {}
 }
 
 type CellAt = { s: number; c: number; r: number };
@@ -707,7 +707,7 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
     if (cyclic.has(keyOf(s, c, r))) return (out[s]![r]![c] = new CellError('#CYCLE!'));
     const raw = pages[s]!.grid[r]![c];
     if (!isFormula(raw)) return (out[s]![r]![c] = literal(raw ?? ''));
-    throw new Need({ s, c, r });
+    throw new Need([{ s, c, r }]);
   };
   /** Work out one cell, as far as what it reads is ready: `Need` names what isn't. */
   const compute = (s: number, c: number, r: number): void => {
@@ -904,21 +904,30 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
    */
   const want = (start: CellAt) => {
     const todo: CellAt[] = [start];
-    const waiting = new Set<number>([keyOf(start.s, start.c, start.r)]);
+    /** Cells whose formula is stopped partway, waiting on others: not those only queued. */
+    const waiting = new Set<number>();
     while (todo.length) {
       const t = todo[todo.length - 1]!;
+      const kt = keyOf(t.s, t.c, t.r);
+      if (done(t)) {
+        todo.pop();
+        waiting.delete(kt);
+        continue;
+      }
       try {
         warm(t);
         todo.pop();
-        waiting.delete(keyOf(t.s, t.c, t.r));
+        waiting.delete(kt);
       } catch (e) {
         if (!(e instanceof Need)) throw e;
-        const k = keyOf(e.at.s, e.at.c, e.at.r);
-        // Can't happen with every cycle marked; but if it did, it's a cycle, not a hang.
-        if (waiting.has(k)) cyclic.add(k);
-        else {
-          todo.push(e.at);
-          waiting.add(k);
+        waiting.add(kt);
+        for (let i = e.at.length - 1; i >= 0; i--) {
+          const at = e.at[i]!;
+          if (done(at)) continue;
+          const k = keyOf(at.s, at.c, at.r);
+          // Can't happen with every cycle marked; but if it did, it's a cycle, not a hang.
+          if (waiting.has(k)) cyclic.add(k);
+          else todo.push(at);
         }
       }
     }
@@ -954,7 +963,19 @@ function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Va
       case 'range': {
         if ((n.c2 - n.c1 + 1) * (n.r2 - n.r1 + 1) > 200_000) return new CellError('#REF!');
         const vs: Value[] = [];
-        for (let r = n.r1; r <= n.r2; r++) for (let c = n.c1; c <= n.c2; c++) vs.push(cell(c, r, n.s));
+        // Every cell of the range that isn't ready is named at once, so it's all worked out
+        // before the formula is tried again, not one cell per try.
+        let need: CellAt[] | undefined;
+        for (let r = n.r1; r <= n.r2; r++)
+          for (let c = n.c1; c <= n.c2; c++) {
+            try {
+              vs.push(cell(c, r, n.s));
+            } catch (e) {
+              if (!(e instanceof Need)) throw e;
+              (need ??= []).push(...e.at);
+            }
+          }
+        if (need) throw new Need(need);
         // Kept for VLOOKUP, which needs the rows back.
         return Object.assign(vs, { width: n.c2 - n.c1 + 1 });
       }

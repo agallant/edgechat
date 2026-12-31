@@ -345,6 +345,18 @@ describe('formulas, at the edges', () => {
     expect(evaluateSheet(pages, 0)[399]![2]).toBe(400);
   });
 
+  it('works out a range of formulas behind a branch taken all at once, not once per cell', () => {
+    // 5000 formula cells behind IF and IFERROR fallbacks; in column B each reads the one below it.
+    const data = Array.from({ length: 1000 }, (_, r) => ['=1', r === 999 ? '=1' : `=B${r + 2}+1`, '=A1*2', `=C${r + 1}+B${r + 1}`, '=1']);
+    const s = [['=IF(TRUE,SUM(Data!A1:E1000),0)', '=IFERROR(1/0,SUM(Data!B1:B1000))', '=IF(FALSE,0,COUNT(Data!A1:E1000))']];
+    const pages = [{ name: 'S', grid: s }, { name: 'Data', grid: data }];
+    const b = (1000 * 1001) / 2;
+    const started = performance.now();
+    expect(evaluateSheet(pages, 0)[0]).toEqual([1000 + b + 2000 + (2000 + b) + 1000, b, 5000]);
+    expect(evaluateCells(pages, 0, [{ c: 0, r: 0 }])).toEqual([1000 + b + 2000 + (2000 + b) + 1000]);
+    expect(performance.now() - started).toBeLessThan(300);
+  });
+
   it('keeps what a branch taken has worked out while it waits for the chains it reads', () => {
     // A taken branch with a 52,000-cell sum, then 200 chains 250 deep that aren't ready.
     const data = Array.from({ length: 1000 }, () => Array<string>(52).fill('1'));
