@@ -166,6 +166,11 @@ describe('slide ranges from the renderer', () => {
     // An empty bullet above others is filled where it is.
     expect(after('# A\n\n- \n- Old\n', '# A\n\n- ')).toBe('# A\n\n- New\n- Old\n');
     expect(after('# A\n\n- \n\n- Old\n', '# A\n\n- ')).toBe('# A\n\n- New\n\n- Old\n');
+    expect(after('# A\n\n- \n- Old\n', '# A\n\n- ', '- X\n- Y')).toBe('# A\n\n- X\n- Y\n- Old\n');
+    // On a slide that isn't the last, the empty bullet is filled there too.
+    const deck = '# A\n\n- \n- Old\n\n---\n\n# B\n';
+    const place = placeBullets(deck, deck.indexOf('- \n') + 2, deck.indexOf('---'), '- New');
+    expect(place && deck.slice(0, place.from) + place.text + deck.slice(place.to)).toBe('# A\n\n- New\n- Old\n\n---\n\n# B\n');
     // An empty bullet at any depth isn't a bullet.
     expect(after('# A\n\n- Old', '- Old', '- -')).toBeNull();
     // A "bullet" that redefines a link the slide uses has no place.
