@@ -161,7 +161,9 @@ export function trimGrid(g: Grid): Grid {
   return g.slice(0, rows).map((row) => Array.from({ length: cols }, (_, c) => row[c] ?? ''));
 }
 
-const REF = /(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![\w(])/y;
+const REF = /(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![\w(!])/y;
+/** A sheet's name without quotes and its !, as formulas read it (Q1.2024!, Ventes_é!). */
+const BARE_SHEET = /[\p{L}_][\p{L}\p{N}_.]*!/uy;
 
 /**
  * A formula moved `dc` columns and `dr` rows, as a copy-paste moves it: relative references shift,
@@ -180,8 +182,27 @@ export function shiftFormula(src: string, dc: number, dr: number): string {
       i = stop;
       continue;
     }
+    // A sheet's name in quotes ('Q1 B2'!A1) is copied as it is; what follows the ! moves.
+    if (ch === "'") {
+      let j = i + 1;
+      while (j < src.length && !(src[j] === "'" && src[j + 1] !== "'")) j += src[j] === "'" ? 2 : 1;
+      out += src.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
     // A reference starts where a name can't be going on: not after a letter, digit, _ or . .
-    if (/[A-Za-z$]/.test(ch) && !/[\w.$]/.test(src[i - 1] ?? '')) {
+    // A sheet's name (Q1!A1) isn't one: the ! after it says so.
+    const nameStart = !/[\p{L}\p{N}_.$]/u.test(src[i - 1] ?? '');
+    // A whole sheet name is copied as it is, so its start (the Q1 of Q1.2024!) isn't taken for a cell.
+    if (nameStart && /[\p{L}_]/u.test(ch)) {
+      BARE_SHEET.lastIndex = i;
+      if (BARE_SHEET.exec(src)) {
+        out += src.slice(i, BARE_SHEET.lastIndex);
+        i = BARE_SHEET.lastIndex;
+        continue;
+      }
+    }
+    if (/[A-Za-z$]/.test(ch) && nameStart) {
       REF.lastIndex = i;
       const m = REF.exec(src);
       if (m) {
@@ -196,6 +217,8 @@ export function shiftFormula(src: string, dc: number, dr: number): string {
         if (c < 0 || r < 0 || c >= MAX_COLS || r >= MAX_ROWS) {
           // A range with an end off the sheet is lost whole, as in Excel: A2:#REF! wouldn't parse.
           out = out.replace(/\$?[A-Za-z]+\$?\d+:$/, '');
+          // So is the sheet it was on: Costs!#REF! wouldn't parse either.
+          out = out.replace(/(?:'(?:[^']|'')*'|[\p{L}_][\p{L}\p{N}_.]*)!$/u, '');
           if (src[i] === ':') {
             REF.lastIndex = i + 1;
             if (REF.exec(src)) i = REF.lastIndex;
@@ -205,7 +228,7 @@ export function shiftFormula(src: string, dc: number, dr: number): string {
         continue;
       }
       // A word that isn't a reference (a function name such as LOG10): copy it whole.
-      const word = /^[A-Za-z_][\w.]*/.exec(src.slice(i))?.[0] ?? ch;
+      const word = /^[\p{L}_][\p{L}\p{N}_.]*/u.exec(src.slice(i))?.[0] ?? ch;
       out += word;
       i += word.length;
       continue;

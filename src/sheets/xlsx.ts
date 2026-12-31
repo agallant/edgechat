@@ -3,7 +3,7 @@
  * years out of date and carries known advisories, and newer builds come only from its own server.
  * An .xlsx is a zip of XML parts; one sheet of values and formulas needs only a few of them.
  */
-import { CellError, display, evaluateGrid, isErrorCode, literal, type Value } from './formula';
+import { CellError, display, evaluateBook, evaluateGrid, isErrorCode, literal, renameSheetRefs, type Value } from './formula';
 import { parseRef, refName, shiftFormula, trimGrid, type Grid } from './grid';
 import { BUILTIN_FORMATS, canonicalFormat, xlsxFormatCode, type Formats } from './numfmt';
 
@@ -170,10 +170,12 @@ const xml = (s: string) =>
 /** A formula as files store it: commas between arguments, whatever was typed. */
 function storedFormula(raw: string): string {
   let out = '';
-  let quoted = false;
+  // Inside "text" or a 'sheet name', a ; is kept as it is.
+  let quote: '"' | "'" | null = null;
   for (const ch of raw.slice(1)) {
-    if (ch === '"') quoted = !quoted;
-    out += !quoted && ch === ';' ? ',' : ch;
+    if (ch === quote) quote = null;
+    else if (!quote && (ch === '"' || ch === "'")) quote = ch;
+    out += !quote && ch === ';' ? ',' : ch;
   }
   return out;
 }
@@ -242,10 +244,19 @@ function xlsxName(raw: string, taken: Set<string>): string {
 /** An .xlsx file with these sheets, in order. */
 export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats }[]): Uint8Array {
   // One list of number formats for the workbook: only those of cells that are written.
-  const book = pages.map((p) => {
-    const g = trimGrid(p.grid);
-    return { ...p, g, values: evaluateGrid(g) };
+  // Worked out together, so a formula that reads another sheet stores that sheet's value.
+  const all = evaluateBook(pages.map((p) => ({ name: p.name, grid: trimGrid(p.grid) })));
+  // The names as the file can hold them; formulas that read a sheet whose name had to change
+  // there follow it, so they still read it when the file is opened.
+  const taken = new Set<string>();
+  const exported = pages.map((p) => xlsxName(p.name, taken));
+  const renames = new Map<string, string>();
+  pages.forEach((p, i) => {
+    const k = p.name.toLocaleLowerCase();
+    if (exported[i] !== p.name && !renames.has(k)) renames.set(k, exported[i]!);
   });
+  const follow = (raw: string) => (renames.size && raw.startsWith('=') && raw.includes('!') ? renameSheetRefs(raw, (n) => renames.get(n.toLocaleLowerCase())) : raw);
+  const book = pages.map((p, i) => ({ ...p, g: trimGrid(p.grid).map((row) => row.map(follow)), values: all[i]! }));
   const used = [
     ...new Set(book.flatMap(({ g, formats }) => g.flatMap((row, r) => row.flatMap((raw, c) => (raw !== '' && formats?.[refName(c, r)] ? [formats[refName(c, r)]!] : []))))),
   ].sort();
@@ -264,8 +275,7 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
         return cells ? `<row r="${r + 1}">${cells}</row>` : '';
       })
       .join('');
-  const taken = new Set<string>();
-  const names = book.map((p) => xml(xlsxName(p.name, taken)));
+  const names = exported.map(xml);
   const n = Math.max(1, book.length);
   const enc = new TextEncoder();
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -307,9 +317,11 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
  * ("=…", "+…", "-…", "@…") gets a leading apostrophe, as spreadsheets mark text, so opening the
  * file never runs anything.
  */
-export function valuesGrid(grid: Grid): Grid {
+export function valuesGrid(grid: Grid, worked?: Value[][]): Grid {
   const g = trimGrid(grid);
-  const values = evaluateGrid(g);
+  // Values worked out with the other sheets (for formulas that read them) line up with the grid's
+  // cells; trimming only drops empty rows and columns at the ends.
+  const values = worked ? g.map((row, r) => row.map((_, c) => worked[r]?.[c] ?? null)) : evaluateGrid(g);
   return values.map((row) => row.map((v) => (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : display(v))));
 }
 

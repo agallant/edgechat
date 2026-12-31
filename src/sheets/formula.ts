@@ -21,14 +21,14 @@ type Node =
   | { t: 'str'; v: string }
   | { t: 'bool'; v: boolean }
   | { t: 'err'; code: CellError['code'] }
-  | { t: 'ref'; c: number; r: number }
-  | { t: 'range'; c1: number; r1: number; c2: number; r2: number }
+  | { t: 'ref'; c: number; r: number; s?: string }
+  | { t: 'range'; c1: number; r1: number; c2: number; r2: number; s?: string }
   | { t: 'neg'; x: Node }
   | { t: 'pct'; x: Node }
   | { t: 'bin'; op: string; a: Node; b: Node }
   | { t: 'call'; name: string; args: Node[] };
 
-type Token = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'id'; v: string } | { k: 'op'; v: string } | { k: 'err'; v: CellError['code'] };
+type Token = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'id'; v: string; s?: string } | { k: 'op'; v: string } | { k: 'err'; v: CellError['code'] };
 
 // Error values written into a formula, as moving one off the sheet writes #REF!.
 const ERROR_CODES = 'REF!|DIV\\/0!|VALUE!|NAME\\?|N\\/A|NUM!|NULL!';
@@ -41,6 +41,80 @@ export function isErrorCode(s: string): boolean {
 }
 
 class ParseError extends Error {}
+
+/** A sheet name that needs no quotes in a formula: Costs, Q1_totals, Données. */
+const BARE_SHEET = /^[\p{L}_][\p{L}\p{N}_.]*/u;
+
+/**
+ * The sheet named at `i` before a `!`, quoted ('My sheet'!, with '' for an apostrophe) or not
+ * (Costs!), and where what follows the `!` starts; or null when there's none there.
+ */
+function sheetPrefix(src: string, i: number): { name: string; end: number } | null {
+  if (src[i] === "'") {
+    let name = '';
+    let j = i + 1;
+    for (;;) {
+      if (j >= src.length) return null;
+      if (src[j] === "'") {
+        if (src[j + 1] === "'") {
+          name += "'";
+          j += 2;
+          continue;
+        }
+        break;
+      }
+      name += src[j++];
+    }
+    return src[j + 1] === '!' && name ? { name, end: j + 2 } : null;
+  }
+  const m = BARE_SHEET.exec(src.slice(i));
+  return m && src[i + m[0].length] === '!' ? { name: m[0], end: i + m[0].length + 1 } : null;
+}
+
+/** A sheet's name as a formula writes it before the `!`: as it is when it can be, else in quotes. */
+export function sheetRef(name: string): string {
+  const bare = BARE_SHEET.exec(name)?.[0] === name && !/^[A-Za-z]{1,3}\d+$/.test(name) && !/^R\d*C\d*$/i.test(name) && !/^(?:TRUE|FALSE)$/i.test(name);
+  return bare ? name : `'${name.replace(/'/g, "''")}'`;
+}
+
+/**
+ * A formula with the sheets it names renamed: `rename` gives a sheet's new name, or undefined to
+ * leave it. Text in quotes is left alone.
+ */
+export function renameSheetRefs(src: string, rename: (name: string) => string | undefined): string {
+  if (!src.startsWith('=')) return src;
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i]!;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < src.length && !(src[j] === '"' && src[j + 1] !== '"')) j += src[j] === '"' ? 2 : 1;
+      out += src.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    // A name starts where another can't be going on.
+    if (!/[\p{L}\p{N}_.$]/u.test(src[i - 1] ?? '')) {
+      const sheet = sheetPrefix(src, i);
+      if (sheet) {
+        const to = rename(sheet.name);
+        out += to === undefined ? src.slice(i, sheet.end) : `${sheetRef(to)}!`;
+        i = sheet.end;
+        continue;
+      }
+      const word = BARE_SHEET.exec(src.slice(i))?.[0];
+      if (word) {
+        out += word;
+        i += word.length;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
 
 function tokenize(src: string): Token[] {
   const out: Token[] = [];
@@ -80,6 +154,15 @@ function tokenize(src: string): Token[] {
     if (err) {
       out.push({ k: 'err', v: err[0].toUpperCase() as CellError['code'] });
       i += err[0].length;
+      continue;
+    }
+    const sheet = sheetPrefix(src, i);
+    if (sheet) {
+      // Another sheet's cell or range: Costs!B2, 'My sheet'!A1:B3.
+      const ref = /^\$?[A-Za-z]+\$?\d+(?::\$?[A-Za-z]+\$?\d+)?(?![\w.(!])/.exec(src.slice(sheet.end));
+      if (!ref) throw new ParseError(`Expected a cell after ${sheet.name}!`);
+      out.push({ k: 'id', v: ref[0], s: sheet.name });
+      i = sheet.end + ref[0].length;
       continue;
     }
     const id = /^\$?[A-Za-z_][A-Za-z0-9_.]*\$?\d*(?::\$?[A-Za-z]+\$?\d+)?/.exec(src.slice(i));
@@ -148,7 +231,7 @@ export function parseFormula(src: string): Node {
       return x;
     }
     if (t.k === 'id') {
-      if (isOp('(')) {
+      if (isOp('(') && t.s === undefined) {
         p++;
         const args: Node[] = [];
         if (!isOp(')')) {
@@ -163,12 +246,14 @@ export function parseFormula(src: string): Node {
       }
       const [from, to] = t.v.split(':');
       const a = parseRef(from!);
+      const on = t.s === undefined ? {} : { s: t.s };
       if (to !== undefined) {
         const b = parseRef(to);
         if (!a || !b) throw new ParseError(`Not a range: ${t.v}`);
-        return { t: 'range', c1: Math.min(a.c, b.c), r1: Math.min(a.r, b.r), c2: Math.max(a.c, b.c), r2: Math.max(a.r, b.r) };
+        return { t: 'range', c1: Math.min(a.c, b.c), r1: Math.min(a.r, b.r), c2: Math.max(a.c, b.c), r2: Math.max(a.r, b.r), ...on };
       }
-      if (a) return { t: 'ref', c: a.c, r: a.r };
+      if (a) return { t: 'ref', c: a.c, r: a.r, ...on };
+      if (t.s !== undefined) throw new ParseError(`Not a cell: ${t.v}`);
       const up = t.v.toUpperCase();
       if (up === 'TRUE' || up === 'FALSE') return { t: 'bool', v: up === 'TRUE' };
       return { t: 'call', name: `#NAME:${up}`, args: [] };
@@ -522,61 +607,108 @@ function ifAggregate(a: Arg[], kind: 'sum' | 'count' | 'average'): Value {
   return counted ? total / counted : new CellError('#DIV/0!');
 }
 
+/** A sheet as formulas see it: its name, for other sheets to read it by, and its cells. */
+export interface NamedGrid {
+  name: string;
+  grid: Grid;
+}
+
 /**
  * Work out every cell. Formulas are parsed once and evaluated on demand, each cell at most once;
  * a formula that depends on itself, directly or not, shows #CYCLE!.
  */
 export function evaluateGrid(grid: Grid): Value[][] {
-  const rows = grid.length;
-  const cols = grid[0]?.length ?? 0;
+  return evaluateSheets([{ name: '', grid }], [0])[0]!;
+}
+
+/** Every sheet's cells worked out, with formulas that read other sheets by name (Costs!B2). */
+export function evaluateBook(pages: readonly NamedGrid[]): Value[][][] {
+  return evaluateSheets(
+    pages,
+    pages.map((_, i) => i),
+  );
+}
+
+/** One sheet's cells worked out; the other sheets are read only where its formulas reach them. */
+export function evaluateSheet(pages: readonly NamedGrid[], index: number): Value[][] {
+  return evaluateSheets(pages, [index])[index] ?? [];
+}
+
+/** The cells of the sheets in `targets` worked out; other sheets only as far as they're read. */
+function evaluateSheets(pages: readonly NamedGrid[], targets: number[]): Value[][][] {
   /** Every cell found in a cycle so far: each reads #CYCLE!, whatever IFERROR around it makes of that. */
   const cyclic = new Set<number>();
   for (;;) {
     const known = cyclic.size;
-    const out = evaluatePass(grid, rows, cols, cyclic);
+    const out = evaluatePass(pages, targets, cyclic);
     // A cycle found partway through may have been read already, as a value, by cells worked out
     // before it was found; so go again with its cells fixed, until no new cycle turns up.
     if (cyclic.size === known) return out;
   }
 }
 
-function evaluatePass(grid: Grid, rows: number, cols: number, cyclic: Set<number>): Value[][] {
-  const out: (Value | undefined)[][] = grid.map((r) => Array<Value | undefined>(r.length).fill(undefined));
+function evaluatePass(pages: readonly NamedGrid[], targets: number[], cyclic: Set<number>): Value[][][] {
+  // The widest row sets a sheet's width: rows from a backup or a file may be uneven.
+  const shape = pages.map(({ grid }) => ({ rows: grid.length, cols: grid.reduce((w, row) => Math.max(w, row.length), 0) }));
+  /** Where each sheet's cells start among the keys that name a cell in any sheet. */
+  const offset: number[] = [];
+  let total = 0;
+  for (const { rows, cols } of shape) {
+    offset.push(total);
+    total += rows * cols;
+  }
+  /** Sheets by name, capitals aside; the first of a name wins. */
+  const byName = new Map<string, number>();
+  pages.forEach(({ name }, i) => {
+    const k = name.toLocaleLowerCase();
+    if (!byName.has(k)) byName.set(k, i);
+  });
+  const out: (Value | undefined)[][][] = pages.map(({ grid }) => grid.map((r) => Array<Value | undefined>(r.length).fill(undefined)));
   /** The formulas being worked out, innermost last. */
   const stack: number[] = [];
-  const cell = (c: number, r: number): Value => {
+  const get = (s: number, c: number, r: number): Value => {
+    const { rows, cols } = shape[s]!;
     if (r < 0 || c < 0 || r >= rows || c >= cols) return null;
-    const done = out[r]![c];
+    const done = out[s]![r]![c];
     if (done !== undefined) return done;
-    const key = r * cols + c;
-    if (cyclic.has(key)) return (out[r]![c] = new CellError('#CYCLE!'));
+    const key = offset[s]! + r * cols + c;
+    if (cyclic.has(key)) return (out[s]![r]![c] = new CellError('#CYCLE!'));
     const open = stack.indexOf(key);
     if (open >= 0) {
       // Every formula from here round to this one again is in the cycle.
       for (const k of stack.slice(open)) cyclic.add(k);
       return new CellError('#CYCLE!');
     }
-    const raw = grid[r]![c] ?? '';
+    const raw = pages[s]!.grid[r]![c] ?? '';
     let v: Value;
     if (raw.startsWith('=') && raw.length > 1) {
       stack.push(key);
       try {
-        v = evaluate(parseFormula(raw.slice(1)), cell);
+        v = evaluate(parseFormula(raw.slice(1)), reader[s]!);
       } catch (e) {
         v = e instanceof CellError ? e : new CellError('#ERROR!');
       }
       stack.pop();
       if (cyclic.has(key)) v = new CellError('#CYCLE!');
     } else v = literal(raw);
-    out[r]![c] = v;
+    out[s]![r]![c] = v;
     return v;
   };
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cell(c, r);
-  return out as Value[][];
+  /** How a formula on each sheet reads a cell: on its own sheet, or on the one it names. */
+  const reader = pages.map((_, s) => (c: number, r: number, name?: string): Value => {
+    if (name === undefined) return get(s, c, r);
+    const t = byName.get(name.toLocaleLowerCase());
+    return t === undefined ? new CellError('#REF!') : get(t, c, r);
+  });
+  for (const s of targets) {
+    const { rows, cols } = shape[s]!;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) get(s, c, r);
+  }
+  return out as Value[][][];
 }
 
 /** A cell's value from the formula's point of view, read through `cell`. */
-function evaluate(node: Node, cell: (c: number, r: number) => Value): Value {
+function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Value): Value {
   const ev = (n: Node): Arg => {
     switch (n.t) {
       case 'num':
@@ -586,11 +718,11 @@ function evaluate(node: Node, cell: (c: number, r: number) => Value): Value {
       case 'err':
         return new CellError(n.code);
       case 'ref':
-        return cell(n.c, n.r);
+        return cell(n.c, n.r, n.s);
       case 'range': {
         if ((n.c2 - n.c1 + 1) * (n.r2 - n.r1 + 1) > 200_000) return new CellError('#REF!');
         const vs: Value[] = [];
-        for (let r = n.r1; r <= n.r2; r++) for (let c = n.c1; c <= n.c2; c++) vs.push(cell(c, r));
+        for (let r = n.r1; r <= n.r2; r++) for (let c = n.c1; c <= n.c2; c++) vs.push(cell(c, r, n.s));
         // Kept for VLOOKUP, which needs the rows back.
         return Object.assign(vs, { width: n.c2 - n.c1 + 1 });
       }
@@ -642,7 +774,7 @@ function evaluate(node: Node, cell: (c: number, r: number) => Value): Value {
         // A cell given on its own counts as a one-cell range here, as in Excel: SUM(A1) skips text in
         // A1 the way SUM(A1:A1) does, while SUM("2") still reads the text as a number.
         const ranged = AS_RANGE[n.name];
-        if (ranged) return f.fn(n.args.map((a, i) => (a.t === 'ref' && (ranged === 'all' || ranged.includes(i)) ? Object.assign([cell(a.c, a.r)], { width: 1 }) : ev(a))));
+        if (ranged) return f.fn(n.args.map((a, i) => (a.t === 'ref' && (ranged === 'all' || ranged.includes(i)) ? Object.assign([cell(a.c, a.r, a.s)], { width: 1 }) : ev(a))));
         return f.fn(n.args.map(ev));
       }
     }
@@ -682,19 +814,20 @@ function vlookup(args: Arg[]): Value {
   return hit < 0 ? new CellError('#N/A') : (table[hit * width + col - 1] ?? null);
 }
 
-/** Cells a formula reads, as names ("A1", "B2:B9"), for showing what a cell depends on. */
 /** The functions formulas can use, in alphabetical order. */
 export function functionNames(): string[] {
   // IFERROR and VLOOKUP are worked out on their own paths, not from FUNCTIONS.
   return [...new Set([...Object.keys(FUNCTIONS), 'IFERROR', 'VLOOKUP'])].sort();
 }
 
+/** Cells a formula reads, as names ("A1", "B2:B9", "Costs!B2"), for showing what a cell depends on. */
 export function references(src: string): string[] {
   try {
     const out: string[] = [];
+    const on = (s: string | undefined) => (s === undefined ? '' : `${sheetRef(s)}!`);
     const walk = (n: Node) => {
-      if (n.t === 'ref') out.push(refName(n.c, n.r));
-      else if (n.t === 'range') out.push(`${refName(n.c1, n.r1)}:${refName(n.c2, n.r2)}`);
+      if (n.t === 'ref') out.push(on(n.s) + refName(n.c, n.r));
+      else if (n.t === 'range') out.push(`${on(n.s)}${refName(n.c1, n.r1)}:${refName(n.c2, n.r2)}`);
       else if (n.t === 'neg' || n.t === 'pct') walk(n.x);
       else if (n.t === 'bin') {
         walk(n.a);

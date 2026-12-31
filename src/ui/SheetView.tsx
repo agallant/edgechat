@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
-import { fitName, freshName, MAX_SHEETS, nameProblem, namesInExport, pagesOf, storedOf, type Page, type SheetPage, type SheetsLeft } from '../sheets/book';
+import { fitName, freshName, MAX_SHEETS, nameProblem, namesInExport, pagesOf, renameRefs, storedOf, type Page, type SheetPage, type SheetsLeft } from '../sheets/book';
 import { fillByExample } from '../sheets/example';
 import { acceptFunction, fillDown, suggestFunctions } from '../sheets/fill';
-import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
+import { CellError, display, evaluateBook, evaluateSheet, type Value } from '../sheets/formula';
 import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
 import { FORMAT_CHOICES, formatNumberAs, withFormat, withFormats, type Formats } from '../sheets/numfmt';
 import { fromXlsxBook, toXlsxBook, valuesGrid } from '../sheets/xlsx';
@@ -63,7 +63,11 @@ export function SheetView({ id }: { id: string }) {
     }
   }, [doc?.id]);
 
-  const values = useMemo(() => (grid ? evaluateGrid(grid) : []), [grid]);
+  // The shown sheet's values; its formulas can read the other sheets, which change only while
+  // shown (or renamed, which changes this sheet's formulas too).
+  // A rename changes what a formula's sheet name finds even when no formula's text changes.
+  const sheetNames = pages.current.map((p) => p.name).join('\n');
+  const values = useMemo(() => (grid ? evaluateSheet(pages.current.map((p, i) => (i === active ? { ...p, grid } : p)), active) : []), [grid, active, sheetNames]);
 
   // Keep the picked cell in view and focused, unless the edit bar has the focus.
   useEffect(() => {
@@ -210,7 +214,17 @@ export function SheetView({ id }: { id: string }) {
     const problem = nameProblem(name, pages.current.filter((_, i) => i !== active).map((p) => p.name));
     if (problem) return setMessage(problem);
     setNaming(null);
-    if (name.trim() !== pages.current[active]?.name) keep({ name: name.trim() });
+    const old = pages.current[active]?.name;
+    const next = name.trim();
+    if (old === undefined || next === old) return;
+    // Formulas that read this sheet follow it to its new name.
+    pages.current = renameRefs(
+      pages.current.map((p, i) => (i === active ? { ...p, name: next } : p)),
+      new Map([[old.toLocaleLowerCase(), next]]),
+    );
+    change(storedOf(pages.current));
+    const shown = pages.current[active]!.grid;
+    if (shown !== grid) setGrid(sized(shown));
   };
   const deleteSheet = () => {
     const page = pages.current[active];
@@ -243,7 +257,7 @@ export function SheetView({ id }: { id: string }) {
       return;
     }
     // A CSV holds one sheet: the one shown, named in the file's name when there are others.
-    if (kind === 'csv') return downloadText(fileName(a.title, 'csv', book.length > 1 ? book[active]!.name : undefined), toCsv(valuesGrid(grid)), 'text/csv;charset=utf-8');
+    if (kind === 'csv') return downloadText(fileName(a.title, 'csv', book.length > 1 ? book[active]!.name : undefined), toCsv(valuesGrid(grid, evaluateSheet(book, active))), 'text/csv;charset=utf-8');
     const body = tableHtml(a.title, book);
     if (kind === 'html') return downloadText(fileName(a.title, 'html'), htmlPage(a.title, body), 'text/html;charset=utf-8');
     printHtml(a.title, body);
@@ -511,7 +525,8 @@ export function SheetView({ id }: { id: string }) {
           Formulas start with <code>=</code>: <code>=SUM(A1:A9)</code>, <code>=AVERAGE(B2:B5)</code>, <code>=IF(C2&gt;100,"high","ok")</code>,{' '}
           <code>=A2&amp;" "&amp;B2</code>. Also MIN, MAX, COUNT, COUNTIF, SUMIF, ROUND, VLOOKUP, IFERROR and more. Start with <code>'</code> to keep
           text as written (<code>'00123</code>). <strong>By example</strong> fills a column from a cell or two typed in it (a last name beside a full
-          name). Tap the shown sheet’s tab to rename or delete it, and <strong>+</strong> to add a sheet. Up to {MAX_ROWS} rows and {MAX_COLS} columns.
+          name). Tap the shown sheet’s tab to rename or delete it, and <strong>+</strong> to add a sheet. A formula reads another sheet by its name:{' '}
+          <code>=Costs!B2</code>, or <code>=SUM('My sheet'!A1:A9)</code> when the name has spaces. Up to {MAX_ROWS} rows and {MAX_COLS} columns.
         </p>
       </div>
     </div>
@@ -521,8 +536,9 @@ export function SheetView({ id }: { id: string }) {
 /** The sheets' values as HTML tables, for the web page and print exports; each named when there are several. */
 function tableHtml(title: string, book: Page[]): string {
   const named = namesInExport(book);
-  const tables = book.map(({ name, grid, formats }) => {
-    const values = evaluateGrid(trimGrid(grid));
+  const all = evaluateBook(book);
+  const tables = book.map(({ name, grid, formats }, i) => {
+    const values = trimGrid(grid).map((row, r) => row.map((_, c) => all[i]![r]?.[c] ?? null));
     const rows = values
       .map(
         (row, r) =>
@@ -546,8 +562,15 @@ export async function sheetFromFile(
   if (/\.xlsx$/i.test(file.name)) {
     const { sheets, cut, more, unread } = await fromXlsxBook(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS }, MAX_SHEETS);
     // Names fit to keep, in order: each made unique among those before it.
-    const named: Page[] = [];
-    for (const s of sheets) named.push({ ...s, name: fitName(s.name, named.map((p) => p.name)) });
+    let named: Page[] = [];
+    const renames = new Map<string, string>();
+    for (const s of sheets) {
+      const name = fitName(s.name, named.map((p) => p.name));
+      if (name !== s.name && !renames.has(s.name.toLocaleLowerCase())) renames.set(s.name.toLocaleLowerCase(), name);
+      named.push({ ...s, name });
+    }
+    // Formulas that read a sheet whose name had to change follow it.
+    named = renameRefs(named, renames);
     const { content, formats, sheetName, moreSheets } = storedOf(named);
     const left: SheetsLeft | undefined = more || unread ? { beyond: more, unread } : undefined;
     return { title: base, content, cut, ...(left && { left }), ...(formats && { formats }), ...(sheetName && { sheetName }), ...(moreSheets && { moreSheets }) };
