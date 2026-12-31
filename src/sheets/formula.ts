@@ -767,12 +767,37 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
     }
     return found;
   };
-  /** A formula cell a formula can read; `sure` unless only an IF branch or IFERROR's fallback reads it. */
-  type Read = { at: CellAt; sure: boolean };
   /**
-   * The formula cells a formula can read, whichever way its IFs go: the cells it names, and the
-   * formulas inside its ranges. Plain values aren't listed, as they read nothing in turn. The
-   * formula is walked with a stack of its own, so a formula of any length is fine here.
+   * A block of cells a formula can read (one cell, or a range), kept as its bounds rather than a
+   * list of cells, however big; `sure` unless only an IF branch or IFERROR's fallback reads it.
+   * `byList` when the block is bigger than its sheet's formulas, so it's looked through by those.
+   */
+  type Read = { s: number; c1: number; r1: number; c2: number; r2: number; byList: boolean; sure: boolean };
+  /** Where the next formula cell of a block is, from cursor `j` on; -1 when there's none. */
+  const seek = (rd: Read, j: number): number => {
+    const { list, marks } = formulaCells(rd.s);
+    if (rd.byList) {
+      for (; j < list.length; j++) {
+        const f = list[j]!;
+        if (f.r >= rd.r1 && f.r <= rd.r2 && f.c >= rd.c1 && f.c <= rd.c2) return j;
+      }
+      return -1;
+    }
+    const w = rd.c2 - rd.c1 + 1;
+    const n = w * (rd.r2 - rd.r1 + 1);
+    const cols = shape[rd.s]!.cols;
+    for (; j < n; j++) if (marks[(rd.r1 + Math.floor(j / w)) * cols + rd.c1 + (j % w)]) return j;
+    return -1;
+  };
+  /** The cell at a cursor `seek` gave. */
+  const cellAt = (rd: Read, j: number): CellAt => {
+    if (rd.byList) return formulaCells(rd.s).list[j]!;
+    const w = rd.c2 - rd.c1 + 1;
+    return { s: rd.s, c: rd.c1 + (j % w), r: rd.r1 + Math.floor(j / w) };
+  };
+  /**
+   * What a formula can read, whichever way its IFs go: the cells it names, and its ranges.
+   * The formula is walked with a stack of its own, so a formula of any length is fine here.
    */
   const reads = (at: CellAt): Read[] => {
     const raw = pages[at.s]!.grid[at.r]![at.c];
@@ -785,20 +810,16 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
       const { n, sure } = todo.pop()!;
       if (n.t === 'ref') {
         const s = sheet(n.s);
-        if (s !== undefined && n.r < shape[s]!.rows && n.c < shape[s]!.cols && isFormula(pages[s]!.grid[n.r]?.[n.c])) found.push({ at: { s, c: n.c, r: n.r }, sure });
+        if (s !== undefined && n.r < shape[s]!.rows && n.c < shape[s]!.cols && isFormula(pages[s]!.grid[n.r]?.[n.c]))
+          found.push({ s, c1: n.c, r1: n.r, c2: n.c, r2: n.r, byList: false, sure });
       } else if (n.t === 'range') {
         const s = sheet(n.s);
         if (s === undefined) continue;
         const r2 = Math.min(n.r2, shape[s]!.rows - 1);
         const c2 = Math.min(n.c2, shape[s]!.cols - 1);
-        const { list, marks } = formulaCells(s);
-        const cols = shape[s]!.cols;
-        if ((r2 - n.r1 + 1) * (c2 - n.c1 + 1) > list.length) {
-          // A range wider than the sheet's formulas: look through the formulas instead of the range.
-          for (const f of list) if (f.r >= n.r1 && f.r <= r2 && f.c >= n.c1 && f.c <= c2) found.push({ at: f, sure });
-        } else {
-          for (let r = n.r1; r <= r2; r++) for (let c = n.c1; c <= c2; c++) if (marks[r * cols + c]) found.push({ at: { s, c, r }, sure });
-        }
+        if (r2 < n.r1 || c2 < n.c1) continue;
+        const byList = (r2 - n.r1 + 1) * (c2 - n.c1 + 1) > formulaCells(s).list.length;
+        found.push({ s, c1: n.c1, r1: n.r1, c2, r2, byList, sure });
       } else if (n.t === 'neg' || n.t === 'pct') todo.push({ n: n.x, sure });
       else if (n.t === 'bin') todo.push({ n: n.a, sure }, { n: n.b, sure });
       else if (n.t === 'call') {
@@ -808,6 +829,11 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
       }
     }
     return found;
+  };
+  const readsOf = (at: CellAt, key: number): Read[] => {
+    let next = edges.get(key);
+    if (!next) edges.set(key, (next = reads(at)));
+    return next;
   };
   /** What each formula found so far can read. */
   const edges = new Map<number, Read[]>();
@@ -825,21 +851,27 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
    */
   const discover = (start: CellAt, k0: number) => {
     if (order.has(k0)) return;
-    const frames: { key: number; next: Read[]; i: number; self: boolean }[] = [];
+    const frames: { key: number; next: Read[]; i: number; j: number; self: boolean }[] = [];
     const enter = (at: CellAt, key: number) => {
       order.set(key, order.size);
       low.set(key, order.get(key)!);
       open.push(key);
       opened.add(key);
-      const next = edges.get(key) ?? reads(at);
-      edges.set(key, next);
-      frames.push({ key, next, i: 0, self: false });
+      frames.push({ key, next: readsOf(at, key), i: 0, j: 0, self: false });
     };
     enter(start, k0);
     while (frames.length) {
       const f = frames[frames.length - 1]!;
       if (f.i < f.next.length) {
-        const { at } = f.next[f.i++]!;
+        const rd = f.next[f.i]!;
+        const j = seek(rd, f.j);
+        if (j < 0) {
+          f.i++;
+          f.j = 0;
+          continue;
+        }
+        f.j = j + 1;
+        const at = cellAt(rd, j);
         const k = keyOf(at.s, at.c, at.r);
         if (k === f.key) f.self = true;
         if (!order.has(k)) enter(at, k);
@@ -857,78 +889,102 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
     }
   };
   const done = ({ s, c, r }: CellAt) => out[s]![r]![c] !== undefined;
-  /**
-   * Work out a formula after what it's sure to read, each of those after what it's sure to
-   * read, and so on (a depth-first search with its own stack), so that most of the time what
-   * it reads is ready. What only an untaken branch reads is never worked out; a branch that's
-   * taken is read as it's needed (see `want`).
-   */
-  const warm = (start: CellAt) => {
-    const k0 = keyOf(start.s, start.c, start.r);
-    if (!isFormula(pages[start.s]!.grid[start.r]?.[start.c])) {
-      compute(start.s, start.c, start.r);
-      return;
-    }
-    if (!order.has(k0)) {
-      // Everything it reads ready already (row order, mostly): nothing to search, and no cycle
-      // can run through it, as each of those was searched when it was worked out.
-      const next = edges.get(k0) ?? reads(start);
-      edges.set(k0, next);
-      if (next.every(({ at }) => done(at))) {
-        compute(start.s, start.c, start.r);
-        return;
-      }
-    }
-    discover(start, k0);
-    const seen = new Set<number>([k0]);
-    const frames: { at: CellAt; next: Read[]; i: number }[] = [{ at: start, next: edges.get(k0) ?? [], i: 0 }];
-    while (frames.length) {
-      const f = frames[frames.length - 1]!;
-      if (f.i < f.next.length) {
-        const { at, sure } = f.next[f.i++]!;
-        const k = keyOf(at.s, at.c, at.r);
-        if (!sure || seen.has(k) || done(at) || cyclic.has(k)) continue;
-        seen.add(k);
-        frames.push({ at, next: edges.get(k) ?? [], i: 0 });
+  /** Whether every formula cell a formula can read is worked out already. */
+  const allDone = (next: Read[]) => {
+    for (const rd of next) {
+      const vals = out[rd.s]!;
+      if (rd.byList) {
+        for (let j = seek(rd, 0); j >= 0; j = seek(rd, j + 1)) {
+          const f = formulaCells(rd.s).list[j]!;
+          if (vals[f.r]![f.c] === undefined) return false;
+        }
         continue;
       }
-      frames.pop();
-      compute(f.at.s, f.at.c, f.at.r);
+      // Cell by cell, without making an object for each: a range can hold thousands of formulas.
+      const { marks } = formulaCells(rd.s);
+      const cols = shape[rd.s]!.cols;
+      for (let r = rd.r1; r <= rd.r2; r++) {
+        const row = vals[r]!;
+        for (let c = rd.c1; c <= rd.c2; c++) if (marks[r * cols + c] && row[c] === undefined) return false;
+      }
     }
+    return true;
   };
   /**
-   * Work out one cell. Where a formula reads a cell that isn't ready (one a branch taken reads),
-   * that cell is worked out first, the same way, with a stack of cells waiting kept here; then
-   * the formula is tried again, with the parts it had finished (a big SUM, say) kept. Cycles are
-   * all marked before anything is worked out, so this always comes to an end.
+   * Work out one cell, and what it needs first, with a stack of its own rather than recursion,
+   * however deep. A formula is worked out after what it's sure to read (a depth-first search);
+   * what only an untaken branch reads is never worked out. Where a formula reads a cell that
+   * isn't ready (one a branch taken reads, or a range of them), it stays on the stack, stopped,
+   * with the cells it needs above it; once they're done it's tried again, keeping the parts it
+   * had finished (a big SUM, say), and the search goes on from where it was. Cycles are all
+   * marked before anything in them is worked out, so this always comes to an end.
    */
   const want = (start: CellAt) => {
-    const todo: CellAt[] = [start];
-    /** Cells whose formula is stopped partway, waiting on others: not those only queued. */
-    const waiting = new Set<number>();
-    while (todo.length) {
-      const t = todo[todo.length - 1]!;
-      const kt = keyOf(t.s, t.c, t.r);
-      if (done(t)) {
-        todo.pop();
-        waiting.delete(kt);
+    if (done(start)) return;
+    /** A cell on the stack: walking what it's sure to read, or stopped, with the cells it needs to go through. */
+    type Frame = { at: CellAt; key: number; next: Read[]; i: number; j: number; need: CellAt[] | null; n: number };
+    const frames: Frame[] = [];
+    /**
+     * Cells on the stack, walking or stopped: the path from `start`, nothing merely queued
+     * (the cells a stopped formula needs are pushed one at a time), so reaching one again is a cycle.
+     */
+    const onStack = new Set<number>();
+    const push = (at: CellAt) => {
+      const key = keyOf(at.s, at.c, at.r);
+      if (done(at)) return;
+      if (!isFormula(pages[at.s]!.grid[at.r]?.[at.c]) || cyclic.has(key)) {
+        compute(at.s, at.c, at.r);
+        return;
+      }
+      if (!order.has(key)) {
+        // Everything it reads ready already (row order, mostly): nothing to search, and no cycle
+        // can run through it, as each of those was searched when it was worked out.
+        if (allDone(readsOf(at, key))) {
+          compute(at.s, at.c, at.r);
+          return;
+        }
+        discover(at, key);
+        if (cyclic.has(key)) {
+          compute(at.s, at.c, at.r);
+          return;
+        }
+      }
+      onStack.add(key);
+      frames.push({ at, key, next: readsOf(at, key), i: 0, j: 0, need: null, n: 0 });
+    };
+    push(start);
+    while (frames.length) {
+      const f = frames[frames.length - 1]!;
+      if (f.need) {
+        if (f.n < f.need.length) {
+          const at = f.need[f.n++]!;
+          const k = keyOf(at.s, at.c, at.r);
+          // Can't happen with every cycle marked; but if it did, it's a cycle, not a hang.
+          if (onStack.has(k)) cyclic.add(k);
+          else push(at);
+          continue;
+        }
+      } else if (f.i < f.next.length) {
+        const rd = f.next[f.i]!;
+        const j = rd.sure ? seek(rd, f.j) : -1;
+        if (j < 0) {
+          f.i++;
+          f.j = 0;
+          continue;
+        }
+        f.j = j + 1;
+        const at = cellAt(rd, j);
+        if (!onStack.has(keyOf(at.s, at.c, at.r))) push(at);
         continue;
       }
       try {
-        warm(t);
-        todo.pop();
-        waiting.delete(kt);
+        compute(f.at.s, f.at.c, f.at.r);
+        frames.pop();
+        onStack.delete(f.key);
       } catch (e) {
         if (!(e instanceof Need)) throw e;
-        waiting.add(kt);
-        for (let i = e.at.length - 1; i >= 0; i--) {
-          const at = e.at[i]!;
-          if (done(at)) continue;
-          const k = keyOf(at.s, at.c, at.r);
-          // Can't happen with every cycle marked; but if it did, it's a cycle, not a hang.
-          if (waiting.has(k)) cyclic.add(k);
-          else todo.push(at);
-        }
+        f.need = e.at;
+        f.n = 0;
       }
     }
   };
@@ -965,17 +1021,24 @@ function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Va
         const vs: Value[] = [];
         // Every cell of the range that isn't ready is named at once, so it's all worked out
         // before the formula is tried again, not one cell per try.
-        let need: CellAt[] | undefined;
-        for (let r = n.r1; r <= n.r2; r++)
-          for (let c = n.c1; c <= n.c2; c++) {
+        const w = n.c2 - n.c1 + 1;
+        const size = w * (n.r2 - n.r1 + 1);
+        let i = 0;
+        try {
+          for (; i < size; i++) vs.push(cell(n.c1 + (i % w), n.r1 + Math.floor(i / w), n.s));
+        } catch (e) {
+          if (!(e instanceof Need)) throw e;
+          const need = [...e.at];
+          for (i++; i < size; i++) {
             try {
-              vs.push(cell(c, r, n.s));
-            } catch (e) {
-              if (!(e instanceof Need)) throw e;
-              (need ??= []).push(...e.at);
+              cell(n.c1 + (i % w), n.r1 + Math.floor(i / w), n.s);
+            } catch (e2) {
+              if (!(e2 instanceof Need)) throw e2;
+              need.push(...e2.at);
             }
           }
-        if (need) throw new Need(need);
+          throw new Need(need);
+        }
         // Kept for VLOOKUP, which needs the rows back.
         return Object.assign(vs, { width: n.c2 - n.c1 + 1 });
       }

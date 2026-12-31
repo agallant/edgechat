@@ -345,6 +345,35 @@ describe('formulas, at the edges', () => {
     expect(evaluateSheet(pages, 0)[399]![2]).toBe(400);
   });
 
+  it('keeps running counts over formula cells quick, however many', () => {
+    // 16 columns of 1000, each cell counting the formulas above it: ranges over 8 million formula cells in all.
+    const cols = 'ABCDEFGHIJKLMNOP';
+    const grid = Array.from({ length: 1000 }, (_, r) => [...cols].map((c) => (r === 0 ? '=1' : `=COUNT(${c}$1:${c}${r})`)));
+    const pages = [{ name: 'S', grid }];
+    let started = performance.now();
+    const all = evaluateSheet(pages, 0);
+    expect(all[999]).toEqual(Array(16).fill(999));
+    expect(performance.now() - started).toBeLessThan(1500);
+    started = performance.now();
+    expect(evaluateCells(pages, 0, [{ c: 15, r: 999 }])).toEqual([999]);
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it('goes on from where it was when a long chain reads a branch taken at each step, either way round', () => {
+    const n = 5000;
+    // Down: A(r) reads the one above and B(r) through IF. Up: A(r) reads the one below.
+    const down = Array.from({ length: n }, (_, r) => [r === 0 ? '=IF(TRUE,B1,0)' : `=A${r}+IF(TRUE,B${r + 1},0)`, '=1']);
+    const up = Array.from({ length: n }, (_, r) => [r === n - 1 ? `=IF(TRUE,B${n},0)` : `=A${r + 2}+IF(TRUE,B${r + 1},0)`, '=1']);
+    let started = performance.now();
+    expect(evaluateCells([{ name: 'S', grid: down }], 0, [{ c: 0, r: n - 1 }])).toEqual([n]);
+    expect(evaluateSheet([{ name: 'S', grid: up }], 0)[0]![0]).toBe(n);
+    expect(evaluateCells([{ name: 'S', grid: up }], 0, [{ c: 0, r: 0 }])).toEqual([n]);
+    expect(performance.now() - started).toBeLessThan(400);
+    started = performance.now();
+    expect(evaluateSheet([{ name: 'S', grid: down }], 0)[n - 1]![0]).toBe(n);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
   it('works out a range of formulas behind a branch taken all at once, not once per cell', () => {
     // 5000 formula cells behind IF and IFERROR fallbacks; in column B each reads the one below it.
     const data = Array.from({ length: 1000 }, (_, r) => ['=1', r === 999 ? '=1' : `=B${r + 2}+1`, '=A1*2', `=C${r + 1}+B${r + 1}`, '=1']);
