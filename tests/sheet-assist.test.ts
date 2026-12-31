@@ -195,6 +195,14 @@ describe('review fixes for sheet help', () => {
     expect(values.every((row) => row[0] instanceof CellError && row[0].code === '#CYCLE!')).toBe(true);
   });
 
+  it('marks every cell of a long cycle, so the sheet and a preview agree even through IFERROR', () => {
+    const grid = Array.from({ length: 500 }, (_, r) => [r === 499 ? '=A1+1' : r === 249 ? '=IFERROR(A251,0)' : `=A${r + 2}+1`]);
+    const pages = [{ name: 'Sheet1', grid }];
+    const sheet = evaluateSheet(pages, 0);
+    expect(sheet.every((row) => row[0] instanceof CellError && row[0].code === '#CYCLE!')).toBe(true);
+    for (const r of [0, 249, 250, 499]) expect(evaluateCells(pages, 0, [{ c: 0, r }])).toEqual([sheet[r]![0]]);
+  });
+
   it('works out a deep preview without the rest of the filled sheet', () => {
     // A chain 250 deep in AY, read by every filled cell: the three shown are all that's worked out.
     const grid = Array.from({ length: 800 }, (_, r) =>
