@@ -132,6 +132,7 @@ describe('fill by example', () => {
     // doesn't give back (too many digits, or so small it becomes 0) stay text.
     expect(fill([['A', 'A'], ["'10000000000000000000000000", '']], 1).grid[1]![1]).toBe("'10000000000000000000000000");
     expect(fill([['A', 'A'], ["'1.23456789012345678", '']], 1).grid[1]![1]).toBe("'1.23456789012345678");
+    expect(fill([['A', 'A'], ["'1000000000000000100.0", '']], 1).grid[1]![1]).toBe("'1000000000000000100.0");
     const tiny = `0.${'0'.repeat(323)}1`;
     expect(fill([['A', 'A'], [`'${tiny}`, '']], 1).grid[1]![1]).toBe(`'${tiny}`);
   });

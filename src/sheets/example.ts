@@ -260,15 +260,17 @@ export function fillByExample(grid: Grid, c: number): { grid: Grid; count: numbe
   // result would otherwise read as a formula or lose its own leading apostrophe.
   const marked = used.every(({ row }) => (row[c] ?? '').trim().startsWith("'"));
   // So does a number-like code that would read as a different number: leading zeros ("00123",
-  // "007.50"), an exponent ("12E5"), a whole number longer than a number holds exactly, or any
-  // value the number doesn't give back ("1.23456789012345678", or a tiny one that becomes 0).
+  // "007.50"), an exponent ("12E5"), a whole-number part longer than a number holds exactly
+  // ("1000000000000000100.0"), or any value the number doesn't give back ("1.23456789012345678",
+  // or a tiny one that becomes 0).
   // Formatting zeros don't count: "1.50" and "1.500000000000000" stay numbers.
   const changes = (v: string) => {
     if (!/^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(v)) return false;
     const n = literal(v);
     if (typeof n !== 'number') return false;
     if (/^[+-]?0\d/.test(v) || /[eE]/.test(v)) return true;
-    if (/^[+-]?\d+$/.test(v) && v.replace(/\D/g, '').length > 15) return true;
+    // The whole-number part counts every digit, trailing zeros too, with or without a ".0".
+    if ((/^[+-]?(\d+)/.exec(v)?.[1] ?? '').length > 15) return true;
     return decimal(v) !== decimal(String(n));
   };
   const asCell = (v: string) => (marked || v.startsWith('=') || v.startsWith("'") || changes(v) ? `'${v}` : v);
