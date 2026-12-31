@@ -165,9 +165,13 @@ export function cleanFormula(raw: string): string {
       if (cut < 2) break;
       const shorter = f.slice(0, cut).replace(/[.,;:]+$/, '');
       if (!formulaParts(shorter)) continue;
-      // What follows goes on with an operator or a separator: the formula was cut short, not
-      // followed by words, so it stays unparseable and is turned down (and asked again).
-      if (/^\s*[-+*/^&=<>%,;:]/.test(f.slice(cut))) break;
+      // What's left out (with any punctuation taken off the end of the shorter one) goes on with
+      // an operator, or with a separator and then more cells or functions: the formula was cut
+      // short, not followed by words, so it stays unparseable and is turned down (and asked
+      // again). A separator before plain words ("=SUM(B2:B4), which adds them") is prose.
+      const rest = f.slice(shorter.length);
+      if (/^\s*[-+*/^&=<>%]/.test(rest)) break;
+      if (/^\s*[,;:]/.test(rest) && /\$?[A-Z]{1,3}\$?\d|[A-Z][A-Z0-9.]*\(/.test(rest)) break;
       f = shorter;
     }
     return f;

@@ -73,6 +73,8 @@ describe('reading a formula out of a reply', () => {
     // Cut off mid-formula: kept as it is, so the check turns it down and it's asked again.
     ['=SUM(B2:B9) / COUNT(B2:B9', '=SUM(B2:B9) / COUNT(B2:B9'],
     ['=A2 * Price(', '=A2 * Price('],
+    ['=SUM(B2:B9), COUNT(B2:B9', '=SUM(B2:B9), COUNT(B2:B9'],
+    ['=SUM(B2:B4), which adds the prices', '=SUM(B2:B4)'],
   ])('%j → %j', (raw, formula) => {
     expect(cleanFormula(raw)).toBe(formula);
   });
