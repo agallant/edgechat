@@ -111,6 +111,12 @@ on it runs on your own device, even offline. Your chats never leave it.
   A file can hold up to 20 sheets: **+** beside the tabs adds one, and tapping the shown sheet's
   tab renames or deletes it. A formula can read another sheet by name: `=Costs!B2`,
   `=SUM('My sheet'!A1:A9)`; renaming a sheet updates the formulas that read it.
+  With a model of 1B parameters or more loaded (smaller ones write formulas too unreliably, so
+  the buttons don't appear), **Explain** says in a few sentences what the picked cell's formula works
+  out, and **Write a formula** turns a description ("price times quantity") into one. The formula
+  is checked first (it must parse, use only functions the sheet has and read cells that exist),
+  then shown with what it works out in its cell and in the rows below, as Fill ↓ would copy it,
+  before you put it in.
 - **Notebooks**: Python cells that run on the device ([Pyodide](https://pyodide.org), Python
   3.14 and its standard library, about 13 MB the first time). A cell that imports a package
   Pyodide builds, such as numpy, pandas or matplotlib, downloads it from Pyodide's CDN

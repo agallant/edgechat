@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { display, evaluateGrid, formatNumber, literal, parseFormula, references } from '../src/sheets/formula';
+import { CellError, display, evaluateCells, evaluateGrid, evaluateSheet, formatNumber, literal, parseFormula, references } from '../src/sheets/formula';
 import { colName, detectSeparator, padGrid, parseCsv, parseRef, readCsv, shiftFormula, toCsv, trimGrid, type Grid } from '../src/sheets/grid';
 
 /** Values of one formula column, given rows above it. */
@@ -283,6 +283,158 @@ describe('formulas, at the edges', () => {
     expect(['A1', 'B1', 'C1'].map(v)).toEqual(['#CYCLE!', '#CYCLE!', '#CYCLE!']);
     // A cell outside the cycle that reads it can still catch the error.
     expect(v('D1')).toBe('5');
+  });
+
+  it('shows #CYCLE! in every cell of a cycle hundreds of cells long, even inside IFERROR', () => {
+    // 400 cells down column A, each reading the next, the last reading A1; B1 reads the ring from outside.
+    const grid = Array.from({ length: 400 }, (_, r) => [`=IFERROR(A${r === 399 ? 1 : r + 2},0)+1`, r === 0 ? '=IFERROR(A1,5)' : '']);
+    const values = evaluateSheet([{ name: 'Sheet1', grid }], 0);
+    expect(values.filter((row) => !(row[0] instanceof CellError && row[0].code === '#CYCLE!'))).toEqual([]);
+    expect(values[0]![1]).toBe(5);
+  });
+
+  it('shows #CYCLE! in every cell of overlapping cycles, however deep, even inside IFERROR', () => {
+    const grid = Array.from({ length: 202 }, (_, r) => [
+      r === 0 ? '=IFERROR(A2,0)+1' : r < 199 ? `=A${r + 2}+1` : r === 199 ? '=SUM(A201,A202)' : r === 200 ? '=A200+1' : '=IFERROR(A1,0)+1',
+    ]);
+    const pages = [{ name: 'Sheet1', grid }];
+    const values = evaluateSheet(pages, 0);
+    expect(values.filter((row) => !(row[0] instanceof CellError && row[0].code === '#CYCLE!'))).toEqual([]);
+    expect(evaluateCells(pages, 0, [{ c: 0, r: 201 }])).toEqual([values[201]![0]]);
+  });
+
+  it('counts a formula that can read itself as a cycle, whichever way its IF goes, as Excel does', () => {
+    const v = calc({ A1: '=IF(TRUE,1,A1)', B1: '=IF(FALSE,B1,2)', C1: '=IF(TRUE,1,D1)', D1: '=C1' });
+    expect(['A1', 'B1', 'C1', 'D1'].map(v)).toEqual(['#CYCLE!', '#CYCLE!', '#CYCLE!', '#CYCLE!']);
+  });
+
+  it('shows one cell error, not a broken sheet, for a formula too long to work out', () => {
+    const long = Array(12000).fill('1').join('+');
+    const values = evaluateSheet([{ name: 'Sheet1', grid: [[`=${long}`, `=IF(TRUE,1,${long})`, '=A1']] }], 0);
+    expect(values[0]![0]).toBeInstanceOf(CellError);
+    expect(values[0]![1]).toBe(1);
+    expect(values[0]![2]).toBeInstanceOf(CellError);
+  });
+
+  it('works out nothing that only an untaken IF branch or an unused IFERROR fallback reads', () => {
+    // 200 big sums on Work, read only by branches not taken from S.
+    const data = Array.from({ length: 1000 }, () => Array<string>(52).fill('1'));
+    const work = Array.from({ length: 200 }, () => ['=SUM(Data!A1:AZ1000)']);
+    const s = [['=IF(TRUE,1,SUM(Work!A1:A200))', '=IFERROR(2,SUM(Work!A1:A200))', '=IF(FALSE,SUM(Work!A1:A200),3)']];
+    const pages = [{ name: 'S', grid: s }, { name: 'Work', grid: work }, { name: 'Data', grid: data }];
+    const started = performance.now();
+    expect(evaluateSheet(pages, 0)[0]).toEqual([1, 2, 3]);
+    expect(evaluateCells(pages, 0, [{ c: 0, r: 0 }])).toEqual([1]);
+    expect(performance.now() - started).toBeLessThan(300);
+  });
+
+  it('works out a long chain read through a branch taken, however deep', () => {
+    // A1 takes its IF branch into a chain 3000 deep down column B.
+    const grid = Array.from({ length: 3000 }, (_, r) => [r === 0 ? '=IF(TRUE,B1,0)' : '', r === 2999 ? '1' : `=B${r + 2}+1`]);
+    const pages = [{ name: 'Sheet1', grid }];
+    expect(evaluateCells(pages, 0, [{ c: 0, r: 0 }])).toEqual([3000]);
+    expect(evaluateSheet(pages, 0)[0]![0]).toBe(3000);
+  });
+
+  it('gives the same in a preview as in the sheet for a chain of long formulas through branches taken', () => {
+    // B2:B400 each read the cell above through IF, with 100 +0 terms: deep in JavaScript well before 200 cells.
+    const zeros = Array(100).fill('0').join('+');
+    const grid = Array.from({ length: 400 }, (_, r) => ['', r === 0 ? '1' : `=IF(TRUE,B${r}+${zeros},0)+1`, r === 399 ? '=B400' : '']);
+    const pages = [{ name: 'Sheet1', grid }];
+    expect(evaluateCells(pages, 0, [{ c: 2, r: 399 }])).toEqual([400]);
+    expect(evaluateSheet(pages, 0)[399]![2]).toBe(400);
+  });
+
+  it("doesn't work out what a call it turns down would have read", () => {
+    const data = Array.from({ length: 1000 }, () => Array<string>(52).fill('1'));
+    const work = Array.from({ length: 100 }, () => ['=SUM(Data!A1:AZ1000)']);
+    const s = [['=NOPE(SUM(Work!A1:A100))', '=PI(SUM(Work!A1:A100))', '=NOPE(C1)', '=D1']];
+    const pages = [{ name: 'S', grid: s }, { name: 'Work', grid: work }, { name: 'Data', grid: data }];
+    const started = performance.now();
+    const [a, b, c] = evaluateCells(pages, 0, [{ c: 0, r: 0 }, { c: 1, r: 0 }, { c: 2, r: 0 }]);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect([a, b]).toEqual([new CellError('#NAME?'), new CellError('#ERROR!')]);
+    // Still a cycle, as what it names counts for that whatever it reads.
+    expect(c).toEqual(new CellError('#CYCLE!'));
+  });
+
+  it('keeps running counts over formula cells quick, however many', () => {
+    // 16 columns of 1000, each cell counting the formulas above it: ranges over 8 million formula cells in all.
+    const cols = 'ABCDEFGHIJKLMNOP';
+    const grid = Array.from({ length: 1000 }, (_, r) => [...cols].map((c) => (r === 0 ? '=1' : `=COUNT(${c}$1:${c}${r})`)));
+    const pages = [{ name: 'S', grid }];
+    let started = performance.now();
+    const all = evaluateSheet(pages, 0);
+    expect(all[999]).toEqual(Array(16).fill(999));
+    expect(performance.now() - started).toBeLessThan(1500);
+    started = performance.now();
+    expect(evaluateCells(pages, 0, [{ c: 15, r: 999 }])).toEqual([999]);
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it('goes on from where it was when a long chain reads a branch taken at each step, either way round', () => {
+    const n = 5000;
+    // Down: A(r) reads the one above and B(r) through IF. Up: A(r) reads the one below.
+    const down = Array.from({ length: n }, (_, r) => [r === 0 ? '=IF(TRUE,B1,0)' : `=A${r}+IF(TRUE,B${r + 1},0)`, '=1']);
+    const up = Array.from({ length: n }, (_, r) => [r === n - 1 ? `=IF(TRUE,B${n},0)` : `=A${r + 2}+IF(TRUE,B${r + 1},0)`, '=1']);
+    let started = performance.now();
+    expect(evaluateCells([{ name: 'S', grid: down }], 0, [{ c: 0, r: n - 1 }])).toEqual([n]);
+    expect(evaluateSheet([{ name: 'S', grid: up }], 0)[0]![0]).toBe(n);
+    expect(evaluateCells([{ name: 'S', grid: up }], 0, [{ c: 0, r: 0 }])).toEqual([n]);
+    expect(performance.now() - started).toBeLessThan(400);
+    started = performance.now();
+    expect(evaluateSheet([{ name: 'S', grid: down }], 0)[n - 1]![0]).toBe(n);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  it('works out a range of formulas behind a branch taken all at once, not once per cell', () => {
+    // 5000 formula cells behind IF and IFERROR fallbacks; in column B each reads the one below it.
+    const data = Array.from({ length: 1000 }, (_, r) => ['=1', r === 999 ? '=1' : `=B${r + 2}+1`, '=A1*2', `=C${r + 1}+B${r + 1}`, '=1']);
+    const s = [['=IF(TRUE,SUM(Data!A1:E1000),0)', '=IFERROR(1/0,SUM(Data!B1:B1000))', '=IF(FALSE,0,COUNT(Data!A1:E1000))']];
+    const pages = [{ name: 'S', grid: s }, { name: 'Data', grid: data }];
+    const b = (1000 * 1001) / 2;
+    const started = performance.now();
+    expect(evaluateSheet(pages, 0)[0]).toEqual([1000 + b + 2000 + (2000 + b) + 1000, b, 5000]);
+    expect(evaluateCells(pages, 0, [{ c: 0, r: 0 }])).toEqual([1000 + b + 2000 + (2000 + b) + 1000]);
+    expect(performance.now() - started).toBeLessThan(300);
+  });
+
+  it('keeps what a branch taken has worked out while it waits for the chains it reads', () => {
+    // A taken branch with a 52,000-cell sum, then 200 chains 250 deep that aren't ready.
+    const data = Array.from({ length: 1000 }, () => Array<string>(52).fill('1'));
+    const L = (c: number) => (c < 26 ? '' : 'A') + String.fromCharCode(65 + (c % 26));
+    const s = Array.from({ length: 1000 }, (_, r) => Array.from({ length: 52 }, (_, c) => (c >= 50 ? '' : r % 250 === 249 ? '1' : `=${L(c)}${r + 2}+1`)));
+    const roots: string[] = [];
+    for (let c = 0; c < 50; c++) for (let k = 0; k < 4; k++) roots.push(`${L(c)}${k * 250 + 1}`);
+    s[0]![51] = `=IF(TRUE,SUM(Data!A1:AZ1000)+${roots.join('+')},0)`;
+    const pages = [{ name: 'S', grid: s }, { name: 'Data', grid: data }];
+    const started = performance.now();
+    expect(evaluateCells(pages, 0, [{ c: 51, r: 0 }])).toEqual([52000 + 200 * 250]);
+    expect(performance.now() - started).toBeLessThan(450);
+  });
+
+  it('works out a big range read alongside many deep chains once, not once per chain', () => {
+    // 200 chains 250 deep on S (four to a column), all read by S!AZ1 with a 104,000-cell sum on Data.
+    const data = Array.from({ length: 2000 }, () => Array<string>(52).fill('1'));
+    const L = (c: number) => (c < 26 ? '' : 'A') + String.fromCharCode(65 + (c % 26));
+    const s = Array.from({ length: 1000 }, (_, r) => Array.from({ length: 52 }, (_, c) => (c >= 50 ? '' : r % 250 === 249 ? '1' : `=${L(c)}${r + 2}+1`)));
+    const roots: string[] = [];
+    for (let c = 0; c < 50; c++) for (let k = 0; k < 4; k++) roots.push(`${L(c)}${k * 250 + 1}`);
+    s[0]![51] = `=SUM(Data!A1:AZ2000)+${roots.join('+')}`;
+    const pages = [{ name: 'S', grid: s }, { name: 'Data', grid: data }];
+    const started = performance.now();
+    expect(evaluateCells(pages, 0, [{ c: 51, r: 0 }])).toEqual([104000 + 200 * 250]);
+    expect(performance.now() - started).toBeLessThan(700);
+  });
+
+  it('finds a long cycle in one go round, whatever its length', () => {
+    for (const n of [4000, 4001]) {
+      const grid = Array.from({ length: n }, (_, r) => [`=A${r === n - 1 ? 1 : r + 2}+1`]);
+      const started = performance.now();
+      const values = evaluateSheet([{ name: 'Sheet1', grid }], 0);
+      expect(values.every((row) => row[0] instanceof CellError && row[0].code === '#CYCLE!')).toBe(true);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
   });
 
   it('drops the fraction of a VLOOKUP column, as Excel does', () => {

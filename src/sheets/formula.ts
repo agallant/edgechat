@@ -634,20 +634,31 @@ export function evaluateSheet(pages: readonly NamedGrid[], index: number): Value
   return evaluateSheets(pages, [index])[index] ?? [];
 }
 
-/** The cells of the sheets in `targets` worked out; other sheets only as far as they're read. */
-function evaluateSheets(pages: readonly NamedGrid[], targets: number[]): Value[][][] {
-  /** Every cell found in a cycle so far: each reads #CYCLE!, whatever IFERROR around it makes of that. */
-  const cyclic = new Set<number>();
-  for (;;) {
-    const known = cyclic.size;
-    const out = evaluatePass(pages, targets, cyclic);
-    // A cycle found partway through may have been read already, as a value, by cells worked out
-    // before it was found; so go again with its cells fixed, until no new cycle turns up.
-    if (cyclic.size === known) return out;
-  }
+/**
+ * Only the given cells of one sheet worked out, with what they read: cheaper than the whole
+ * sheet when a few cells are wanted (a preview), as nothing else is evaluated.
+ */
+export function evaluateCells(pages: readonly NamedGrid[], index: number, cells: readonly { c: number; r: number }[]): Value[] {
+  const out = evaluateSheets(pages, [], cells.map(({ c, r }) => ({ s: index, c, r })));
+  return cells.map(({ c, r }) => out[index]?.[r]?.[c] ?? null);
 }
 
-function evaluatePass(pages: readonly NamedGrid[], targets: number[], cyclic: Set<number>): Value[][][] {
+/** Thrown when a formula reads formula cells that aren't worked out yet, naming them. */
+class Need {
+  constructor(readonly at: CellAt[]) {}
+}
+
+type CellAt = { s: number; c: number; r: number };
+
+/**
+ * The cells of the sheets in `targets`, and any `cells` named, worked out; other cells only as
+ * far as they're read.
+ */
+function evaluateSheets(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[] = []): Value[][][] {
+  return evaluatePass(pages, targets, cells, new Set<number>());
+}
+
+function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[], cyclic: Set<number>): Value[][][] {
   // The widest row sets a sheet's width: rows from a backup or a file may be uneven.
   const shape = pages.map(({ grid }) => ({ rows: grid.length, cols: grid.reduce((w, row) => Math.max(w, row.length), 0) }));
   /** Where each sheet's cells start among the keys that name a cell in any sheet. */
@@ -664,52 +675,348 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cyclic: Se
     if (!byName.has(k)) byName.set(k, i);
   });
   const out: (Value | undefined)[][][] = pages.map(({ grid }) => grid.map((r) => Array<Value | undefined>(r.length).fill(undefined)));
-  /** The formulas being worked out, innermost last. */
-  const stack: number[] = [];
-  const get = (s: number, c: number, r: number): Value => {
+  const keyOf = (s: number, c: number, r: number) => offset[s]! + r * shape[s]!.cols + c;
+  /** Each formula parsed once a pass; null where it doesn't parse. */
+  const trees = new Map<number, Node | null>();
+  const tree = (key: number, raw: string): Node | null => {
+    let t = trees.get(key);
+    if (t === undefined) {
+      try {
+        t = parseFormula(raw.slice(1));
+      } catch {
+        t = null;
+      }
+      trees.set(key, t);
+    }
+    return t;
+  };
+  const isFormula = (raw: string | undefined) => raw !== undefined && raw.startsWith('=') && raw.length > 1;
+  /** What a formula stopped by `Need` had worked out so far, kept for when it's tried again. */
+  const partial = new Map<number, Map<Node, Arg>>();
+  let scratch = new Map<Node, Arg>();
+  /**
+   * A cell as a formula reads it. A formula cell that isn't worked out yet isn't worked out
+   * here, inside another formula: `Need` stops the reader instead, and the cell is worked out
+   * first by the loop in `want`. So evaluation never recurses from one cell into another.
+   */
+  const read = (s: number, c: number, r: number): Value => {
     const { rows, cols } = shape[s]!;
     if (r < 0 || c < 0 || r >= rows || c >= cols) return null;
     const done = out[s]![r]![c];
     if (done !== undefined) return done;
-    const key = offset[s]! + r * cols + c;
-    if (cyclic.has(key)) return (out[s]![r]![c] = new CellError('#CYCLE!'));
-    const open = stack.indexOf(key);
-    if (open >= 0) {
-      // Every formula from here round to this one again is in the cycle.
-      for (const k of stack.slice(open)) cyclic.add(k);
-      return new CellError('#CYCLE!');
+    if (cyclic.has(keyOf(s, c, r))) return (out[s]![r]![c] = new CellError('#CYCLE!'));
+    const raw = pages[s]!.grid[r]![c];
+    if (!isFormula(raw)) return (out[s]![r]![c] = literal(raw ?? ''));
+    throw new Need([{ s, c, r }]);
+  };
+  /** Work out one cell, as far as what it reads is ready: `Need` names what isn't. */
+  const compute = (s: number, c: number, r: number): void => {
+    const { rows, cols } = shape[s]!;
+    if (r < 0 || c < 0 || r >= rows || c >= cols || out[s]![r]![c] !== undefined) return;
+    const key = keyOf(s, c, r);
+    const raw = pages[s]!.grid[r]![c];
+    if (cyclic.has(key) || !isFormula(raw)) {
+      read(s, c, r);
+      return;
     }
-    const raw = pages[s]!.grid[r]![c] ?? '';
+    // A fresh one is only needed when the last was kept for a formula stopped partway.
+    let memo = partial.get(key);
+    if (!memo) {
+      memo = scratch;
+      memo.clear();
+    }
     let v: Value;
-    if (raw.startsWith('=') && raw.length > 1) {
-      stack.push(key);
-      try {
-        v = evaluate(parseFormula(raw.slice(1)), reader[s]!);
-      } catch (e) {
-        v = e instanceof CellError ? e : new CellError('#ERROR!');
+    try {
+      const t = tree(key, raw!);
+      if (t === null) throw new CellError('#ERROR!');
+      v = evaluate(t, reader[s]!, memo);
+    } catch (e) {
+      if (e instanceof Need) {
+        partial.set(key, memo);
+        if (memo === scratch) scratch = new Map();
+        throw e;
       }
-      stack.pop();
-      if (cyclic.has(key)) v = new CellError('#CYCLE!');
-    } else v = literal(raw);
+      // A formula too long or too deep to work out is an error in its own cell.
+      v = e instanceof CellError ? e : new CellError('#ERROR!');
+    }
+    partial.delete(key);
     out[s]![r]![c] = v;
-    return v;
   };
   /** How a formula on each sheet reads a cell: on its own sheet, or on the one it names. */
   const reader = pages.map((_, s) => (c: number, r: number, name?: string): Value => {
-    if (name === undefined) return get(s, c, r);
+    if (name === undefined) return read(s, c, r);
     const t = byName.get(name.toLocaleLowerCase());
-    return t === undefined ? new CellError('#REF!') : get(t, c, r);
+    return t === undefined ? new CellError('#REF!') : read(t, c, r);
   });
+  /** Each sheet's formula cells, as a list and as a mark per cell, found the first time a range on it needs them. */
+  const formulasOn: ({ list: CellAt[]; marks: Uint8Array } | undefined)[] = [];
+  const formulaCells = (s: number) => {
+    let found = formulasOn[s];
+    if (!found) {
+      const { rows, cols } = shape[s]!;
+      found = { list: [], marks: new Uint8Array(rows * cols) };
+      const { list, marks } = found;
+      pages[s]!.grid.forEach((row, r) =>
+        row.forEach((raw, c) => {
+          if (!isFormula(raw)) return;
+          list.push({ s, c, r });
+          marks[r * cols + c] = 1;
+        }),
+      );
+      formulasOn[s] = found;
+    }
+    return found;
+  };
+  /**
+   * A block of cells a formula can read (one cell, or a range), kept as its bounds rather than a
+   * list of cells, however big; `sure` unless only an IF branch or IFERROR's fallback reads it.
+   * `byList` when the block is bigger than its sheet's formulas, so it's looked through by those.
+   */
+  type Read = { s: number; c1: number; r1: number; c2: number; r2: number; byList: boolean; sure: boolean };
+  /** Where the next formula cell of a block is, from cursor `j` on; -1 when there's none. */
+  const seek = (rd: Read, j: number): number => {
+    const { list, marks } = formulaCells(rd.s);
+    if (rd.byList) {
+      for (; j < list.length; j++) {
+        const f = list[j]!;
+        if (f.r >= rd.r1 && f.r <= rd.r2 && f.c >= rd.c1 && f.c <= rd.c2) return j;
+      }
+      return -1;
+    }
+    const w = rd.c2 - rd.c1 + 1;
+    const n = w * (rd.r2 - rd.r1 + 1);
+    const cols = shape[rd.s]!.cols;
+    for (; j < n; j++) if (marks[(rd.r1 + Math.floor(j / w)) * cols + rd.c1 + (j % w)]) return j;
+    return -1;
+  };
+  /** The cell at a cursor `seek` gave. */
+  const cellAt = (rd: Read, j: number): CellAt => {
+    if (rd.byList) return formulaCells(rd.s).list[j]!;
+    const w = rd.c2 - rd.c1 + 1;
+    return { s: rd.s, c: rd.c1 + (j % w), r: rd.r1 + Math.floor(j / w) };
+  };
+  /**
+   * What a formula can read, whichever way its IFs go: the cells it names, and its ranges.
+   * The formula is walked with a stack of its own, so a formula of any length is fine here.
+   */
+  const reads = (at: CellAt): Read[] => {
+    const raw = pages[at.s]!.grid[at.r]![at.c];
+    const t = isFormula(raw) ? tree(keyOf(at.s, at.c, at.r), raw!) : null;
+    const found: Read[] = [];
+    if (!t) return found;
+    const sheet = (name: string | undefined) => (name === undefined ? at.s : byName.get(name.toLocaleLowerCase()));
+    const todo: { n: Node; sure: boolean }[] = [{ n: t, sure: true }];
+    while (todo.length) {
+      const { n, sure } = todo.pop()!;
+      if (n.t === 'ref') {
+        const s = sheet(n.s);
+        if (s !== undefined && n.r < shape[s]!.rows && n.c < shape[s]!.cols && isFormula(pages[s]!.grid[n.r]?.[n.c]))
+          found.push({ s, c1: n.c, r1: n.r, c2: n.c, r2: n.r, byList: false, sure });
+      } else if (n.t === 'range') {
+        const s = sheet(n.s);
+        if (s === undefined) continue;
+        const r2 = Math.min(n.r2, shape[s]!.rows - 1);
+        const c2 = Math.min(n.c2, shape[s]!.cols - 1);
+        if (r2 < n.r1 || c2 < n.c1) continue;
+        const byList = (r2 - n.r1 + 1) * (c2 - n.c1 + 1) > formulaCells(s).list.length;
+        found.push({ s, c1: n.c1, r1: n.r1, c2, r2, byList, sure });
+      } else if (n.t === 'neg' || n.t === 'pct') todo.push({ n: n.x, sure });
+      else if (n.t === 'bin') todo.push({ n: n.a, sure }, { n: n.b, sure });
+      else if (n.t === 'call') {
+        // Only the branch taken is worked out (see `evaluate`): IF's branches, and IFERROR's fallback.
+        // A call `evaluate` turns down (an unknown name, or the wrong number of arguments) reads none.
+        const maybe = rejected(n) ? 0 : n.name === 'IF' && n.args.length >= 2 ? 1 : n.name === 'IFERROR' ? 1 : Infinity;
+        n.args.forEach((a, i) => todo.push({ n: a, sure: sure && i < maybe }));
+      }
+    }
+    return found;
+  };
+  const readsOf = (at: CellAt, key: number): Read[] => {
+    let next = edges.get(key);
+    if (!next) edges.set(key, (next = reads(at)));
+    return next;
+  };
+  /** What each formula found so far can read. */
+  const edges = new Map<number, Read[]>();
+  /** Where each formula came in the search below, and the earliest it can reach back to. */
+  const order = new Map<number, number>();
+  const low = new Map<number, number>();
+  /** Formulas whose group isn't settled yet, in the order they were reached. */
+  const open: number[] = [];
+  const opened = new Set<number>();
+  /**
+   * Find the cycles among everything a formula can read, without recursion however long the
+   * chain: a depth-first search with its own stack (Tarjan's) gives each group of formulas that
+   * read one another round in a ring. A group of more than one, or a formula that reads itself,
+   * is a cycle: all of it reads #CYCLE!, whichever way its IFs go, as in Excel.
+   */
+  const discover = (start: CellAt, k0: number) => {
+    if (order.has(k0)) return;
+    const frames: { key: number; next: Read[]; i: number; j: number; self: boolean }[] = [];
+    const enter = (at: CellAt, key: number) => {
+      order.set(key, order.size);
+      low.set(key, order.get(key)!);
+      open.push(key);
+      opened.add(key);
+      frames.push({ key, next: readsOf(at, key), i: 0, j: 0, self: false });
+    };
+    enter(start, k0);
+    while (frames.length) {
+      const f = frames[frames.length - 1]!;
+      if (f.i < f.next.length) {
+        const rd = f.next[f.i]!;
+        const j = seek(rd, f.j);
+        if (j < 0) {
+          f.i++;
+          f.j = 0;
+          continue;
+        }
+        f.j = j + 1;
+        const at = cellAt(rd, j);
+        const k = keyOf(at.s, at.c, at.r);
+        if (k === f.key) f.self = true;
+        if (!order.has(k)) enter(at, k);
+        else if (opened.has(k)) low.set(f.key, Math.min(low.get(f.key)!, order.get(k)!));
+        continue;
+      }
+      frames.pop();
+      const parent = frames[frames.length - 1];
+      if (parent) low.set(parent.key, Math.min(low.get(parent.key)!, low.get(f.key)!));
+      if (low.get(f.key) !== order.get(f.key)) continue;
+      // f is the first of its group: the group is everything opened since.
+      const group = open.splice(open.lastIndexOf(f.key));
+      for (const k of group) opened.delete(k);
+      if (group.length > 1 || f.self) for (const k of group) cyclic.add(k);
+    }
+  };
+  const done = ({ s, c, r }: CellAt) => out[s]![r]![c] !== undefined;
+  /** Whether every formula cell a formula can read is worked out already. */
+  const allDone = (next: Read[]) => {
+    for (const rd of next) {
+      const vals = out[rd.s]!;
+      if (rd.byList) {
+        for (let j = seek(rd, 0); j >= 0; j = seek(rd, j + 1)) {
+          const f = formulaCells(rd.s).list[j]!;
+          if (vals[f.r]![f.c] === undefined) return false;
+        }
+        continue;
+      }
+      // Cell by cell, without making an object for each: a range can hold thousands of formulas.
+      const { marks } = formulaCells(rd.s);
+      const cols = shape[rd.s]!.cols;
+      for (let r = rd.r1; r <= rd.r2; r++) {
+        const row = vals[r]!;
+        for (let c = rd.c1; c <= rd.c2; c++) if (marks[r * cols + c] && row[c] === undefined) return false;
+      }
+    }
+    return true;
+  };
+  /**
+   * Work out one cell, and what it needs first, with a stack of its own rather than recursion,
+   * however deep. A formula is worked out after what it's sure to read (a depth-first search);
+   * what only an untaken branch reads is never worked out. Where a formula reads a cell that
+   * isn't ready (one a branch taken reads, or a range of them), it stays on the stack, stopped,
+   * with the cells it needs above it; once they're done it's tried again, keeping the parts it
+   * had finished (a big SUM, say), and the search goes on from where it was. Cycles are all
+   * marked before anything in them is worked out, so this always comes to an end.
+   */
+  const want = (start: CellAt) => {
+    if (done(start)) return;
+    /** A cell on the stack: walking what it's sure to read, or stopped, with the cells it needs to go through. */
+    type Frame = { at: CellAt; key: number; next: Read[]; i: number; j: number; need: CellAt[] | null; n: number };
+    const frames: Frame[] = [];
+    /**
+     * Cells on the stack, walking or stopped: the path from `start`, nothing merely queued
+     * (the cells a stopped formula needs are pushed one at a time), so reaching one again is a cycle.
+     */
+    const onStack = new Set<number>();
+    const push = (at: CellAt) => {
+      const key = keyOf(at.s, at.c, at.r);
+      if (done(at)) return;
+      if (!isFormula(pages[at.s]!.grid[at.r]?.[at.c]) || cyclic.has(key)) {
+        compute(at.s, at.c, at.r);
+        return;
+      }
+      if (!order.has(key)) {
+        // Everything it reads ready already (row order, mostly): nothing to search, and no cycle
+        // can run through it, as each of those was searched when it was worked out.
+        if (allDone(readsOf(at, key))) {
+          compute(at.s, at.c, at.r);
+          return;
+        }
+        discover(at, key);
+        if (cyclic.has(key)) {
+          compute(at.s, at.c, at.r);
+          return;
+        }
+      }
+      onStack.add(key);
+      frames.push({ at, key, next: readsOf(at, key), i: 0, j: 0, need: null, n: 0 });
+    };
+    push(start);
+    while (frames.length) {
+      const f = frames[frames.length - 1]!;
+      if (f.need) {
+        if (f.n < f.need.length) {
+          const at = f.need[f.n++]!;
+          const k = keyOf(at.s, at.c, at.r);
+          // Can't happen with every cycle marked; but if it did, it's a cycle, not a hang.
+          if (onStack.has(k)) cyclic.add(k);
+          else push(at);
+          continue;
+        }
+      } else if (f.i < f.next.length) {
+        const rd = f.next[f.i]!;
+        const j = rd.sure ? seek(rd, f.j) : -1;
+        if (j < 0) {
+          f.i++;
+          f.j = 0;
+          continue;
+        }
+        f.j = j + 1;
+        const at = cellAt(rd, j);
+        if (!onStack.has(keyOf(at.s, at.c, at.r))) push(at);
+        continue;
+      }
+      try {
+        compute(f.at.s, f.at.c, f.at.r);
+        frames.pop();
+        onStack.delete(f.key);
+      } catch (e) {
+        if (!(e instanceof Need)) throw e;
+        f.need = e.at;
+        f.n = 0;
+      }
+    }
+  };
   for (const s of targets) {
     const { rows, cols } = shape[s]!;
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) get(s, c, r);
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (out[s]![r]?.[c] === undefined) want({ s, c, r });
   }
+  for (const at of cells) if (pages[at.s] && at.r >= 0 && at.c >= 0 && at.r < shape[at.s]!.rows && at.c < shape[at.s]!.cols) want(at);
   return out as Value[][][];
 }
 
+/** Whether `evaluate` turns a call down before reading any of its arguments. */
+function rejected(n: Extract<Node, { t: 'call' }>): boolean {
+  if (n.name.startsWith('#NAME:')) return true;
+  if (n.name === 'IFERROR') return n.args.length !== 2;
+  if ((n.name === 'IF' && n.args.length >= 2) || n.name === 'VLOOKUP') return false;
+  const f = FUNCTIONS[n.name];
+  return !f || n.args.length < f.min || n.args.length > f.max;
+}
+
 /** A cell's value from the formula's point of view, read through `cell`. */
-function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Value): Value {
+function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Value, memo?: Map<Node, Arg>): Value {
+  /** Each part worked out once: kept in `memo`, a formula tried again picks up where it was. */
   const ev = (n: Node): Arg => {
+    if (!memo || (n.t !== 'range' && n.t !== 'call')) return run(n);
+    if (memo.has(n)) return memo.get(n)!;
+    const v = run(n);
+    memo.set(n, v);
+    return v;
+  };
+  const run = (n: Node): Arg => {
     switch (n.t) {
       case 'num':
       case 'str':
@@ -722,7 +1029,26 @@ function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Va
       case 'range': {
         if ((n.c2 - n.c1 + 1) * (n.r2 - n.r1 + 1) > 200_000) return new CellError('#REF!');
         const vs: Value[] = [];
-        for (let r = n.r1; r <= n.r2; r++) for (let c = n.c1; c <= n.c2; c++) vs.push(cell(c, r, n.s));
+        // Every cell of the range that isn't ready is named at once, so it's all worked out
+        // before the formula is tried again, not one cell per try.
+        const w = n.c2 - n.c1 + 1;
+        const size = w * (n.r2 - n.r1 + 1);
+        let i = 0;
+        try {
+          for (; i < size; i++) vs.push(cell(n.c1 + (i % w), n.r1 + Math.floor(i / w), n.s));
+        } catch (e) {
+          if (!(e instanceof Need)) throw e;
+          const need = [...e.at];
+          for (i++; i < size; i++) {
+            try {
+              cell(n.c1 + (i % w), n.r1 + Math.floor(i / w), n.s);
+            } catch (e2) {
+              if (!(e2 instanceof Need)) throw e2;
+              need.push(...e2.at);
+            }
+          }
+          throw new Need(need);
+        }
         // Kept for VLOOKUP, which needs the rows back.
         return Object.assign(vs, { width: n.c2 - n.c1 + 1 });
       }
@@ -818,6 +1144,45 @@ function vlookup(args: Arg[]): Value {
 export function functionNames(): string[] {
   // IFERROR and VLOOKUP are worked out on their own paths, not from FUNCTIONS.
   return [...new Set([...Object.keys(FUNCTIONS), 'IFERROR', 'VLOOKUP'])].sort();
+}
+
+/**
+ * The functions a formula calls (capitals, as written, unknown ones too), and the cells it reads
+ * as {c, r, s}; null when it doesn't parse.
+ */
+export function formulaParts(src: string): {
+  functions: string[];
+  cells: { c: number; r: number; s?: string }[];
+  ranges: { c1: number; r1: number; c2: number; r2: number; s?: string }[];
+} | null {
+  let tree: Node;
+  try {
+    tree = parseFormula(src.replace(/^=/, ''));
+  } catch {
+    return null;
+  }
+  const functions: string[] = [];
+  const cells: { c: number; r: number; s?: string }[] = [];
+  const ranges: { c1: number; r1: number; c2: number; r2: number; s?: string }[] = [];
+  const at = (c: number, r: number, s: string | undefined) => cells.push(s === undefined ? { c, r } : { c, r, s });
+  const walk = (n: Node) => {
+    if (n.t === 'ref') at(n.c, n.r, n.s);
+    else if (n.t === 'range') {
+      at(n.c1, n.r1, n.s);
+      at(n.c2, n.r2, n.s);
+      const box = { c1: Math.min(n.c1, n.c2), r1: Math.min(n.r1, n.r2), c2: Math.max(n.c1, n.c2), r2: Math.max(n.r1, n.r2) };
+      ranges.push(n.s === undefined ? box : { ...box, s: n.s });
+    } else if (n.t === 'neg' || n.t === 'pct') walk(n.x);
+    else if (n.t === 'bin') {
+      walk(n.a);
+      walk(n.b);
+    } else if (n.t === 'call') {
+      functions.push(n.name.startsWith('#NAME:') ? n.name.slice(6) : n.name);
+      n.args.forEach(walk);
+    }
+  };
+  walk(tree);
+  return { functions, cells, ranges };
 }
 
 /** Cells a formula reads, as names ("A1", "B2:B9", "Costs!B2"), for showing what a cell depends on. */
