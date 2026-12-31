@@ -171,7 +171,7 @@ export function cleanFormula(raw: string): string {
       // again). A separator before plain words ("=SUM(B2:B4), which adds them") is prose.
       const rest = f.slice(shorter.length);
       if (/^\s*[-+*/^&=<>%]/.test(rest)) break;
-      if (/^\s*[,;:]/.test(rest) && /\$?[A-Z]{1,3}\$?\d|[A-Z][A-Z0-9.]*\(/.test(rest)) break;
+      if (/^\s*[,;:]/.test(rest) && /\$?[A-Z]{1,3}\$?\d|[A-Z][A-Z0-9.]*\(/i.test(rest)) break;
       f = shorter;
     }
     return f;
