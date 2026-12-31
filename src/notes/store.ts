@@ -41,8 +41,31 @@ export async function listNotes(): Promise<Note[]> {
   return (await (await db()).getAllFromIndex('notes', 'updatedAt')).reverse();
 }
 
+export async function getNote(id: string): Promise<Note | undefined> {
+  return (await db()).get('notes', id);
+}
+
 export async function saveNote(note: Note): Promise<void> {
   await (await db()).put('notes', note);
+}
+
+/** What became of an index write: saved, or not, because the stored note is newer or gone. */
+export type IndexWrite = { kind: 'saved' } | { kind: 'newer'; note: Note } | { kind: 'gone' };
+
+/**
+ * Save a note's search index, in one transaction, unless the stored copy is a later revision (or
+ * the same revision with other text), or the note was stored once (`stored`) and isn't any more:
+ * deleted in another tab. A note that never saved is written, as its first save.
+ */
+export async function saveIndexed(note: Note, stored: boolean): Promise<IndexWrite> {
+  const tx = (await db()).transaction('notes', 'readwrite');
+  const now = await tx.store.get(note.id);
+  let result: IndexWrite = { kind: 'saved' };
+  if (now && (now.updatedAt > note.updatedAt || (now.updatedAt === note.updatedAt && now.text !== note.text))) result = { kind: 'newer', note: now };
+  else if (!now && stored) result = { kind: 'gone' };
+  else await tx.store.put(note);
+  await tx.done;
+  return result;
 }
 
 export async function deleteNote(id: string): Promise<void> {
