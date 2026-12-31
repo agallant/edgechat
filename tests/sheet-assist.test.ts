@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkFormula, cleanFormula, explainRequest, formulaRequest, previewFormula, tableText, type SheetContext } from '../src/sheets/assist';
 import { explainFormula, suggestFormula } from '../src/sheets/formula-help';
-import { evaluateCells, evaluateSheet, formulaParts } from '../src/sheets/formula';
+import { CellError, evaluateCells, evaluateSheet, formulaParts } from '../src/sheets/formula';
 import { engine, generating } from '../src/llm/engine';
 import type { ChatTurn } from '../src/llm/protocol';
 import { DEFAULTS, settings } from '../src/settings';
@@ -172,6 +172,37 @@ describe('review fixes for sheet help', () => {
     const pages = [{ name: 'Sheet1', grid }];
     expect(evaluateCells(pages, 0, [{ c: 7, r: 999 }])).toEqual([8000]);
     expect(evaluateSheet(pages, 0)[999]![7]).toBe(8000);
+  });
+
+  it('works out a long chain that reads ahead, in the sheet and in a preview', () => {
+    // A1 reads B1, which reads C1, … on to H1000, which holds 1: 8000 deep the other way round.
+    const L = (c: number) => String.fromCharCode(65 + c);
+    const grid = Array.from({ length: 1000 }, (_, r) =>
+      Array.from({ length: 8 }, (_, c) => {
+        const next = r * 8 + c + 1;
+        return next === 8000 ? '1' : `=${L(next % 8)}${Math.floor(next / 8) + 1}+1`;
+      }),
+    );
+    const pages = [{ name: 'Sheet1', grid }];
+    expect(evaluateSheet(pages, 0)[0]![0]).toBe(8000);
+    expect(evaluateCells(pages, 0, [{ c: 0, r: 0 }])).toEqual([8000]);
+  });
+
+  it('still finds a cycle too long for one stretch of the stack', () => {
+    const grid = Array.from({ length: 500 }, (_, r) => [r === 499 ? '=A1+1' : `=A${r + 2}+1`, `=A${r + 1}`]);
+    const values = evaluateSheet([{ name: 'Sheet1', grid }], 0);
+    expect(values.every((row) => row[0] instanceof CellError && row[0].code === '#CYCLE!')).toBe(true);
+  });
+
+  it('works out a deep preview without the rest of the filled sheet', () => {
+    // A chain 250 deep in AY, read by every filled cell: the three shown are all that's worked out.
+    const grid = Array.from({ length: 800 }, (_, r) =>
+      Array.from({ length: 52 }, (_, c) => (c === 51 ? '' : c === 50 && r >= 1 && r < 250 ? `=AY${r}+1` : '1')),
+    );
+    const started = performance.now();
+    const rows = previewFormula('=SUM($A$1:$AX$800)+$AY$250', ctx({ pages: [{ name: 'Sheet1', grid }], c: 51, r: 0 }));
+    expect(rows.map((p) => p.value)).toEqual([40250, 40250, 40250]);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it('works out the cell itself as Put it in leaves the sheet, without the filled rows', () => {
