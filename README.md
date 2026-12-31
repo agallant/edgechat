@@ -100,20 +100,40 @@ on it runs on your own device, even offline. Your chats never leave it.
   keeps text as written (`'00123`). While you type a formula, matching functions appear as
   buttons. **Fill ↓** fills the empty cells below the picked one, as far as the data beside it
   goes: formulas move their references (`$` keeps one fixed) and two numbers continue as a
-  series. **Open a file** on the Artifacts screen imports a CSV or Excel file as a new
-  sheet; Export saves Excel (`.xlsx`, formulas kept), CSV of the values, a web page or PDF.
+  series. The menu beside it sets how the picked cell shows a number (`1,234.56`, `12%`,
+  `$1,234.56` and others) without changing the number; Fill ↓ copies it too. Formats are kept
+  beside the sheet's CSV, come along in backups, and go to and from Excel files. **By example**
+  fills a column from a cell or two you typed in it: type `Lovelace` beside `Ada Lovelace` (or
+  `Lovelace, A.`, or `ada.lovelace@example.org`) and the column's empty cells are made the same
+  way from their rows. It takes whole cells, words and initials, in any case, plus fixed text;
+  a heading that fits no pattern is left out. **Open a file** on the Artifacts screen
+  imports a CSV or Excel file as a new sheet; Export saves Excel (`.xlsx`, formulas kept), CSV of the values, a web page or PDF.
 - **Notebooks**: Python cells that run on the device ([Pyodide](https://pyodide.org), Python
   3.14 and its standard library, about 13 MB the first time). A cell that imports a package
   Pyodide builds, such as numpy, pandas or matplotlib, downloads it from Pyodide's CDN
   (jsDelivr) the first time, then keeps it on the device for offline use. They follow
   [marimo](https://marimo.io)'s rules: each name is defined in one cell, and running a cell runs
   the cells that use its names too, in order. Shift+Enter runs a cell; Stop restarts Python.
-  Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF;
+  A cell ending in a pandas DataFrame or Series shows it as a table (its first 50 rows and 30
+  columns), and a matplotlib chart, returned or drawn with `plt.plot(...)`, shows as an image.
+  A cell that draws several figures shows them all, one above the other, in the order made
+  (as in Jupyter, one switched back to with `plt.figure(n)` moves last).
+  An output whose cell was edited after it ran is marked until the cell runs again (or is edited
+  back to the code that ran); outputs saved before this was added aren’t marked.
+  Export as a marimo notebook (`.py`), Jupyter (`.ipynb`, with outputs), a web page or PDF.
+  The `.py` starts with a [PEP 723](https://peps.python.org/pep-0723/) header naming marimo and
+  the packages its cells import, so `uv run notebook.py` or `marimo edit --sandbox notebook.py`
+  installs them. The list is inferred from every import, optional ones in a `try` included, so
+  edit the header if a package isn't available where you run it;
   **Open a file** imports a marimo `.py` or a Jupyter `.ipynb` as a new notebook.
   With a model of 1B parameters or more loaded, **Write** on a cell turns a comment such as
   `# squares of 1..n` into code. It's a preview you accept, checked with Python's own parser
-  when Python is running, and it never redefines a name another cell owns. Nothing runs until
-  you run the cell.
+  when Python is running, and it never redefines a name another cell owns. With Python running,
+  it's also checked for names that don't exist, as a best effort: a name it reads must be
+  Python's own or appear in another cell (even only in a comment there), and after a
+  `from m import *` any name passes. Nothing runs until
+  you run the cell. On a cell that failed, **Explain** asks the model why, in a few sentences
+  (once the error is from the code the cell has now).
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
   continues your text from the cursor or drafts an outline from the title. With 1B or more, it
   also rewrites or shortens a selection. A suggestion is a preview: Accept (or Tab) puts it in

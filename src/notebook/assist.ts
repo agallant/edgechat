@@ -66,6 +66,100 @@ export function codeRequest(ctx: NotebookContext, promptChars: number, system = 
   };
 }
 
+/** What explaining a cell's error needs: the cell, its error, and the names other cells define. */
+export interface ErrorContext {
+  cell: string;
+  error: string;
+  defined: string[];
+}
+
+export const EXPLAIN_RULES =
+  'Explain in plain words, in at most three short sentences, why this Python cell failed and how to fix it. ' +
+  "Name the line or the name involved. Don't rewrite the whole cell; a short snippet in backticks is fine. " +
+  'In this notebook each name is defined in one cell only, and names starting with _ stay in their cell.';
+
+/**
+ * The request to explain a cell's error, or null when the cell doesn't fit. The error is cut from
+ * its start, since a traceback's last lines say what went wrong.
+ */
+export function explainRequest(ctx: ErrorContext, promptChars: number, system = ''): CodeRequest | null {
+  const head = system.trim() ? `${system.trim()}\n\n${EXPLAIN_RULES}` : EXPLAIN_RULES;
+  // 400 for the turn wrappers, the reply's chat template and the question around the cell.
+  let room = Math.max(200, promptChars - head.length - 400);
+  const cell = ctx.cell.trim();
+  const full = ctx.error.trim();
+  // The error's last lines are what the model explains, so the cell has to leave room for them.
+  const need = Math.min(full.length, ERROR_MIN);
+  if (cell.length + need > room) return null;
+  room -= cell.length;
+  // Names help but aren't needed: they get what's left after the error's minimum, up to a cap.
+  const names = namesLine(ctx.defined, Math.min(NAMES_MAX, room - need));
+  room -= names.length;
+  const left = Math.min(1500, room);
+  const error = full.length > left ? `…${full.slice(full.length - left + 1)}` : full;
+  return {
+    turns: [
+      { role: 'system', content: head },
+      { role: 'user', content: `${names}This cell:\n<<<\n${cell}\n>>>\n\nfailed with:\n<<<\n${error}\n>>>\n\nWhy, and how do I fix it?` },
+    ],
+    maxNewTokens: 200,
+    temperature: 0.2,
+  };
+}
+
+const ERROR_MIN = 200;
+const NAMES_MAX = 600;
+
+/** "Names other cells define: …" with as many names as fit in `chars` (at most 40), or ''. */
+function namesLine(defined: string[], chars: number): string {
+  const lead = 'Names other cells define: ';
+  const tail = '.\n\n';
+  let line = '';
+  for (const name of defined.slice(0, 40)) {
+    const next = line ? `${line}, ${name}` : name;
+    // A long name that doesn't fit is skipped; a shorter one after it may still fit.
+    if (lead.length + next.length + tail.length > chars) continue;
+    line = next;
+  }
+  return line ? `${lead}${line}${tail}` : '';
+}
+
+/** A whole opener ("Sure!", "Certainly.", "Sure, here's why:"), never the start of a sentence. */
+const PREAMBLE =
+  /^(?:(?:sure|certainly|of course|okay)\b[!.,:]?\s*)?(?:here(?:'|’)s|here is)\b[^\n.!?:]*[.!:]\s*|^(?:sure|certainly|of course|okay)[!.:]\s*/i;
+const REASONING = /^<think>[\s\S]*?(?:<\/think>|$)/;
+
+/** A reply as an explanation to show: reasoning and a preamble taken off, or '' if it isn't one. */
+export function cleanExplanation(raw: string): string {
+  let t = raw.replace(/\r\n?/g, '\n').trim();
+  // Either may come first ("Sure! <think>…</think> …"), so take them off until neither is left.
+  for (let before = ''; before !== t; ) {
+    before = t;
+    t = t.replace(REASONING, '').trim().replace(PREAMBLE, '').trim();
+  }
+  if (!t || LEAK.test(t)) return '';
+  t = firstSentences(t, 3);
+  return t.length > 1200 ? `${t.slice(0, 1200).replace(/\s+\S*$/, '')}…` : t;
+}
+
+/** A period that ends one of these doesn't end the sentence: "e.g. Counter". */
+const ABBREVIATION = /(?:^|[^a-z])(?:e\.g|i\.e|etc|vs|cf|incl|approx|fig|eq|no|mr|mrs|ms|dr)$/i;
+
+/**
+ * The text up to the end of its `n`th sentence. A sentence ends at . ! or ? followed by a space
+ * and more text (models often start one with a lowercase name); an abbreviation such as e.g. and
+ * code in backticks or a fenced block don't count.
+ */
+export function firstSentences(text: string, n: number): string {
+  const masked = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (m) => 'x'.repeat(m.length));
+  const end = /[.!?](?=\s+\S)/g;
+  for (let i = 0, m = end.exec(masked); m; m = end.exec(masked)) {
+    if (m[0] === '.' && ABBREVIATION.test(masked.slice(0, m.index))) continue;
+    if (++i === n) return text.slice(0, m.index + 1);
+  }
+  return text;
+}
+
 const LEAK = /<\|[a-z_]+\|>|<\/?s>|\[\/?INST\]|^(?:assistant|user|system)\s*:/im;
 
 /** Reasoning, a preamble, Markdown fences or a sign-off taken off a reply, leaving the code. */
@@ -98,7 +192,7 @@ export type CodeCheck = { ok: true; code: string } | { ok: false; reason: string
  * Python (`analysis`, from Python's own parser, when Python is running), and no name another
  * cell defines (read with `roughDefs` when Python isn't running).
  */
-export function checkCode(code: string, defined: string[], analysis?: { defs: string[]; error?: string }): CodeCheck {
+export function checkCode(code: string, defined: string[], analysis?: { defs: string[]; missing?: string[]; error?: string }, others: string[] = []): CodeCheck {
   const fail = (reason: string): CodeCheck => ({ ok: false, reason });
   if (!code.trim() || !/^\s*[^#\s]/m.test(code)) return fail('no code');
   if (code.length > 4000 || code.split('\n').length > 80) return fail('too long');
@@ -116,7 +210,19 @@ export function checkCode(code: string, defined: string[], analysis?: { defs: st
   }
   const clash = (analysis?.defs ?? roughDefs(code)).filter((d) => defined.includes(d));
   if (clash.length) return fail(`redefines ${clash.join(', ')}`);
+  // A name it reads that no other cell defines, and that isn't a builtin, would be a NameError on
+  // Run. Only with Python's analysis. A name that appears anywhere in another cell's text passes:
+  // `defined` may come from the rough reading of a cell that doesn't parse, which can miss some.
+  const unknown = (analysis?.missing ?? []).filter((n) => !defined.includes(n) && !others.some((o) => mentions(o, n)));
+  if (unknown.length) return fail(`uses ${unknown.join(', ')}, which no cell defines`);
   return { ok: true, code };
+}
+
+/** Whether a name appears in code as a whole word. A Python name is letters (of any script),
+ * digits, combining marks and connectors such as `_`, none of which a regular expression treats
+ * specially; a mark after it (`x\u0301`) makes it a different name. */
+function mentions(code: string, name: string): boolean {
+  return new RegExp(`(?<![\\p{L}\\p{N}\\p{M}\\p{Pc}])${name}(?![\\p{L}\\p{N}\\p{M}\\p{Pc}])`, 'u').test(code);
 }
 
 /** The reply as the cell's new text: any of the person's own comments the model dropped go back on top. */

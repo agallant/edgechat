@@ -36,3 +36,25 @@ export function withDownloadError<T extends { error: string | null; importError?
 export function packagesStatus(names: string[]): string {
   return `Downloading ${names.join(', ')} (the first time only)…`;
 }
+
+/** Modules whose package on PyPI has another name. (A Map, so a module named `toString` is just a name.) */
+const PYPI = new Map<string, string>(Object.entries({
+  Bio: 'biopython',
+  bs4: 'beautifulsoup4',
+  cv2: 'opencv-python',
+  dateutil: 'python-dateutil',
+  docx: 'python-docx',
+  jwt: 'pyjwt',
+  mpl_toolkits: 'matplotlib',
+  PIL: 'pillow',
+  pptx: 'python-pptx',
+  pywt: 'PyWavelets',
+  sklearn: 'scikit-learn',
+  skimage: 'scikit-image',
+  yaml: 'pyyaml',
+}));
+
+/** The PyPI packages that provide these modules, for a script's dependencies. */
+export function pypiPackages(modules: string[]): string[] {
+  return [...new Set(modules.map((m) => PYPI.get(m) ?? m))].sort((a, b) => a.localeCompare(b));
+}

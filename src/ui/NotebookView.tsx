@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
-import { emptyNotebook, fromIpynb, newCellId, parseNotebook, serializeNotebook, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
+import { emptyNotebook, fromIpynb, isStale, newCellId, parseNotebook, savedCharts, serializeNotebook, tableHtml, tableNote, toIpynb, toMarimo, type Notebook, type NotebookCell } from '../notebook/format';
 import { affected, buildGraph, readersOf } from '../notebook/graph';
-import type { CellResult } from '../notebook/protocol';
+import type { CellResult, OutputTable } from '../notebook/protocol';
 import {
   analyzeCells,
   forgetNames,
+  importedModules,
   parseMarimo,
   python,
   pythonPackages,
@@ -17,9 +18,9 @@ import {
   stopPython,
   type Analysis,
 } from '../notebook/python';
-import { packagesStatus } from '../notebook/packages';
+import { packagesStatus, pypiPackages } from '../notebook/packages';
 import { canSuggest, roughDefs } from '../notebook/assist';
-import { cancelCodeSuggestion, suggestCode } from '../notebook/code-help';
+import { cancelCodeSuggestion, explainError, suggestCode } from '../notebook/code-help';
 import { paramsB } from '../llm/catalog';
 import { engine, generating, loadedModel } from '../llm/engine';
 import { ArtifactBar } from './artifacts/ArtifactBar';
@@ -39,9 +40,11 @@ function fencedPython(code: string): string {
 }
 
 type CodeHelp =
-  | { id: string; kind: 'working' }
+  | { id: string; kind: 'working'; what?: string }
   | { id: string; kind: 'preview'; code: string; from: string; others: string }
-  | { id: string; kind: 'note'; text: string };
+  | { id: string; kind: 'note'; text: string }
+  /** Why the cell failed, in the model's words, for the code `from`. */
+  | { id: string; kind: 'explain'; text: string; from: string; error: string };
 
 const OK_KEY = 'edgechat:python-ok';
 
@@ -256,7 +259,7 @@ export function NotebookView({ id }: { id: string }) {
         published.current.set(cid, a.defs.filter((d) => !d.startsWith('_')));
         delete why[cid];
         // The result belongs to the code that ran: if the cell was edited meanwhile, it isn't shown.
-        if (current.current.cells.find((c) => c.id === cid)?.code === source) patchCell(cid, { result });
+        if (current.current.cells.find((c) => c.id === cid)?.code === source) patchCell(cid, { result, ran: source });
       }
       setBlocked(why);
     } catch (err) {
@@ -292,6 +295,35 @@ export function NotebookView({ id }: { id: string }) {
         return now === cell.code
           ? { id, kind: 'preview', code: r.code, from: cell.code, others: snapshot }
           : { id, kind: 'note', text: 'The cell changed while the code was being written. Ask again.' };
+      });
+    } catch (err) {
+      if (!mine()) return;
+      setHelp((h) => (h?.id === id && h.kind === 'working' ? { id, kind: 'note', text: err instanceof Error ? err.message : 'The model stopped unexpectedly.' } : h));
+    }
+  };
+  /** Notebook help for a cell that failed: the model says why, in a few sentences. */
+  const askWhy = async (id: string) => {
+    const cells = current.current?.cells ?? [];
+    const cell = cells.find((c) => c.id === id);
+    const error = cell?.result?.error;
+    if (!cell || !error) return;
+    const token = ++helpSeq.current;
+    const mine = () => helpSeq.current === token;
+    setHelp({ id, kind: 'working', what: 'Looking at the error…' });
+    try {
+      const defined = await definedBy(cells.filter((c) => c.id !== id));
+      if (!mine()) return;
+      const r = await explainError({ cell: cell.code, error, defined });
+      if (!mine()) return;
+      setHelp((h) => {
+        if (h?.id !== id || h.kind !== 'working') return h;
+        if (r.kind === 'cancelled') return null;
+        if (r.kind === 'busy') return { id, kind: 'note', text: 'The model is answering in the chat. Try again when it’s done.' };
+        if (r.kind === 'none') return { id, kind: 'note', text: `No explanation this time${r.reason ? ` (${r.reason})` : ''}. Try again.` };
+        // A run meanwhile replaced the error, even with the code unchanged: this explains the old one.
+        const now = current.current?.cells.find((c) => c.id === id)?.result?.error;
+        if (now !== error) return { id, kind: 'note', text: 'The cell ran again while the model was looking. Ask again.' };
+        return { id, kind: 'explain', text: r.text, from: cell.code, error };
       });
     } catch (err) {
       if (!mine()) return;
@@ -367,7 +399,10 @@ export function NotebookView({ id }: { id: string }) {
       try {
         if (!(await ensurePython())) return;
         const analysis = await analyzeCells(book.cells.map((c) => ({ id: c.id, code: c.code })));
-        return downloadText(fileName(a.title, 'py'), toMarimo(book, new Map(analysis.map((x) => [x.id, x]))), 'text/x-python;charset=utf-8');
+        const packages = pypiPackages(await importedModules(book.cells.map((c) => c.code)));
+        const v = python.value;
+        const deps = { packages, python: v.kind === 'ready' ? v.version : undefined };
+        return downloadText(fileName(a.title, 'py'), toMarimo(book, new Map(analysis.map((x) => [x.id, x])), deps), 'text/x-python;charset=utf-8');
       } catch (err) {
         return setMessage(err instanceof Error ? err.message : String(err));
       }
@@ -380,6 +415,7 @@ export function NotebookView({ id }: { id: string }) {
   };
 
   const py = python.value;
+  const chartsKept = savedCharts(nb);
   return (
     <div class="page doc-page notebook-page">
       <ArtifactBar
@@ -488,19 +524,38 @@ export function NotebookView({ id }: { id: string }) {
               />
               {help?.id === c.id && (
                 <div
-                  class={`write-help-panel cell-help${help.kind === 'preview' ? ' preview' : ''}`}
-                  role={help.kind === 'preview' ? 'region' : 'status'}
-                  aria-label={help.kind === 'preview' ? 'Suggested code' : undefined}
+                  class={`write-help-panel cell-help${help.kind === 'preview' || help.kind === 'explain' ? ' preview' : ''}`}
+                  role={help.kind === 'preview' || help.kind === 'explain' ? 'region' : 'status'}
+                  aria-label={help.kind === 'preview' ? 'Suggested code' : help.kind === 'explain' ? 'Why the cell failed' : undefined}
                 >
                   {help.kind === 'working' && (
                     <>
-                      <span>Writing code…</span>
+                      <span>{help.what ?? 'Writing code…'}</span>
                       <button type="button" class="btn small" onClick={stopHelp}>
                         Stop
                       </button>
                     </>
                   )}
                   {help.kind === 'note' && <span class="hint">{help.text}</span>}
+                  {help.kind === 'explain' && (
+                    <>
+                      <p class="write-help-label">
+                        {help.from !== c.code
+                          ? 'Why it failed (the cell has changed since)'
+                          : help.error !== c.result?.error
+                            ? 'Why it failed (the cell has run again since)'
+                            : 'Why it failed'}
+                      </p>
+                      <div class="write-help-text md">
+                        <Markdown text={help.text} />
+                      </div>
+                      <div class="row">
+                        <button type="button" class="btn small" onClick={() => setHelp(null)}>
+                          Dismiss
+                        </button>
+                      </div>
+                    </>
+                  )}
                   {help.kind === 'preview' && (
                     <>
                       <p class="write-help-label">Suggested code: check it, then run the cell</p>
@@ -522,7 +577,18 @@ export function NotebookView({ id }: { id: string }) {
                   )}
                 </div>
               )}
-              <CellOutput result={c.result} blocked={blocked[c.id]} />
+              <CellOutput result={c.result} blocked={blocked[c.id]} stale={isStale(c)} unsaved={!!c.result?.output?.png && !chartsKept.has(c.id)} />
+              {canHelp && c.result?.error && !blocked[c.id] && !isStale(c) && (help?.id !== c.id || help.kind === 'note') && (
+                <button
+                  type="button"
+                  class="btn small explain-error"
+                  disabled={help?.kind === 'working' || generating.value}
+                  onClick={() => void askWhy(c.id)}
+                  aria-label={`Explain the error in cell ${i + 1}`}
+                >
+                  <SparkIcon /> Explain
+                </button>
+              )}
               <button type="button" class="link-btn add-cell" onClick={() => addCell(i)}>
                 <PlusIcon size={14} /> Cell
               </button>
@@ -534,14 +600,62 @@ export function NotebookView({ id }: { id: string }) {
   );
 }
 
-function CellOutput({ result, blocked }: { result?: CellResult; blocked?: string }) {
+function CellOutput({ result, blocked, stale, unsaved }: { result?: CellResult; blocked?: string; stale: boolean; unsaved: boolean }) {
   if (blocked) return <p class="cell-blocked">{blocked}</p>;
   if (!result) return null;
   return (
-    <div class="cell-out">
+    <div class={`cell-out${stale ? ' stale' : ''}`}>
+      {stale && <p class="cell-stale">Edited since this ran: Run to update it.</p>}
       {result.stdout && <pre class="cell-stdout">{result.stdout}</pre>}
-      {result.output && <pre class="cell-value">{result.output.text}</pre>}
+      {result.output?.png ? (
+        <>
+          <img class="cell-figure" src={`data:image/png;base64,${result.output.png}`} alt="Chart drawn by this cell" />
+          {unsaved && <p class="hint">The notebook's charts are too big to save together, so this one shows only until you reload. Exports include it.</p>}
+        </>
+      ) : result.output?.table ? (
+        <OutputTableView table={result.output.table} />
+      ) : (
+        result.output?.text && <pre class="cell-value">{result.output.text}</pre>
+      )}
       {result.error && <pre class="cell-error">{result.error}</pre>}
+    </div>
+  );
+}
+
+/** A DataFrame or Series output: a table that scrolls sideways on a phone, the index as row headers. */
+function OutputTableView({ table }: { table: OutputTable }) {
+  const note = tableNote(table);
+  return (
+    <div class="cell-table">
+      <div class="cell-table-scroll" tabIndex={0} role="region" aria-label="Table output">
+        <table>
+          <thead>
+            <tr>
+              {table.columns.map((c, i) => (
+                <th key={i} scope="col">
+                  {c}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {table.rows.map((r, i) => (
+              <tr key={i}>
+                {r.map((c, j) =>
+                  j === 0 ? (
+                    <th key={j} scope="row">
+                      {c}
+                    </th>
+                  ) : (
+                    <td key={j}>{c}</td>
+                  ),
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {note && <p class="hint">{note}</p>}
     </div>
   );
 }
@@ -551,7 +665,10 @@ function notebookHtml(title: string, nb: Notebook): string {
   const cells = nb.cells
     .map((c) => {
       const r = c.result;
-      const out = [r?.stdout, r?.output?.text, r?.error].filter(Boolean).map((t) => `<pre style="opacity:.85">${escapeHtml(t!)}</pre>`);
+      const pre = (t?: string | null) => (t ? `<pre style="opacity:.85">${escapeHtml(t)}</pre>` : '');
+      const o = r?.output;
+      const value = o?.png ? `<img alt="Chart" style="max-width:100%" src="data:image/png;base64,${o.png}">` : o?.table ? tableHtml(o.table) : pre(o?.text);
+      const out = [pre(r?.stdout), value, pre(r?.error)].filter(Boolean);
       return `<pre><code>${escapeHtml(c.code)}</code></pre>\n${out.join('\n')}`;
     })
     .join('\n<hr>\n');

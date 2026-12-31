@@ -169,19 +169,26 @@ Steps, each one or more PRs:
    isolation that interrupting needs) and Run all rebuilds. Export: marimo `.py`, `.ipynb` with
    outputs, HTML and PDF. ~~Packages~~ (done: numpy, pandas and the rest of Pyodide's builds,
    downloaded from its CDN the first time a cell imports one, then cached for offline use).
-   Still to do: a PEP 723 header listing them in the export, rich outputs (tables, charts), and
-   measuring memory on an iPhone with a model loaded.
+   ~~A PEP 723 header listing them in the export~~ (done: `uv run` installs what it needs; the list is inferred, so it may need editing).
+   ~~Marking an output whose cell was edited since it ran~~ (done).
+   ~~Rich outputs~~ (done: pandas tables and matplotlib charts, kept with the notebook and in its
+   exports). Still to do: measuring memory on an iPhone with a model loaded.
 5. **Notebook help**: ~~write a cell's code from its comment~~ (done: **Write**, with the loaded
    model; a suggestion must define no name another cell defines, and must parse when Python is
-   running; it runs only when the person presses Run). Next: explain an error, and check that it uses only names that exist.
+   running; it runs only when the person presses Run). ~~Explain an error~~ (done: **Explain** on a
+   cell that failed). ~~Check that a suggestion uses only names that exist~~ (done, a best effort
+   when Python is running: a name it reads must be a builtin or appear in another cell, where a
+   mention in a comment also counts; a star import turns the check off).
 6. **Import**: ~~marimo `.py` (read with Python's own `ast`) and `.ipynb`~~ (done: Open a file
    on the Artifacts screen), Markdown and Marp files.
 7. **Spreadsheets**, starting without the model. ~~A grid with formulas, `.xlsx` and `.csv`~~
    (done): the grid and the formula engine (Excel's precedence and errors, SUM to VLOOKUP) are
    EdgeChat's own, as is `.xlsx` reading and writing: SheetJS's npm release is years old with
    open advisories, Univer's `.xlsx` exchange needs its server, and HyperFormula is GPL or paid.
-   Still to do: fill by example, function-name autocomplete, several sheets in a file, number
-   formats. Model help comes last and is narrow: "explain this formula", and "write a formula
+   ~~Fill down, function-name suggestions and number formats~~ (done: formats per cell, kept
+   beside the CSV, read from and written to `.xlsx`). ~~Fill by example~~ (done: whole
+   cells, words and initials, case changes and fixed text, learned from the column's typed cells).
+   Still to do: several sheets in a file. Model help comes last and is narrow: "explain this formula", and "write a formula
    from a description" shown with its result on sample rows.
 
 Collaboration here means the person working with the model. Several people editing together

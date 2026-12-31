@@ -44,7 +44,7 @@ export function startPython(): Promise<void> {
         const p = waiting.get(ev.id);
         waiting.delete(ev.id);
         if (ev.type === 'failed') p?.reject(new Error(ev.message));
-        else p?.resolve(ev.type === 'ran' ? ev.result : ev.cells);
+        else p?.resolve(ev.type === 'ran' ? ev.result : ev.type === 'imported' ? ev.modules : ev.cells);
       }
     });
     w.addEventListener('error', (e) => {
@@ -96,12 +96,19 @@ export interface Analysis {
   id: string;
   defs: string[];
   refs: string[];
+  /** The names read that Python doesn't provide (not builtins), so only another cell can. */
+  missing?: string[];
   /** A syntax error, which keeps the cell from running. */
   error?: string;
 }
 
 export function analyzeCells(cells: { id: string; code: string }[]): Promise<Analysis[]> {
   return ask<Analysis[]>({ type: 'analyze', cells });
+}
+
+/** The modules the cells import that aren't part of Python (numpy, not math), for an export's dependencies. */
+export function importedModules(cells: string[]): Promise<string[]> {
+  return ask<string[]>({ type: 'imports', cells });
 }
 
 export function runCell(code: string, refs: string[], defs: string[]): Promise<CellResult> {

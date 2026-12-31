@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
+import { fillByExample } from '../sheets/example';
 import { acceptFunction, fillDown, suggestFunctions } from '../sheets/fill';
 import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
 import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, parseCsv, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
+import { FORMAT_CHOICES, formatNumberAs, withFormat, withFormats, type Formats } from '../sheets/numfmt';
 import { fromXlsx, toXlsx, valuesGrid } from '../sheets/xlsx';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
@@ -18,6 +20,11 @@ function sized(g: Grid): Grid {
   return padGrid(g, Math.max(30, t.length + SPARE_ROWS), Math.max(8, (t[0]?.length ?? 0) + SPARE_COLS));
 }
 
+/** What a cell shows: its value, through the cell's number format when it has one. */
+function shown(v: Value, code: string | undefined): string {
+  return (typeof v === 'number' && formatNumberAs(v, code)) || display(v);
+}
+
 const kindOf = (v: Value) => (v instanceof CellError ? 'err' : typeof v === 'number' ? 'num' : typeof v === 'boolean' ? 'bool' : '');
 
 /**
@@ -28,6 +35,7 @@ const kindOf = (v: Value) => (v instanceof CellError ? 'err' : typeof v === 'num
 export function SheetView({ id }: { id: string }) {
   const { doc, status, message, setMessage, latest, change, flush, deleteIt, beforeFlush } = useArtifact(id);
   const [grid, setGrid] = useState<Grid | null>(null);
+  const [formats, setFormats] = useState<Formats | undefined>(undefined);
   const [at, setAt] = useState({ c: 0, r: 0 });
   /** The text in the edit bar while editing, or null when not editing. */
   const [draft, setDraft] = useState<string | null>(null);
@@ -41,7 +49,10 @@ export function SheetView({ id }: { id: string }) {
   const ending = useRef(false);
 
   useEffect(() => {
-    if (doc && !grid) setGrid(sized(parseCsv(doc.content)));
+    if (doc && !grid) {
+      setGrid(sized(parseCsv(doc.content)));
+      setFormats(doc.formats);
+    }
   }, [doc?.id]);
 
   const values = useMemo(() => (grid ? evaluateGrid(grid) : []), [grid]);
@@ -115,11 +126,37 @@ export function SheetView({ id }: { id: string }) {
     ending.current = false;
   };
 
-  /** Fill the empty cells below the picked one: formulas moved, number series continued. */
+  const pickedRef = refName(at.c, at.r);
+  const setFormat = (code: string) => {
+    const next = withFormat(formats, pickedRef, code);
+    setFormats(next);
+    change({ formats: next });
+  };
+  /** Fill the empty cells below the picked one: formulas moved, number series continued, the number format copied. */
   const fill = () => {
     const { grid: next, count } = fillDown(grid, at.c, at.r);
-    if (count) update(next);
-    else setMessage(raw.trim() ? 'Nothing to fill: the cell below isn’t empty.' : 'Pick a cell with something in it to fill down from.');
+    if (count) {
+      // The filled cells take the picked cell's format, Auto included, so one set to 0% before shows the copy as it is.
+      const code = formats?.[pickedRef] ?? '';
+      const refs = Array.from({ length: count }, (_, i) => refName(at.c, at.r + 1 + i));
+      if (code || refs.some((ref) => formats?.[ref])) {
+        const f = withFormats(formats, refs, code);
+        setFormats(f);
+        change({ formats: f });
+      }
+      update(next);
+    } else setMessage(raw.trim() ? 'Nothing to fill: the cell below isn’t empty.' : 'Pick a cell with something in it to fill down from.');
+  };
+  /** Fill the picked column's empty cells the way its typed ones were made from their rows. */
+  const fillExample = () => {
+    const { grid: next, count, examples } = fillByExample(grid, at.c);
+    if (count) {
+      update(next);
+      setMessage(`Filled ${count} ${count === 1 ? 'cell' : 'cells'} from ${examples} ${examples === 1 ? 'example' : 'examples'}.`);
+    } else
+      setMessage(
+        'Nothing to fill by example. Type what you want in a cell or two of this column, made from the other cells of their rows (a first name from a full name), and leave the cells to fill empty.',
+      );
   };
   const functions = draft === null ? [] : suggestFunctions(draft);
   const pickFunction = (name: string) => {
@@ -138,7 +175,7 @@ export function SheetView({ id }: { id: string }) {
   const exportAs = (kind: 'xlsx' | 'csv' | 'html' | 'pdf') => {
     const a = latest.current ?? doc;
     if (kind === 'xlsx') {
-      const bytes = toXlsx(grid, a.title);
+      const bytes = toXlsx(grid, a.title, formats);
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const link = document.createElement('a');
       link.href = url;
@@ -150,7 +187,7 @@ export function SheetView({ id }: { id: string }) {
       return;
     }
     if (kind === 'csv') return downloadText(fileName(a.title, 'csv'), toCsv(valuesGrid(grid)), 'text/csv;charset=utf-8');
-    const body = tableHtml(a.title, grid);
+    const body = tableHtml(a.title, grid, formats);
     if (kind === 'html') return downloadText(fileName(a.title, 'html'), htmlPage(a.title, body), 'text/html;charset=utf-8');
     printHtml(a.title, body);
   };
@@ -251,6 +288,21 @@ export function SheetView({ id }: { id: string }) {
         >
           Fill ↓
         </button>
+        <button type="button" class="sheet-fill" aria-label={`Fill column ${refName(at.c, at.r).replace(/\d+$/, '')} by example`} title="Fill by example" onClick={fillExample}>
+          By example
+        </button>
+        <label class="sr-only" for="sheet-format">
+          Number format for {pickedRef}
+        </label>
+        <select id="sheet-format" class="sheet-format" value={formats?.[pickedRef] ?? ''} onChange={(e) => setFormat(e.currentTarget.value)}>
+          {FORMAT_CHOICES.map((f) => (
+            <option key={f.code} value={f.code}>
+              {f.label}
+            </option>
+          ))}
+          {/* A format from elsewhere (an imported file) that isn't one of the choices still shows. */}
+          {formats?.[pickedRef] && !FORMAT_CHOICES.some((f) => f.code === formats[pickedRef]) && <option value={formats[pickedRef]}>{formats[pickedRef]}</option>}
+        </select>
       </div>
       {functions.length ? (
         <div class="sheet-functions" role="group" aria-label="Functions (Tab picks the first)">
@@ -272,7 +324,7 @@ export function SheetView({ id }: { id: string }) {
         </div>
       ) : (
         <p class="sheet-value hint" aria-live="polite">
-          {raw.startsWith('=') && draft === null ? `= ${display(v)}` : ' '}
+          {raw.startsWith('=') && draft === null ? `= ${shown(v, formats?.[pickedRef])}` : ' '}
         </p>
       )}
       <div class="page-body sheet-body">
@@ -335,7 +387,7 @@ export function SheetView({ id }: { id: string }) {
                         // An edit in progress is saved as the bar loses focus to the cell.
                         onClick={() => (picked ? startEdit() : setAt({ c, r }))}
                       >
-                        {display(val)}
+                        {shown(val, formats?.[refName(c, r)])}
                       </td>
                     );
                   })}
@@ -347,7 +399,8 @@ export function SheetView({ id }: { id: string }) {
         <p class="hint sheet-help">
           Formulas start with <code>=</code>: <code>=SUM(A1:A9)</code>, <code>=AVERAGE(B2:B5)</code>, <code>=IF(C2&gt;100,"high","ok")</code>,{' '}
           <code>=A2&amp;" "&amp;B2</code>. Also MIN, MAX, COUNT, COUNTIF, SUMIF, ROUND, VLOOKUP, IFERROR and more. Start with <code>'</code> to keep
-          text as written (<code>'00123</code>). Up to {MAX_ROWS} rows and {MAX_COLS} columns.
+          text as written (<code>'00123</code>). <strong>By example</strong> fills a column from a cell or two typed in it (a last name beside a full
+          name). Up to {MAX_ROWS} rows and {MAX_COLS} columns.
         </p>
       </div>
     </div>
@@ -355,13 +408,13 @@ export function SheetView({ id }: { id: string }) {
 }
 
 /** The sheet's values as an HTML table, for the web page and print exports. */
-function tableHtml(title: string, grid: Grid): string {
+function tableHtml(title: string, grid: Grid, formats?: Formats): string {
   const g = trimGrid(grid);
   const values = evaluateGrid(g);
   const rows = values
     .map(
-      (row) =>
-        `<tr>${row.map((v) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(display(v))}</td>`).join('')}</tr>`,
+      (row, r) =>
+        `<tr>${row.map((v, c) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(shown(v, formats?.[refName(c, r)]))}</td>`).join('')}</tr>`,
     )
     .join('\n');
   return `<h1>${escapeHtml(title)}</h1>\n<table>\n${rows}\n</table>`;
@@ -371,12 +424,12 @@ function tableHtml(title: string, grid: Grid): string {
 export const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
 
 /** A new sheet's contents from a CSV or Excel file picked on the device. */
-export async function sheetFromFile(file: File): Promise<{ title: string; content: string; cut: boolean }> {
+export async function sheetFromFile(file: File): Promise<{ title: string; content: string; cut: boolean; formats?: Formats }> {
   const base = file.name.replace(/\.[^.]+$/, '') || 'Imported sheet';
   if (file.size > MAX_IMPORT_BYTES) throw new Error(`That file is too large to open here (over ${MAX_IMPORT_BYTES / 1024 / 1024} MB).`);
   if (/\.xlsx$/i.test(file.name)) {
-    const { grid, cut } = await fromXlsx(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS });
-    return { title: base, content: toCsv(grid), cut };
+    const { grid, cut, formats } = await fromXlsx(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS });
+    return { title: base, content: toCsv(grid), cut, formats };
   }
   if (/\.(?:csv|tsv|txt)$/i.test(file.name) || file.type.startsWith('text/')) {
     const text = await file.text();

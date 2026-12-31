@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
+import { cleanFormats, type Formats } from '../sheets/numfmt';
 
 /**
  * Artifacts: things the person makes (documents now; slides, notebooks and sheets later), kept
@@ -15,6 +16,8 @@ export interface Artifact {
   title: string;
   /** Markdown for a document, a Marp deck for slides, CSV of what was typed (formulas too) for a sheet, JSON cells for a notebook. */
   content: string;
+  /** A sheet's number formats, by cell name ("B2" → "#,##0.00"), kept beside its CSV. */
+  formats?: Formats;
   createdAt: number;
   updatedAt: number;
   /**
@@ -150,12 +153,15 @@ export interface ArtifactExport {
   kind: ArtifactKind;
   title: string;
   content: string;
+  formats?: Formats;
   createdAt: number;
   updatedAt: number;
 }
 
 export function toExport(a: Artifact): ArtifactExport {
-  return { id: a.id, kind: a.kind, title: a.title, content: a.content, createdAt: a.createdAt, updatedAt: a.updatedAt };
+  const out: ArtifactExport = { id: a.id, kind: a.kind, title: a.title, content: a.content, createdAt: a.createdAt, updatedAt: a.updatedAt };
+  if (a.kind === 'sheet' && a.formats) out.formats = a.formats;
+  return out;
 }
 
 /** Artifacts from a backup file, keeping only well-formed ones. A file without any is fine. */
@@ -178,7 +184,12 @@ export function parseArtifacts(value: unknown): ArtifactExport[] {
         num(a.createdAt) &&
         num(a.updatedAt),
     )
-    .map((a) => ({ id: a.id, kind: a.kind, title: cleanTitle(a.title), content: a.content, createdAt: a.createdAt, updatedAt: a.updatedAt }));
+    .map((a) => {
+      const out: ArtifactExport = { id: a.id, kind: a.kind, title: cleanTitle(a.title), content: a.content, createdAt: a.createdAt, updatedAt: a.updatedAt };
+      const formats = a.kind === 'sheet' ? cleanFormats(a.formats) : undefined;
+      if (formats) out.formats = formats;
+      return out;
+    });
 }
 
 /** Add artifacts from a backup, keeping the newer copy when an id is already here. */
