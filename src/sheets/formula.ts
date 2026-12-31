@@ -643,11 +643,8 @@ export function evaluateCells(pages: readonly NamedGrid[], index: number, cells:
   return cells.map(({ c, r }) => out[index]?.[r]?.[c] ?? null);
 }
 
-/** How many formulas deep a branch taken may read before what it reaches is worked out first. */
-const MAX_DEPTH = 200;
-
-/** Thrown when evaluation reaches `MAX_DEPTH`, naming the cell it stopped at. */
-class TooDeep {
+/** Thrown when a formula reads a formula cell that isn't worked out yet, naming it. */
+class Need {
   constructor(readonly at: CellAt) {}
 }
 
@@ -658,15 +655,7 @@ type CellAt = { s: number; c: number; r: number };
  * far as they're read.
  */
 function evaluateSheets(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[] = []): Value[][][] {
-  /** Every cell found in a cycle so far: each reads #CYCLE!, whatever IFERROR around it makes of that. */
-  const cyclic = new Set<number>();
-  for (;;) {
-    const known = cyclic.size;
-    const out = evaluatePass(pages, targets, cells, cyclic);
-    // A cycle found partway through may have been read already, as a value, by cells worked out
-    // before it was found; so go again with its cells fixed, until no new cycle turns up.
-    if (cyclic.size === known) return out;
-  }
+  return evaluatePass(pages, targets, cells, new Set<number>());
 }
 
 function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[], cyclic: Set<number>): Value[][][] {
@@ -702,48 +691,62 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
     return t;
   };
   const isFormula = (raw: string | undefined) => raw !== undefined && raw.startsWith('=') && raw.length > 1;
-  /** The formulas being worked out, innermost last. */
-  const stack: number[] = [];
-  const get = (s: number, c: number, r: number): Value => {
+  /** What a formula stopped by `Need` had worked out so far, kept for when it's tried again. */
+  const partial = new Map<number, Map<Node, Arg>>();
+  let scratch = new Map<Node, Arg>();
+  /**
+   * A cell as a formula reads it. A formula cell that isn't worked out yet isn't worked out
+   * here, inside another formula: `Need` stops the reader instead, and the cell is worked out
+   * first by the loop in `want`. So evaluation never recurses from one cell into another.
+   */
+  const read = (s: number, c: number, r: number): Value => {
     const { rows, cols } = shape[s]!;
     if (r < 0 || c < 0 || r >= rows || c >= cols) return null;
     const done = out[s]![r]![c];
     if (done !== undefined) return done;
+    if (cyclic.has(keyOf(s, c, r))) return (out[s]![r]![c] = new CellError('#CYCLE!'));
+    const raw = pages[s]!.grid[r]![c];
+    if (!isFormula(raw)) return (out[s]![r]![c] = literal(raw ?? ''));
+    throw new Need({ s, c, r });
+  };
+  /** Work out one cell, as far as what it reads is ready: `Need` names what isn't. */
+  const compute = (s: number, c: number, r: number): void => {
+    const { rows, cols } = shape[s]!;
+    if (r < 0 || c < 0 || r >= rows || c >= cols || out[s]![r]![c] !== undefined) return;
     const key = keyOf(s, c, r);
-    if (cyclic.has(key)) return (out[s]![r]![c] = new CellError('#CYCLE!'));
-    const open = stack.indexOf(key);
-    if (open >= 0) {
-      // Every formula from here round to this one again is in the cycle.
-      for (const k of stack.slice(open)) cyclic.add(k);
-      return new CellError('#CYCLE!');
+    const raw = pages[s]!.grid[r]![c];
+    if (cyclic.has(key) || !isFormula(raw)) {
+      read(s, c, r);
+      return;
     }
-    const raw = pages[s]!.grid[r]![c] ?? '';
+    // A fresh one is only needed when the last was kept for a formula stopped partway.
+    let memo = partial.get(key);
+    if (!memo) {
+      memo = scratch;
+      memo.clear();
+    }
     let v: Value;
-    if (isFormula(raw)) {
-      if (stack.length >= MAX_DEPTH) throw new TooDeep({ s, c, r });
-      stack.push(key);
-      try {
-        const t = tree(key, raw);
-        if (t === null) throw new CellError('#ERROR!');
-        v = evaluate(t, reader[s]!);
-      } catch (e) {
-        if (e instanceof TooDeep) {
-          stack.pop();
-          throw e;
-        }
-        v = e instanceof CellError ? e : new CellError('#ERROR!');
+    try {
+      const t = tree(key, raw!);
+      if (t === null) throw new CellError('#ERROR!');
+      v = evaluate(t, reader[s]!, memo);
+    } catch (e) {
+      if (e instanceof Need) {
+        partial.set(key, memo);
+        if (memo === scratch) scratch = new Map();
+        throw e;
       }
-      stack.pop();
-      if (cyclic.has(key)) v = new CellError('#CYCLE!');
-    } else v = literal(raw);
+      // A formula too long or too deep to work out is an error in its own cell.
+      v = e instanceof CellError ? e : new CellError('#ERROR!');
+    }
+    partial.delete(key);
     out[s]![r]![c] = v;
-    return v;
   };
   /** How a formula on each sheet reads a cell: on its own sheet, or on the one it names. */
   const reader = pages.map((_, s) => (c: number, r: number, name?: string): Value => {
-    if (name === undefined) return get(s, c, r);
+    if (name === undefined) return read(s, c, r);
     const t = byName.get(name.toLocaleLowerCase());
-    return t === undefined ? new CellError('#REF!') : get(t, c, r);
+    return t === undefined ? new CellError('#REF!') : read(t, c, r);
   });
   /** Each sheet's formula cells, as a list and as a mark per cell, found the first time a range on it needs them. */
   const formulasOn: ({ list: CellAt[]; marks: Uint8Array } | undefined)[] = [];
@@ -828,7 +831,7 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
       low.set(key, order.get(key)!);
       open.push(key);
       opened.add(key);
-      const next = reads(at);
+      const next = edges.get(key) ?? reads(at);
       edges.set(key, next);
       frames.push({ key, next, i: 0, self: false });
     };
@@ -856,12 +859,26 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
   const done = ({ s, c, r }: CellAt) => out[s]![r]![c] !== undefined;
   /**
    * Work out a formula after what it's sure to read, each of those after what it's sure to
-   * read, and so on (a depth-first search with its own stack): so its value comes without
-   * recursion, however deep. What only an untaken branch reads is never worked out; a branch
-   * that's taken is read as it's needed.
+   * read, and so on (a depth-first search with its own stack), so that most of the time what
+   * it reads is ready. What only an untaken branch reads is never worked out; a branch that's
+   * taken is read as it's needed (see `want`).
    */
   const warm = (start: CellAt) => {
     const k0 = keyOf(start.s, start.c, start.r);
+    if (!isFormula(pages[start.s]!.grid[start.r]?.[start.c])) {
+      compute(start.s, start.c, start.r);
+      return;
+    }
+    if (!order.has(k0)) {
+      // Everything it reads ready already (row order, mostly): nothing to search, and no cycle
+      // can run through it, as each of those was searched when it was worked out.
+      const next = edges.get(k0) ?? reads(start);
+      edges.set(k0, next);
+      if (next.every(({ at }) => done(at))) {
+        compute(start.s, start.c, start.r);
+        return;
+      }
+    }
     discover(start, k0);
     const seen = new Set<number>([k0]);
     const frames: { at: CellAt; next: Read[]; i: number }[] = [{ at: start, next: edges.get(k0) ?? [], i: 0 }];
@@ -876,41 +893,55 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
         continue;
       }
       frames.pop();
-      get(f.at.s, f.at.c, f.at.r);
+      compute(f.at.s, f.at.c, f.at.r);
     }
   };
   /**
-   * Work out one cell. A branch taken that reads a long chain the search above didn't work out
-   * can still go deep; at `MAX_DEPTH` the cell it reached is worked out first, the same way,
-   * and the cell tried again. Cycles are all marked by then, so this always comes to an end.
+   * Work out one cell. Where a formula reads a cell that isn't ready (one a branch taken reads),
+   * that cell is worked out first, the same way, with a stack of cells waiting kept here; then
+   * the formula is tried again, with the parts it had finished (a big SUM, say) kept. Cycles are
+   * all marked before anything is worked out, so this always comes to an end.
    */
   const want = (start: CellAt) => {
-    if (done(start) || !isFormula(pages[start.s]!.grid[start.r]![start.c])) {
-      get(start.s, start.c, start.r);
-      return;
-    }
     const todo: CellAt[] = [start];
+    const waiting = new Set<number>([keyOf(start.s, start.c, start.r)]);
     while (todo.length) {
+      const t = todo[todo.length - 1]!;
       try {
-        warm(todo[todo.length - 1]!);
+        warm(t);
         todo.pop();
+        waiting.delete(keyOf(t.s, t.c, t.r));
       } catch (e) {
-        if (!(e instanceof TooDeep)) throw e;
-        todo.push(e.at);
+        if (!(e instanceof Need)) throw e;
+        const k = keyOf(e.at.s, e.at.c, e.at.r);
+        // Can't happen with every cycle marked; but if it did, it's a cycle, not a hang.
+        if (waiting.has(k)) cyclic.add(k);
+        else {
+          todo.push(e.at);
+          waiting.add(k);
+        }
       }
     }
   };
   for (const s of targets) {
     const { rows, cols } = shape[s]!;
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) want({ s, c, r });
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (out[s]![r]?.[c] === undefined) want({ s, c, r });
   }
   for (const at of cells) if (pages[at.s] && at.r >= 0 && at.c >= 0 && at.r < shape[at.s]!.rows && at.c < shape[at.s]!.cols) want(at);
   return out as Value[][][];
 }
 
 /** A cell's value from the formula's point of view, read through `cell`. */
-function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Value): Value {
+function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Value, memo?: Map<Node, Arg>): Value {
+  /** Each part worked out once: kept in `memo`, a formula tried again picks up where it was. */
   const ev = (n: Node): Arg => {
+    if (!memo || (n.t !== 'range' && n.t !== 'call')) return run(n);
+    if (memo.has(n)) return memo.get(n)!;
+    const v = run(n);
+    memo.set(n, v);
+    return v;
+  };
+  const run = (n: Node): Arg => {
     switch (n.t) {
       case 'num':
       case 'str':

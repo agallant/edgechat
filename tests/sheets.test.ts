@@ -336,6 +336,29 @@ describe('formulas, at the edges', () => {
     expect(evaluateSheet(pages, 0)[0]![0]).toBe(3000);
   });
 
+  it('gives the same in a preview as in the sheet for a chain of long formulas through branches taken', () => {
+    // B2:B400 each read the cell above through IF, with 100 +0 terms: deep in JavaScript well before 200 cells.
+    const zeros = Array(100).fill('0').join('+');
+    const grid = Array.from({ length: 400 }, (_, r) => ['', r === 0 ? '1' : `=IF(TRUE,B${r}+${zeros},0)+1`, r === 399 ? '=B400' : '']);
+    const pages = [{ name: 'Sheet1', grid }];
+    expect(evaluateCells(pages, 0, [{ c: 2, r: 399 }])).toEqual([400]);
+    expect(evaluateSheet(pages, 0)[399]![2]).toBe(400);
+  });
+
+  it('keeps what a branch taken has worked out while it waits for the chains it reads', () => {
+    // A taken branch with a 52,000-cell sum, then 200 chains 250 deep that aren't ready.
+    const data = Array.from({ length: 1000 }, () => Array<string>(52).fill('1'));
+    const L = (c: number) => (c < 26 ? '' : 'A') + String.fromCharCode(65 + (c % 26));
+    const s = Array.from({ length: 1000 }, (_, r) => Array.from({ length: 52 }, (_, c) => (c >= 50 ? '' : r % 250 === 249 ? '1' : `=${L(c)}${r + 2}+1`)));
+    const roots: string[] = [];
+    for (let c = 0; c < 50; c++) for (let k = 0; k < 4; k++) roots.push(`${L(c)}${k * 250 + 1}`);
+    s[0]![51] = `=IF(TRUE,SUM(Data!A1:AZ1000)+${roots.join('+')},0)`;
+    const pages = [{ name: 'S', grid: s }, { name: 'Data', grid: data }];
+    const started = performance.now();
+    expect(evaluateCells(pages, 0, [{ c: 51, r: 0 }])).toEqual([52000 + 200 * 250]);
+    expect(performance.now() - started).toBeLessThan(450);
+  });
+
   it('works out a big range read alongside many deep chains once, not once per chain', () => {
     // 200 chains 250 deep on S (four to a column), all read by S!AZ1 with a 104,000-cell sum on Data.
     const data = Array.from({ length: 2000 }, () => Array<string>(52).fill('1'));
