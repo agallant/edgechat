@@ -4,6 +4,20 @@
  * `moreSheets`, each with its name, CSV and formats. Pure, for the store, the screen and exports.
  */
 import { parseCsv, toCsv, type Grid } from './grid';
+
+/**
+ * Each grid's CSV, kept while the grid is: a change to one sheet (or to formats only) doesn't
+ * write the others out again. Grids are replaced, never changed in place, so this stays right.
+ */
+const csvCache = new WeakMap<Grid, string>();
+function csvOf(grid: Grid): string {
+  let csv = csvCache.get(grid);
+  if (csv === undefined) {
+    csv = toCsv(grid);
+    csvCache.set(grid, csv);
+  }
+  return csv;
+}
 import { cleanFormats, type Formats } from './numfmt';
 
 /** Another sheet of a file, as stored. */
@@ -42,6 +56,8 @@ export function nameProblem(name: string, others: string[]): string | null {
   if (!n) return 'A sheet needs a name.';
   if (n.length > MAX_SHEET_NAME) return `A sheet’s name can be up to ${MAX_SHEET_NAME} characters.`;
   if (/[\\/?*[\]:]/.test(n)) return 'A sheet’s name can’t have \\ / ? * [ ] or : in it.';
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(n)) return 'A sheet’s name can’t have control characters in it.';
   if (n.startsWith("'") || n.endsWith("'")) return 'A sheet’s name can’t start or end with an apostrophe.';
   if (others.some((o) => o.toLocaleLowerCase() === n.toLocaleLowerCase())) return 'Another sheet has that name.';
   return null;
@@ -60,6 +76,8 @@ export function freshName(names: string[], base = 'Sheet'): string {
 export function fitName(raw: string, names: string[]): string {
   let n = raw
     .replace(/[\\/?*[\]:]/g, ' ')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/^'+|'+$/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -70,6 +88,28 @@ export function fitName(raw: string, names: string[]): string {
     n = nameProblem(n, names) === 'Another sheet has that name.' ? freshName(names, `${base} `) : freshName(names);
   }
   return n;
+}
+
+/** Whole sheets of a workbook that weren't imported: past the limit, or not found in the file. */
+export interface SheetsLeft {
+  beyond: boolean;
+  unread: number;
+}
+
+/** What to tell someone about a file only partly imported, or null when all of it was. */
+export function importNotice(title: string, cut: boolean, left?: SheetsLeft): string | null {
+  const parts: string[] = [];
+  if (cut) parts.push('there was more than a sheet here holds, so only the first rows and columns were imported');
+  if (left?.beyond) parts.push(`a file holds up to ${MAX_SHEETS} sheets here, so the sheets after the ${MAX_SHEETS}th were left out`);
+  if (left?.unread) parts.push(`${left.unread === 1 ? 'one sheet' : `${left.unread} sheets`} couldn’t be read from the file and ${left.unread === 1 ? 'was' : 'were'} left out`);
+  if (!parts.length) return null;
+  const said = parts.join('; ');
+  return `In “${title}”, ${said}.`;
+}
+
+/** Whether exports name each sheet: when there are several, or one whose name isn't the default. */
+export function namesInExport(pages: { name: string }[]): boolean {
+  return pages.length > 1 || (pages[0] !== undefined && pages[0].name !== FIRST_SHEET);
 }
 
 /** The sheets of a stored sheet file, the first always there. */
@@ -83,11 +123,11 @@ export function pagesOf(a: StoredSheets): Page[] {
 export function storedOf(pages: Page[]): StoredSheets & { formats: Formats | undefined; sheetName: string | undefined; moreSheets: SheetPage[] | undefined } {
   const [first, ...rest] = pages;
   return {
-    content: toCsv(first?.grid ?? []),
+    content: first ? csvOf(first.grid) : '',
     formats: first?.formats,
     // The default name isn't stored, so a one-sheet file is kept just as before.
     sheetName: first && first.name !== FIRST_SHEET ? first.name : undefined,
-    moreSheets: rest.length ? rest.map((p) => (p.formats ? { name: p.name, content: toCsv(p.grid), formats: p.formats } : { name: p.name, content: toCsv(p.grid) })) : undefined,
+    moreSheets: rest.length ? rest.map((p) => (p.formats ? { name: p.name, content: csvOf(p.grid), formats: p.formats } : { name: p.name, content: csvOf(p.grid) })) : undefined,
   };
 }
 

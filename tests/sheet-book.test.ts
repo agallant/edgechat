@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { createDoc, duplicate } from '../src/artifacts/artifacts';
 import { getArtifact, MAX_CONTENT, parseArtifacts, toExport } from '../src/artifacts/store';
-import { cleanSheets, fitName, freshName, MAX_SHEETS, nameProblem, pagesOf, storedOf } from '../src/sheets/book';
+import { cleanSheets, fitName, freshName, importNotice, MAX_SHEETS, nameProblem, namesInExport, pagesOf, storedOf } from '../src/sheets/book';
 import { fromXlsx, fromXlsxBook, toXlsxBook, zip } from '../src/sheets/xlsx';
 
 const enc = new TextEncoder();
@@ -104,5 +104,65 @@ describe('sheets in a file', () => {
     );
     const { sheets } = await fromXlsxBook(bytes, { rows: 10, cols: 10 }, 20);
     expect(sheets).toEqual([{ name: 'Data', grid: [['7']] }]);
+  });
+});
+
+describe('review fixes for several sheets', () => {
+  it('says what was left out of an import, and nothing when all of it came in', () => {
+    expect(importNotice('Budget', false)).toBeNull();
+    expect(importNotice('Budget', false, { beyond: false, unread: 0 })).toBeNull();
+    expect(importNotice('Budget', true)).toMatch(/^In “Budget”, there was more than a sheet here holds/);
+    expect(importNotice('Budget', false, { beyond: true, unread: 0 })).toMatch(/up to 20 sheets here, so the sheets after the 20th were left out/);
+    expect(importNotice('Budget', true, { beyond: false, unread: 2 })).toMatch(/first rows and columns were imported; 2 sheets couldn’t be read from the file and were left out\.$/);
+  });
+
+  it('counts a listed worksheet the file doesn’t have as not read', async () => {
+    const bytes = zip(
+      Object.entries({
+        'xl/workbook.xml': '<workbook><sheets><sheet name="Gone" sheetId="1" r:id="rId1"/><sheet name="Data" sheetId="2" r:id="rId2"/><sheet name="Lost" sheetId="3" r:id="rId9"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels':
+          '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+          '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
+        'xl/worksheets/sheet2.xml': '<worksheet><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>',
+      }).map(([name, s]) => ({ name, data: enc.encode(s) })),
+    );
+    const { sheets, unread, more } = await fromXlsxBook(bytes, { rows: 10, cols: 10 }, 20);
+    expect(sheets).toEqual([{ name: 'Data', grid: [['7']] }]);
+    expect({ unread, more }).toEqual({ unread: 2, more: false });
+  });
+
+  it('keeps sheet names apart in an Excel file when one has a character the file can’t hold', async () => {
+    const { sheets } = await fromXlsxBook(
+      toXlsxBook([
+        { name: 'Plan', grid: [['1']] },
+        { name: 'Plan\u0001', grid: [['2']] },
+        { name: '\u0002', grid: [['3']] },
+      ]),
+      { rows: 10, cols: 10 },
+      20,
+    );
+    expect(sheets.map((s) => s.name)).toEqual(['Plan', 'Plan 2', 'Sheet1']);
+    // A backup can't bring such a name in, nor can a file's sheet keep one.
+    expect(nameProblem('Plan\u0001', [])).toMatch(/control characters/);
+    expect(fitName('Q1\u0007totals', [])).toBe('Q1 totals');
+  });
+
+  it('writes each sheet out once, until its grid changes', () => {
+    const big = { name: 'Big', grid: [['1', '2']] };
+    expect(storedOf([{ name: 'A', grid: [['x']] }, big]).moreSheets![0]!.content).toBe('1,2');
+    // Grids are replaced, never changed in place; changing one in place here shows that the same
+    // grid isn't written out again: its text is the one kept from before.
+    big.grid[0]![0] = '9';
+    const again = storedOf([{ name: 'A', grid: [['y']] }, big]);
+    expect(again.moreSheets![0]!.content).toBe('1,2');
+    expect(again.content).toBe('y');
+    // A new grid is written out.
+    expect(storedOf([{ name: 'A', grid: [['y']] }, { ...big, grid: [['9', '2']] }]).moreSheets![0]!.content).toBe('9,2');
+  });
+
+  it('names a lone sheet in exports when it has a name of its own', () => {
+    expect(namesInExport([{ name: 'Sheet1' }])).toBe(false);
+    expect(namesInExport([{ name: 'Costs' }])).toBe(true);
+    expect(namesInExport([{ name: 'Sheet1' }, { name: 'Sheet2' }])).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
-import { fitName, freshName, MAX_SHEETS, nameProblem, pagesOf, storedOf, type Page, type SheetPage } from '../sheets/book';
+import { fitName, freshName, MAX_SHEETS, nameProblem, namesInExport, pagesOf, storedOf, type Page, type SheetPage, type SheetsLeft } from '../sheets/book';
 import { fillByExample } from '../sheets/example';
 import { acceptFunction, fillDown, suggestFunctions } from '../sheets/fill';
 import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
@@ -243,7 +243,7 @@ export function SheetView({ id }: { id: string }) {
       return;
     }
     // A CSV holds one sheet: the one shown, named in the file's name when there are others.
-    if (kind === 'csv') return downloadText(fileName(book.length > 1 ? `${a.title} - ${book[active]!.name}` : a.title, 'csv'), toCsv(valuesGrid(grid)), 'text/csv;charset=utf-8');
+    if (kind === 'csv') return downloadText(fileName(a.title, 'csv', book.length > 1 ? book[active]!.name : undefined), toCsv(valuesGrid(grid)), 'text/csv;charset=utf-8');
     const body = tableHtml(a.title, book);
     if (kind === 'html') return downloadText(fileName(a.title, 'html'), htmlPage(a.title, body), 'text/html;charset=utf-8');
     printHtml(a.title, body);
@@ -520,6 +520,7 @@ export function SheetView({ id }: { id: string }) {
 
 /** The sheets' values as HTML tables, for the web page and print exports; each named when there are several. */
 function tableHtml(title: string, book: Page[]): string {
+  const named = namesInExport(book);
   const tables = book.map(({ name, grid, formats }) => {
     const values = evaluateGrid(trimGrid(grid));
     const rows = values
@@ -528,7 +529,7 @@ function tableHtml(title: string, book: Page[]): string {
           `<tr>${row.map((v, c) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(shown(v, formats?.[refName(c, r)]))}</td>`).join('')}</tr>`,
       )
       .join('\n');
-    return `${book.length > 1 ? `<h2>${escapeHtml(name)}</h2>\n` : ''}<table>\n${rows}\n</table>`;
+    return `${named ? `<h2>${escapeHtml(name)}</h2>\n` : ''}<table>\n${rows}\n</table>`;
   });
   return `<h1>${escapeHtml(title)}</h1>\n${tables.join('\n')}`;
 }
@@ -539,16 +540,17 @@ export const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
 /** A new sheet's contents from a CSV or Excel file picked on the device. */
 export async function sheetFromFile(
   file: File,
-): Promise<{ title: string; content: string; cut: boolean; formats?: Formats; sheetName?: string; moreSheets?: SheetPage[] }> {
+): Promise<{ title: string; content: string; cut: boolean; left?: SheetsLeft; formats?: Formats; sheetName?: string; moreSheets?: SheetPage[] }> {
   const base = file.name.replace(/\.[^.]+$/, '') || 'Imported sheet';
   if (file.size > MAX_IMPORT_BYTES) throw new Error(`That file is too large to open here (over ${MAX_IMPORT_BYTES / 1024 / 1024} MB).`);
   if (/\.xlsx$/i.test(file.name)) {
-    const { sheets, cut, more } = await fromXlsxBook(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS }, MAX_SHEETS);
+    const { sheets, cut, more, unread } = await fromXlsxBook(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS }, MAX_SHEETS);
     // Names fit to keep, in order: each made unique among those before it.
     const named: Page[] = [];
     for (const s of sheets) named.push({ ...s, name: fitName(s.name, named.map((p) => p.name)) });
     const { content, formats, sheetName, moreSheets } = storedOf(named);
-    return { title: base, content, cut: cut || more, ...(formats && { formats }), ...(sheetName && { sheetName }), ...(moreSheets && { moreSheets }) };
+    const left: SheetsLeft | undefined = more || unread ? { beyond: more, unread } : undefined;
+    return { title: base, content, cut, ...(left && { left }), ...(formats && { formats }), ...(sheetName && { sheetName }), ...(moreSheets && { moreSheets }) };
   }
   if (/\.(?:csv|tsv|txt)$/i.test(file.name) || file.type.startsWith('text/')) {
     const text = await file.text();

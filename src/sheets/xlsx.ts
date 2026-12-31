@@ -228,7 +228,11 @@ export function toXlsx(grid: Grid, sheetName = 'Sheet1', formats?: Formats): Uin
 
 /** A sheet's name as Excel allows it: no \\ / ? * [ ] :, at most 31 characters, and not the same as an earlier one. */
 function xlsxName(raw: string, taken: Set<string>): string {
-  const base = raw.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').slice(0, 31).trim() || 'Sheet1';
+  // Characters the file's XML can't hold go first, so two names can't end up the same there.
+  const base = raw
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '')
+    .replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').slice(0, 31).trim() || 'Sheet1';
   let name = base;
   for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base.slice(0, 31 - String(i).length - 1).trim()} ${i}`;
   taken.add(name.toLowerCase());
@@ -415,15 +419,16 @@ export async function fromXlsx(
 
 /**
  * The worksheets of an .xlsx file in order, up to `maxSheets` of them. `cut` says cells beyond the
- * limits were left out, `more` that sheets beyond `maxSheets` were. Chart sheets and other parts
- * aren't read.
+ * limits were left out, `more` that sheets beyond `maxSheets` were, and `unread` counts worksheets
+ * listed that couldn't be found in the file. Chart sheets and other parts aren't read (on purpose,
+ * so not counted).
  */
 export async function fromXlsxBook(
   bytes: Uint8Array,
   limits: { rows: number; cols: number },
   maxSheets: number,
   maxBytes = MAX_PART_BYTES,
-): Promise<{ sheets: XlsxSheet[]; cut: boolean; more: boolean }> {
+): Promise<{ sheets: XlsxSheet[]; cut: boolean; more: boolean; unread: number }> {
   // First the workbook and its relationships, which say where the sheets and the shared strings
   // are; then only those. Nothing else in the file (pictures, charts) is unpacked.
   const dec = new TextDecoder();
@@ -449,12 +454,15 @@ export async function fromXlsxBook(
   // the usual first worksheet part, as before.
   const listed = [...withoutComments(book).matchAll(/<(?:[\w.-]+:)?sheet\b([^>]*)>/g)].map((m) => m[1]!);
   const found: { name: string; path: string }[] = [];
+  /** Worksheets listed that can't be read: no part they're in, or no such part in the file. */
+  let unread = 0;
   listed.forEach((a, i) => {
     const rid = attr(a, '[\\w.-]+:id');
     const target = rid ? rels.find((r) => attr(r, 'Id') === rid) : undefined;
     if (target && /\/(?:chartsheet|dialogsheet|macrosheet)$/i.test(attr(target, 'Type') ?? '')) return;
     const path = target && attr(target, 'Target') ? partPath(attr(target, 'Target')!) : i === 0 ? 'xl/worksheets/sheet1.xml' : null;
     if (path) found.push({ name: attr(a, 'name') ?? `Sheet${i + 1}`, path });
+    else unread++;
   });
   if (!found.length) found.push({ name: 'Sheet1', path: 'xl/worksheets/sheet1.xml' });
   const wanted = found.slice(0, Math.max(1, maxSheets));
@@ -471,13 +479,16 @@ export async function fromXlsxBook(
   let cut = false;
   for (const w of wanted) {
     const part = text(w.path);
-    if (part === null) continue;
+    if (part === null) {
+      unread++;
+      continue;
+    }
     const read = readCells(part, shared, cellFormats, limits);
     cut ||= read.cut;
     sheets.push(read.formats ? { name: w.name, grid: read.grid, formats: read.formats } : { name: w.name, grid: read.grid });
   }
   if (!sheets.length) throw new Error('This workbook’s first sheet couldn’t be read.');
-  return { sheets, cut, more: found.length > wanted.length };
+  return { sheets, cut, more: found.length > wanted.length, unread };
 }
 
 /** The cells of one worksheet part. */
