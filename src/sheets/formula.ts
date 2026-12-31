@@ -639,9 +639,25 @@ export function evaluateSheet(pages: readonly NamedGrid[], index: number): Value
  * sheet when a few cells are wanted (a preview), as nothing else is evaluated.
  */
 export function evaluateCells(pages: readonly NamedGrid[], index: number, cells: readonly { c: number; r: number }[]): Value[] {
-  const out = evaluateSheets(pages, [], cells.map(({ c, r }) => ({ s: index, c, r })));
+  let out: Value[][][];
+  try {
+    out = evaluateSheets(pages, [], cells.map(({ c, r }) => ({ s: index, c, r })), LAZY_DEPTH);
+  } catch (e) {
+    if (!(e instanceof TooDeep)) throw e;
+    // A long chain of cells each reading the one before: worked out on demand it would go as
+    // deep as the chain. The whole sheet in row order has each one ready before it's read, so
+    // it gives the values the sheet shows, whatever the chain's length.
+    out = [];
+    out[index] = evaluateSheet(pages, index);
+  }
   return cells.map(({ c, r }) => out[index]?.[r]?.[c] ?? null);
 }
+
+/** How many formulas deep `evaluateCells` follows what a cell reads before working out the whole sheet instead. */
+const LAZY_DEPTH = 200;
+
+/** Thrown when on-demand evaluation goes deeper than it was allowed to. */
+class TooDeep extends Error {}
 
 type CellAt = { s: number; c: number; r: number };
 
@@ -649,19 +665,19 @@ type CellAt = { s: number; c: number; r: number };
  * The cells of the sheets in `targets`, and any `cells` named, worked out; other cells only as
  * far as they're read.
  */
-function evaluateSheets(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[] = []): Value[][][] {
+function evaluateSheets(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[] = [], depth = Infinity): Value[][][] {
   /** Every cell found in a cycle so far: each reads #CYCLE!, whatever IFERROR around it makes of that. */
   const cyclic = new Set<number>();
   for (;;) {
     const known = cyclic.size;
-    const out = evaluatePass(pages, targets, cells, cyclic);
+    const out = evaluatePass(pages, targets, cells, cyclic, depth);
     // A cycle found partway through may have been read already, as a value, by cells worked out
     // before it was found; so go again with its cells fixed, until no new cycle turns up.
     if (cyclic.size === known) return out;
   }
 }
 
-function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[], cyclic: Set<number>): Value[][][] {
+function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[], cyclic: Set<number>, depth: number): Value[][][] {
   // The widest row sets a sheet's width: rows from a backup or a file may be uneven.
   const shape = pages.map(({ grid }) => ({ rows: grid.length, cols: grid.reduce((w, row) => Math.max(w, row.length), 0) }));
   /** Where each sheet's cells start among the keys that name a cell in any sheet. */
@@ -696,10 +712,12 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
     const raw = pages[s]!.grid[r]![c] ?? '';
     let v: Value;
     if (raw.startsWith('=') && raw.length > 1) {
+      if (stack.length >= depth) throw new TooDeep();
       stack.push(key);
       try {
         v = evaluate(parseFormula(raw.slice(1)), reader[s]!);
       } catch (e) {
+        if (e instanceof TooDeep) throw e;
         v = e instanceof CellError ? e : new CellError('#ERROR!');
       }
       stack.pop();

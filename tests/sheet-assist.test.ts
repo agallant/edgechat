@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkFormula, cleanFormula, explainRequest, formulaRequest, previewFormula, tableText, type SheetContext } from '../src/sheets/assist';
 import { explainFormula, suggestFormula } from '../src/sheets/formula-help';
-import { formulaParts } from '../src/sheets/formula';
+import { evaluateCells, evaluateSheet, formulaParts } from '../src/sheets/formula';
 import { engine, generating } from '../src/llm/engine';
 import type { ChatTurn } from '../src/llm/protocol';
 import { DEFAULTS, settings } from '../src/settings';
@@ -162,6 +162,16 @@ describe('review fixes for sheet help', () => {
       ['AZ3', 51000],
     ]);
     expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('gives what the whole sheet gives for a long chain of cells, however deep', () => {
+    // A1 is 1; every later cell adds 1 to the one before it in row order: 8 × 1000 deep.
+    const grid = Array.from({ length: 1000 }, (_, r) =>
+      Array.from({ length: 8 }, (_, c) => (r === 0 && c === 0 ? '1' : c === 0 ? `=H${r}+1` : `=${String.fromCharCode(64 + c)}${r + 1}+1`)),
+    );
+    const pages = [{ name: 'Sheet1', grid }];
+    expect(evaluateCells(pages, 0, [{ c: 7, r: 999 }])).toEqual([8000]);
+    expect(evaluateSheet(pages, 0)[999]![7]).toBe(8000);
   });
 
   it('works out the cell itself as Put it in leaves the sheet, without the filled rows', () => {

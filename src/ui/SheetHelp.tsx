@@ -4,7 +4,7 @@ import { engine, generating, loadedModel } from '../llm/engine';
 import { canAsk, previewFormula, type PreviewRow, type SheetContext } from '../sheets/assist';
 import { display } from '../sheets/formula';
 import { cancelSheetHelp, explainFormula, suggestFormula } from '../sheets/formula-help';
-import { refName } from '../sheets/grid';
+import { refName, type Grid } from '../sheets/grid';
 import { SparkIcon } from './icons';
 
 /** Models smaller than this write formulas too unreliably to offer it. */
@@ -15,7 +15,7 @@ type Help =
   | { kind: 'working'; what: string }
   | { kind: 'note'; text: string }
   | { kind: 'explain'; text: string; from: string }
-  | { kind: 'preview'; formula: string; rows: PreviewRow[]; from: string; ask: string; where: string };
+  | { kind: 'preview'; formula: string; rows: PreviewRow[]; from: string; ask: string; where: string; data: readonly Grid[] };
 
 /**
  * Model help for the picked cell: "Explain" for a formula, "Write a formula" from a description,
@@ -33,6 +33,9 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
   // Where help was asked, checked as it's shown and put in: the reset effect below runs only
   // after the render, so a suggestion mustn't be offered on another sheet or cell meanwhile.
   const where = `${sheet}\n${c},${r}`;
+  // The sheets as the preview worked them out. Edits make new grids, so any change since
+  // (Fill ↓ into a cell it reads, say) means its values may no longer be what you'd get.
+  const fresh = (data: readonly Grid[]) => data.length === pages.length && data.every((g, i) => g === pages[i]!.grid);
   // A different cell or sheet: what was shown was for the other one.
   useEffect(() => {
     seq.current++;
@@ -41,6 +44,9 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
   }, [c, r, active, sheet]);
   useEffect(() => () => cancelSheetHelp(), []);
 
+  // A preview for another cell or sheet, or worked out on data that has changed since, isn't
+  // shown: the buttons are, to ask again.
+  const view = help?.kind === 'preview' && (help.where !== where || !fresh(help.data)) ? null : help;
   const ready = engine.value.kind === 'ready' && paramsB(loadedModel.value?.params) >= SHEET_MIN_PARAMS;
   if (!ready) return null;
   const busy = help?.kind === 'working' || generating.value;
@@ -64,7 +70,7 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
       if (res.kind === 'cancelled') return null;
       if (res.kind === 'busy') return { kind: 'note', text: 'The model is answering in the chat. Try again when it’s done.' };
       if (res.kind === 'none') return { kind: 'note', text: `No good formula this time${res.reason ? ` (${res.reason})` : ''}. Try again, or say more.` };
-      return { kind: 'preview', formula: res.formula, rows: previewFormula(res.formula, ctx), from, ask: text, where: at };
+      return { kind: 'preview', formula: res.formula, rows: previewFormula(res.formula, ctx), from, ask: text, where: at, data: ctx.pages.map((p) => p.grid) };
     });
   };
   const explain = () => {
@@ -85,7 +91,7 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
 
   return (
     <div class="sheet-assist">
-      {(help === null || help.kind === 'note') && (
+      {(view === null || view.kind === 'note') && (
         <div class="row">
           {isFormula && (
             <button type="button" class="btn small" disabled={busy} onClick={explain} aria-label={`Explain the formula in ${here}`}>
@@ -95,7 +101,7 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
           <button type="button" class="btn small" disabled={busy} onClick={() => setHelp({ kind: 'asking' })} aria-label={`Write a formula for ${here}`}>
             <SparkIcon /> Write a formula
           </button>
-          {help?.kind === 'note' && <span class="hint">{help.text}</span>}
+          {view?.kind === 'note' && <span class="hint">{view.text}</span>}
         </div>
       )}
       {help?.kind === 'asking' && (
@@ -151,15 +157,15 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
           </div>
         </div>
       )}
-      {help?.kind === 'preview' && help.where === where && (
+      {view?.kind === 'preview' && (
         <div class="write-help-panel preview" role="region" aria-label={`Suggested formula for ${here}`}>
           <p class="write-help-label">Suggested formula: check what it works out</p>
           <p class="write-help-text">
-            <code>{help.formula}</code>
+            <code>{view.formula}</code>
           </p>
           <table class="sheet-assist-rows">
             <tbody>
-              {help.rows.map((p) => (
+              {view.rows.map((p) => (
                 <tr key={p.cell}>
                   <th scope="row">{p.cell}</th>
                   <td>{display(p.value) || '(empty)'}</td>
@@ -167,21 +173,21 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
               ))}
             </tbody>
           </table>
-          {help.rows.length > 1 && <p class="hint">The rows below show it as Fill ↓ would copy it.</p>}
+          {view.rows.length > 1 && <p class="hint">The rows below show it as Fill ↓ would copy it.</p>}
           <div class="row">
             <button
               type="button"
               class="btn small primary"
               onClick={() => {
                 // The cell changed while the formula was being written: putting it in would lose that.
-                if (help.where !== where || help.from !== raw) return setHelp({ kind: 'note', text: `${here} changed meanwhile. Ask again.` });
-                onAccept(help.formula);
+                if (view.where !== where || view.from !== raw || !fresh(view.data)) return setHelp({ kind: 'note', text: `${here} changed meanwhile. Ask again.` });
+                onAccept(view.formula);
                 setHelp(null);
               }}
             >
               Put it in {here}
             </button>
-            <button type="button" class="btn small" disabled={generating.value} onClick={() => write(help.ask)}>
+            <button type="button" class="btn small" disabled={generating.value} onClick={() => write(view.ask)}>
               Try again
             </button>
             <button type="button" class="btn small" onClick={() => setHelp(null)}>
