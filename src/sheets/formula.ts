@@ -650,9 +650,12 @@ export function evaluateCells(pages: readonly NamedGrid[], index: number, cells:
  */
 const MAX_DEPTH = 200;
 
-/** Thrown when evaluation reaches `MAX_DEPTH`, naming the cell it stopped at. */
+/** Thrown when evaluation reaches `MAX_DEPTH`, naming the cell it stopped at and the formulas that led there. */
 class TooDeep {
-  constructor(readonly at: CellAt) {}
+  constructor(
+    readonly at: CellAt,
+    readonly path: readonly number[],
+  ) {}
 }
 
 type CellAt = { s: number; c: number; r: number };
@@ -692,6 +695,12 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
   const out: (Value | undefined)[][][] = pages.map(({ grid }) => grid.map((r) => Array<Value | undefined>(r.length).fill(undefined)));
   /** The formulas being worked out, innermost last. */
   const stack: number[] = [];
+  /**
+   * The formulas of earlier stretches still waiting on this one, outermost first, with where
+   * each is in that list: they're part of the way here as much as `stack` is.
+   */
+  const below: number[] = [];
+  const belowAt = new Map<number, number>();
   const get = (s: number, c: number, r: number): Value => {
     const { rows, cols } = shape[s]!;
     if (r < 0 || c < 0 || r >= rows || c >= cols) return null;
@@ -705,10 +714,17 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
       for (const k of stack.slice(open)) cyclic.add(k);
       return new CellError('#CYCLE!');
     }
+    const earlier = belowAt.get(key);
+    if (earlier !== undefined) {
+      // The cycle runs back through earlier stretches: every formula from there on is in it.
+      for (const k of below.slice(earlier)) cyclic.add(k);
+      for (const k of stack) cyclic.add(k);
+      return new CellError('#CYCLE!');
+    }
     const raw = pages[s]!.grid[r]![c] ?? '';
     let v: Value;
     if (raw.startsWith('=') && raw.length > 1) {
-      if (stack.length >= MAX_DEPTH) throw new TooDeep({ s, c, r });
+      if (stack.length >= MAX_DEPTH) throw new TooDeep({ s, c, r }, stack.slice());
       stack.push(key);
       try {
         v = evaluate(parseFormula(raw.slice(1)), reader[s]!);
@@ -731,12 +747,12 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
     const t = byName.get(name.toLocaleLowerCase());
     return t === undefined ? new CellError('#REF!') : get(t, c, r);
   });
-  const keyOf = ({ s, c, r }: CellAt) => offset[s]! + r * shape[s]!.cols + c;
   /**
    * Work out one cell, however deep what it reads goes: where evaluation stops at `MAX_DEPTH`,
    * the cell it stopped at is worked out first (from a fresh stack, and so on down), then the
-   * cell is tried again with that one ready. Coming back to a cell still waiting its turn means
-   * a cycle too long for the stack to show; it's marked, and the pass is run again.
+   * cell is tried again with that one ready. The formulas each stretch went through stay in
+   * `below` while it waits, so a cycle longer than a stretch is found the first time round, and
+   * every formula in it is marked.
    */
   const want = (start: CellAt) => {
     try {
@@ -745,22 +761,22 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
     } catch (e) {
       if (!(e instanceof TooDeep)) throw e;
     }
-    const todo: CellAt[] = [start];
-    const waiting = new Set<number>([keyOf(start)]);
+    /** Cells waiting their turn, each with how long `below` was before the stretch that reached it. */
+    const todo: { at: CellAt; from: number }[] = [{ at: start, from: 0 }];
     while (todo.length) {
-      const t = todo[todo.length - 1]!;
+      const { at } = todo[todo.length - 1]!;
       try {
-        get(t.s, t.c, t.r);
-        todo.pop();
-        waiting.delete(keyOf(t));
+        get(at.s, at.c, at.r);
+        const { from } = todo.pop()!;
+        for (const k of below.splice(from)) belowAt.delete(k);
       } catch (e) {
         if (!(e instanceof TooDeep)) throw e;
-        const k = keyOf(e.at);
-        if (waiting.has(k)) cyclic.add(k);
-        else {
-          todo.push(e.at);
-          waiting.add(k);
+        const from = below.length;
+        for (const k of e.path) {
+          belowAt.set(k, below.length);
+          below.push(k);
         }
+        todo.push({ at: e.at, from });
       }
     }
   };

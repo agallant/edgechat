@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { display, evaluateGrid, formatNumber, literal, parseFormula, references } from '../src/sheets/formula';
+import { CellError, display, evaluateGrid, evaluateSheet, formatNumber, literal, parseFormula, references } from '../src/sheets/formula';
 import { colName, detectSeparator, padGrid, parseCsv, parseRef, readCsv, shiftFormula, toCsv, trimGrid, type Grid } from '../src/sheets/grid';
 
 /** Values of one formula column, given rows above it. */
@@ -283,6 +283,24 @@ describe('formulas, at the edges', () => {
     expect(['A1', 'B1', 'C1'].map(v)).toEqual(['#CYCLE!', '#CYCLE!', '#CYCLE!']);
     // A cell outside the cycle that reads it can still catch the error.
     expect(v('D1')).toBe('5');
+  });
+
+  it('shows #CYCLE! in every cell of a cycle longer than one stretch of evaluation, even inside IFERROR', () => {
+    // 400 cells down column A, each reading the next, the last reading A1; B1 reads the ring from outside.
+    const grid = Array.from({ length: 400 }, (_, r) => [`=IFERROR(A${r === 399 ? 1 : r + 2},0)+1`, r === 0 ? '=IFERROR(A1,5)' : '']);
+    const values = evaluateSheet([{ name: 'Sheet1', grid }], 0);
+    expect(values.filter((row) => !(row[0] instanceof CellError && row[0].code === '#CYCLE!'))).toEqual([]);
+    expect(values[0]![1]).toBe(5);
+  });
+
+  it('finds a long cycle in one go round, whatever its length', () => {
+    for (const n of [4000, 4001]) {
+      const grid = Array.from({ length: n }, (_, r) => [`=A${r === n - 1 ? 1 : r + 2}+1`]);
+      const started = performance.now();
+      const values = evaluateSheet([{ name: 'Sheet1', grid }], 0);
+      expect(values.every((row) => row[0] instanceof CellError && row[0].code === '#CYCLE!')).toBe(true);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
   });
 
   it('drops the fraction of a VLOOKUP column, as Excel does', () => {
