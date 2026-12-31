@@ -643,6 +643,14 @@ export function evaluateCells(pages: readonly NamedGrid[], index: number, cells:
   return cells.map(({ c, r }) => out[index]?.[r]?.[c] ?? null);
 }
 
+/** How many formulas deep a branch taken may read before what it reaches is worked out first. */
+const MAX_DEPTH = 200;
+
+/** Thrown when evaluation reaches `MAX_DEPTH`, naming the cell it stopped at. */
+class TooDeep {
+  constructor(readonly at: CellAt) {}
+}
+
 type CellAt = { s: number; c: number; r: number };
 
 /**
@@ -712,12 +720,17 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
     const raw = pages[s]!.grid[r]![c] ?? '';
     let v: Value;
     if (isFormula(raw)) {
+      if (stack.length >= MAX_DEPTH) throw new TooDeep({ s, c, r });
       stack.push(key);
       try {
         const t = tree(key, raw);
         if (t === null) throw new CellError('#ERROR!');
         v = evaluate(t, reader[s]!);
       } catch (e) {
+        if (e instanceof TooDeep) {
+          stack.pop();
+          throw e;
+        }
         v = e instanceof CellError ? e : new CellError('#ERROR!');
       }
       stack.pop();
@@ -751,80 +764,83 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
     }
     return found;
   };
+  /** A formula cell a formula can read; `sure` unless only an IF branch or IFERROR's fallback reads it. */
+  type Read = { at: CellAt; sure: boolean };
   /**
    * The formula cells a formula can read, whichever way its IFs go: the cells it names, and the
-   * formulas inside its ranges. Plain values aren't listed, as they read nothing in turn.
+   * formulas inside its ranges. Plain values aren't listed, as they read nothing in turn. The
+   * formula is walked with a stack of its own, so a formula of any length is fine here.
    */
-  const reads = (at: CellAt): CellAt[] => {
+  const reads = (at: CellAt): Read[] => {
     const raw = pages[at.s]!.grid[at.r]![at.c];
     const t = isFormula(raw) ? tree(keyOf(at.s, at.c, at.r), raw!) : null;
-    const found: CellAt[] = [];
+    const found: Read[] = [];
+    if (!t) return found;
     const sheet = (name: string | undefined) => (name === undefined ? at.s : byName.get(name.toLocaleLowerCase()));
-    const walk = (n: Node): void => {
+    const todo: { n: Node; sure: boolean }[] = [{ n: t, sure: true }];
+    while (todo.length) {
+      const { n, sure } = todo.pop()!;
       if (n.t === 'ref') {
         const s = sheet(n.s);
-        if (s !== undefined && n.r < shape[s]!.rows && n.c < shape[s]!.cols && isFormula(pages[s]!.grid[n.r]?.[n.c])) found.push({ s, c: n.c, r: n.r });
+        if (s !== undefined && n.r < shape[s]!.rows && n.c < shape[s]!.cols && isFormula(pages[s]!.grid[n.r]?.[n.c])) found.push({ at: { s, c: n.c, r: n.r }, sure });
       } else if (n.t === 'range') {
         const s = sheet(n.s);
-        if (s === undefined) return;
+        if (s === undefined) continue;
         const r2 = Math.min(n.r2, shape[s]!.rows - 1);
         const c2 = Math.min(n.c2, shape[s]!.cols - 1);
         const { list, marks } = formulaCells(s);
         const cols = shape[s]!.cols;
         if ((r2 - n.r1 + 1) * (c2 - n.c1 + 1) > list.length) {
           // A range wider than the sheet's formulas: look through the formulas instead of the range.
-          for (const f of list) if (f.r >= n.r1 && f.r <= r2 && f.c >= n.c1 && f.c <= c2) found.push(f);
+          for (const f of list) if (f.r >= n.r1 && f.r <= r2 && f.c >= n.c1 && f.c <= c2) found.push({ at: f, sure });
         } else {
-          for (let r = n.r1; r <= r2; r++) for (let c = n.c1; c <= c2; c++) if (marks[r * cols + c]) found.push({ s, c, r });
+          for (let r = n.r1; r <= r2; r++) for (let c = n.c1; c <= c2; c++) if (marks[r * cols + c]) found.push({ at: { s, c, r }, sure });
         }
-      } else if (n.t === 'neg' || n.t === 'pct') walk(n.x);
-      else if (n.t === 'bin') {
-        walk(n.a);
-        walk(n.b);
-      } else if (n.t === 'call') n.args.forEach(walk);
-    };
-    if (t) walk(t);
+      } else if (n.t === 'neg' || n.t === 'pct') todo.push({ n: n.x, sure });
+      else if (n.t === 'bin') todo.push({ n: n.a, sure }, { n: n.b, sure });
+      else if (n.t === 'call') {
+        // Only the branch taken is worked out (see `evaluate`): IF's branches, and IFERROR's fallback.
+        const maybe = n.name === 'IF' && n.args.length >= 2 ? 1 : n.name === 'IFERROR' ? 1 : Infinity;
+        n.args.forEach((a, i) => todo.push({ n: a, sure: sure && i < maybe }));
+      }
+    }
     return found;
   };
+  /** What each formula found so far can read. */
+  const edges = new Map<number, Read[]>();
   /** Where each formula came in the search below, and the earliest it can reach back to. */
   const order = new Map<number, number>();
   const low = new Map<number, number>();
   /** Formulas whose group isn't settled yet, in the order they were reached. */
   const open: number[] = [];
   const opened = new Set<number>();
-  const cellOf = new Map<number, CellAt>();
   /**
-   * Work out one cell after everything it can read, without recursion however long the chain:
-   * a depth-first search with its own stack (Tarjan's) gives each group of formulas that read
-   * one another round in a ring, dependencies first. A group of more than one, or a formula
-   * that reads itself, is a cycle: all of it reads #CYCLE!. Anything else is worked out with
-   * what it reads already done.
+   * Find the cycles among everything a formula can read, without recursion however long the
+   * chain: a depth-first search with its own stack (Tarjan's) gives each group of formulas that
+   * read one another round in a ring. A group of more than one, or a formula that reads itself,
+   * is a cycle: all of it reads #CYCLE!, whichever way its IFs go, as in Excel.
    */
-  const want = (start: CellAt) => {
-    const k0 = keyOf(start.s, start.c, start.r);
-    if (order.has(k0) || out[start.s]![start.r]![start.c] !== undefined || !isFormula(pages[start.s]!.grid[start.r]![start.c])) {
-      get(start.s, start.c, start.r);
-      return;
-    }
-    const frames: { key: number; next: CellAt[]; i: number; self: boolean }[] = [];
+  const discover = (start: CellAt, k0: number) => {
+    if (order.has(k0)) return;
+    const frames: { key: number; next: Read[]; i: number; self: boolean }[] = [];
     const enter = (at: CellAt, key: number) => {
       order.set(key, order.size);
       low.set(key, order.get(key)!);
       open.push(key);
       opened.add(key);
-      cellOf.set(key, at);
-      frames.push({ key, next: reads(at), i: 0, self: false });
+      const next = reads(at);
+      edges.set(key, next);
+      frames.push({ key, next, i: 0, self: false });
     };
     enter(start, k0);
     while (frames.length) {
       const f = frames[frames.length - 1]!;
       if (f.i < f.next.length) {
-        const at = f.next[f.i++]!;
+        const { at } = f.next[f.i++]!;
         const k = keyOf(at.s, at.c, at.r);
         if (k === f.key) f.self = true;
-        if (!order.has(k)) {
-          if (out[at.s]![at.r]![at.c] === undefined) enter(at, k);
-        } else if (opened.has(k)) low.set(f.key, Math.min(low.get(f.key)!, order.get(k)!));
+        if (!order.has(k)) enter(at, k);
+        else if (opened.has(k)) low.set(f.key, Math.min(low.get(f.key)!, order.get(k)!));
         continue;
       }
       frames.pop();
@@ -835,9 +851,52 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: rea
       const group = open.splice(open.lastIndexOf(f.key));
       for (const k of group) opened.delete(k);
       if (group.length > 1 || f.self) for (const k of group) cyclic.add(k);
-      for (const k of group) {
-        const at = cellOf.get(k)!;
-        get(at.s, at.c, at.r);
+    }
+  };
+  const done = ({ s, c, r }: CellAt) => out[s]![r]![c] !== undefined;
+  /**
+   * Work out a formula after what it's sure to read, each of those after what it's sure to
+   * read, and so on (a depth-first search with its own stack): so its value comes without
+   * recursion, however deep. What only an untaken branch reads is never worked out; a branch
+   * that's taken is read as it's needed.
+   */
+  const warm = (start: CellAt) => {
+    const k0 = keyOf(start.s, start.c, start.r);
+    discover(start, k0);
+    const seen = new Set<number>([k0]);
+    const frames: { at: CellAt; next: Read[]; i: number }[] = [{ at: start, next: edges.get(k0) ?? [], i: 0 }];
+    while (frames.length) {
+      const f = frames[frames.length - 1]!;
+      if (f.i < f.next.length) {
+        const { at, sure } = f.next[f.i++]!;
+        const k = keyOf(at.s, at.c, at.r);
+        if (!sure || seen.has(k) || done(at) || cyclic.has(k)) continue;
+        seen.add(k);
+        frames.push({ at, next: edges.get(k) ?? [], i: 0 });
+        continue;
+      }
+      frames.pop();
+      get(f.at.s, f.at.c, f.at.r);
+    }
+  };
+  /**
+   * Work out one cell. A branch taken that reads a long chain the search above didn't work out
+   * can still go deep; at `MAX_DEPTH` the cell it reached is worked out first, the same way,
+   * and the cell tried again. Cycles are all marked by then, so this always comes to an end.
+   */
+  const want = (start: CellAt) => {
+    if (done(start) || !isFormula(pages[start.s]!.grid[start.r]![start.c])) {
+      get(start.s, start.c, start.r);
+      return;
+    }
+    const todo: CellAt[] = [start];
+    while (todo.length) {
+      try {
+        warm(todo[todo.length - 1]!);
+        todo.pop();
+      } catch (e) {
+        if (!(e instanceof TooDeep)) throw e;
+        todo.push(e.at);
       }
     }
   };

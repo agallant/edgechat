@@ -308,6 +308,34 @@ describe('formulas, at the edges', () => {
     expect(['A1', 'B1', 'C1', 'D1'].map(v)).toEqual(['#CYCLE!', '#CYCLE!', '#CYCLE!', '#CYCLE!']);
   });
 
+  it('shows one cell error, not a broken sheet, for a formula too long to work out', () => {
+    const long = Array(12000).fill('1').join('+');
+    const values = evaluateSheet([{ name: 'Sheet1', grid: [[`=${long}`, `=IF(TRUE,1,${long})`, '=A1']] }], 0);
+    expect(values[0]![0]).toBeInstanceOf(CellError);
+    expect(values[0]![1]).toBe(1);
+    expect(values[0]![2]).toBeInstanceOf(CellError);
+  });
+
+  it('works out nothing that only an untaken IF branch or an unused IFERROR fallback reads', () => {
+    // 200 big sums on Work, read only by branches not taken from S.
+    const data = Array.from({ length: 1000 }, () => Array<string>(52).fill('1'));
+    const work = Array.from({ length: 200 }, () => ['=SUM(Data!A1:AZ1000)']);
+    const s = [['=IF(TRUE,1,SUM(Work!A1:A200))', '=IFERROR(2,SUM(Work!A1:A200))', '=IF(FALSE,SUM(Work!A1:A200),3)']];
+    const pages = [{ name: 'S', grid: s }, { name: 'Work', grid: work }, { name: 'Data', grid: data }];
+    const started = performance.now();
+    expect(evaluateSheet(pages, 0)[0]).toEqual([1, 2, 3]);
+    expect(evaluateCells(pages, 0, [{ c: 0, r: 0 }])).toEqual([1]);
+    expect(performance.now() - started).toBeLessThan(300);
+  });
+
+  it('works out a long chain read through a branch taken, however deep', () => {
+    // A1 takes its IF branch into a chain 3000 deep down column B.
+    const grid = Array.from({ length: 3000 }, (_, r) => [r === 0 ? '=IF(TRUE,B1,0)' : '', r === 2999 ? '1' : `=B${r + 2}+1`]);
+    const pages = [{ name: 'Sheet1', grid }];
+    expect(evaluateCells(pages, 0, [{ c: 0, r: 0 }])).toEqual([3000]);
+    expect(evaluateSheet(pages, 0)[0]![0]).toBe(3000);
+  });
+
   it('works out a big range read alongside many deep chains once, not once per chain', () => {
     // 200 chains 250 deep on S (four to a column), all read by S!AZ1 with a 104,000-cell sum on Data.
     const data = Array.from({ length: 2000 }, () => Array<string>(52).fill('1'));
