@@ -15,7 +15,7 @@ type Help =
   | { kind: 'working'; what: string }
   | { kind: 'note'; text: string }
   | { kind: 'explain'; text: string; from: string }
-  | { kind: 'preview'; formula: string; rows: PreviewRow[]; from: string; ask: string };
+  | { kind: 'preview'; formula: string; rows: PreviewRow[]; from: string; ask: string; where: string };
 
 /**
  * Model help for the picked cell: "Explain" for a formula, "Write a formula" from a description,
@@ -30,6 +30,9 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
   // The sheet by name too, not only its place: deleting a sheet puts another one at the same
   // index, and names are unique within a file.
   const sheet = pages[active]?.name ?? '';
+  // Where help was asked, checked as it's shown and put in: the reset effect below runs only
+  // after the render, so a suggestion mustn't be offered on another sheet or cell meanwhile.
+  const where = `${sheet}\n${c},${r}`;
   // A different cell or sheet: what was shown was for the other one.
   useEffect(() => {
     seq.current++;
@@ -56,11 +59,12 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
   const write = (text: string) => {
     const ctx = context();
     const from = raw;
+    const at = where;
     void run('Writing a formula…', () => suggestFormula(ctx, text), (res) => {
       if (res.kind === 'cancelled') return null;
       if (res.kind === 'busy') return { kind: 'note', text: 'The model is answering in the chat. Try again when it’s done.' };
       if (res.kind === 'none') return { kind: 'note', text: `No good formula this time${res.reason ? ` (${res.reason})` : ''}. Try again, or say more.` };
-      return { kind: 'preview', formula: res.formula, rows: previewFormula(res.formula, ctx), from, ask: text };
+      return { kind: 'preview', formula: res.formula, rows: previewFormula(res.formula, ctx), from, ask: text, where: at };
     });
   };
   const explain = () => {
@@ -147,7 +151,7 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
           </div>
         </div>
       )}
-      {help?.kind === 'preview' && (
+      {help?.kind === 'preview' && help.where === where && (
         <div class="write-help-panel preview" role="region" aria-label={`Suggested formula for ${here}`}>
           <p class="write-help-label">Suggested formula: check what it works out</p>
           <p class="write-help-text">
@@ -170,7 +174,7 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
               class="btn small primary"
               onClick={() => {
                 // The cell changed while the formula was being written: putting it in would lose that.
-                if (help.from !== raw) return setHelp({ kind: 'note', text: `${here} changed meanwhile. Ask again.` });
+                if (help.where !== where || help.from !== raw) return setHelp({ kind: 'note', text: `${here} changed meanwhile. Ask again.` });
                 onAccept(help.formula);
                 setHelp(null);
               }}
