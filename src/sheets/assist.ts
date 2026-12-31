@@ -6,7 +6,7 @@
  */
 import type { ChatTurn } from '../llm/protocol';
 import { cleanExplanation } from '../notebook/assist';
-import { display, evaluateSheet, formulaParts, functionNames, literal, type NamedGrid, type Value } from './formula';
+import { display, evaluateCells, evaluateSheet, formulaParts, functionNames, literal, type NamedGrid, type Value } from './formula';
 import { fillDown } from './fill';
 import { colName, MAX_COLS, MAX_ROWS, refName, trimGrid, type Grid } from './grid';
 
@@ -164,7 +164,11 @@ export function cleanFormula(raw: string): string {
       cut = f.lastIndexOf(' ', cut - 1);
       if (cut < 2) break;
       const shorter = f.slice(0, cut).replace(/[.,;:]+$/, '');
-      if (formulaParts(shorter)) f = shorter;
+      if (!formulaParts(shorter)) continue;
+      // What follows goes on with an operator or a separator: the formula was cut short, not
+      // followed by words, so it stays unparseable and is turned down (and asked again).
+      if (/^\s*[-+*/^&=<>%,;:]/.test(f.slice(cut))) break;
+      f = shorter;
     }
     return f;
   }
@@ -221,13 +225,18 @@ export function previewFormula(formula: string, ctx: SheetContext, more = 2): Pr
   const row = grid[ctx.r]!;
   while (row.length <= ctx.c) row.push('');
   row[ctx.c] = formula;
-  const on = (g: Grid) => evaluateSheet(ctx.pages.map((p, i) => (i === ctx.active ? { ...p, grid: g } : p)), ctx.active);
-  const out: PreviewRow[] = [{ cell: refName(ctx.c, ctx.r), formula, value: on(grid)[ctx.r]?.[ctx.c] ?? null }];
+  // Only the cells shown are worked out (with what they read): a fill can be a thousand rows.
+  const on = (g: Grid, rows: number[]) =>
+    evaluateCells(
+      ctx.pages.map((p, i) => (i === ctx.active ? { ...p, grid: g } : p)),
+      ctx.active,
+      rows.map((r) => ({ c: ctx.c, r })),
+    );
+  const out: PreviewRow[] = [{ cell: refName(ctx.c, ctx.r), formula, value: on(grid, [ctx.r])[0] ?? null }];
   const filled = fillDown(grid, ctx.c, ctx.r);
   if (!filled.count || more < 1) return out;
-  const values = on(filled.grid);
-  for (let y = ctx.r + 1; y <= ctx.r + Math.min(filled.count, more); y++) {
-    out.push({ cell: refName(ctx.c, y), formula: filled.grid[y]?.[ctx.c] ?? '', value: values[y]?.[ctx.c] ?? null });
-  }
+  const rows = Array.from({ length: Math.min(filled.count, more) }, (_, k) => ctx.r + 1 + k);
+  const values = on(filled.grid, rows);
+  rows.forEach((y, k) => out.push({ cell: refName(ctx.c, y), formula: filled.grid[y]?.[ctx.c] ?? '', value: values[k] ?? null }));
   return out;
 }

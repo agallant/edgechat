@@ -70,6 +70,9 @@ describe('reading a formula out of a reply', () => {
     ['SUM(B2:B4)', '=SUM(B2:B4)'],
     ['Use =SUM(B2:B4) to add them up', '=SUM(B2:B4)'],
     ['I am not sure what you mean.', ''],
+    // Cut off mid-formula: kept as it is, so the check turns it down and it's asked again.
+    ['=SUM(B2:B9) / COUNT(B2:B9', '=SUM(B2:B9) / COUNT(B2:B9'],
+    ['=A2 * Price(', '=A2 * Price('],
   ])('%j → %j', (raw, formula) => {
     expect(cleanFormula(raw)).toBe(formula);
   });
@@ -144,6 +147,19 @@ describe('review fixes for sheet help', () => {
       ['B3', '=B2+1', 12],
       ['B4', '=B3+1', 13],
     ]);
+  });
+
+  it('works out only the cells it shows, however far Fill ↓ would go', () => {
+    // 1000 rows of numbers in A:AY; each of the 999 filled cells would sum all of them.
+    const grid = Array.from({ length: 1000 }, () => Array.from({ length: 52 }, (_, c) => (c < 51 ? '1' : '')));
+    const started = performance.now();
+    const rows = previewFormula('=SUM($A$1:$AY$1000)', ctx({ pages: [{ name: 'Sheet1', grid }], c: 51, r: 0 }));
+    expect(rows.map((p) => [p.cell, p.value])).toEqual([
+      ['AZ1', 51000],
+      ['AZ2', 51000],
+      ['AZ3', 51000],
+    ]);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('works out the cell itself as Put it in leaves the sheet, without the filled rows', () => {

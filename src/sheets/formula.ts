@@ -634,20 +634,34 @@ export function evaluateSheet(pages: readonly NamedGrid[], index: number): Value
   return evaluateSheets(pages, [index])[index] ?? [];
 }
 
-/** The cells of the sheets in `targets` worked out; other sheets only as far as they're read. */
-function evaluateSheets(pages: readonly NamedGrid[], targets: number[]): Value[][][] {
+/**
+ * Only the given cells of one sheet worked out, with what they read: cheaper than the whole
+ * sheet when a few cells are wanted (a preview), as nothing else is evaluated.
+ */
+export function evaluateCells(pages: readonly NamedGrid[], index: number, cells: readonly { c: number; r: number }[]): Value[] {
+  const out = evaluateSheets(pages, [], cells.map(({ c, r }) => ({ s: index, c, r })));
+  return cells.map(({ c, r }) => out[index]?.[r]?.[c] ?? null);
+}
+
+type CellAt = { s: number; c: number; r: number };
+
+/**
+ * The cells of the sheets in `targets`, and any `cells` named, worked out; other cells only as
+ * far as they're read.
+ */
+function evaluateSheets(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[] = []): Value[][][] {
   /** Every cell found in a cycle so far: each reads #CYCLE!, whatever IFERROR around it makes of that. */
   const cyclic = new Set<number>();
   for (;;) {
     const known = cyclic.size;
-    const out = evaluatePass(pages, targets, cyclic);
+    const out = evaluatePass(pages, targets, cells, cyclic);
     // A cycle found partway through may have been read already, as a value, by cells worked out
     // before it was found; so go again with its cells fixed, until no new cycle turns up.
     if (cyclic.size === known) return out;
   }
 }
 
-function evaluatePass(pages: readonly NamedGrid[], targets: number[], cyclic: Set<number>): Value[][][] {
+function evaluatePass(pages: readonly NamedGrid[], targets: number[], cells: readonly CellAt[], cyclic: Set<number>): Value[][][] {
   // The widest row sets a sheet's width: rows from a backup or a file may be uneven.
   const shape = pages.map(({ grid }) => ({ rows: grid.length, cols: grid.reduce((w, row) => Math.max(w, row.length), 0) }));
   /** Where each sheet's cells start among the keys that name a cell in any sheet. */
@@ -704,6 +718,7 @@ function evaluatePass(pages: readonly NamedGrid[], targets: number[], cyclic: Se
     const { rows, cols } = shape[s]!;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) get(s, c, r);
   }
+  for (const { s, c, r } of cells) if (pages[s]) get(s, c, r);
   return out as Value[][][];
 }
 
