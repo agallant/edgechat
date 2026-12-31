@@ -102,7 +102,11 @@ on it runs on your own device, even offline. Your chats never leave it.
   goes: formulas move their references (`$` keeps one fixed) and two numbers continue as a
   series. The menu beside it sets how the picked cell shows a number (`1,234.56`, `12%`,
   `$1,234.56` and others) without changing the number; Fill ↓ copies it too. Formats are kept
-  beside the sheet's CSV, come along in backups, and go to and from Excel files. **Open a file** on the Artifacts screen
+  beside the sheet's CSV, come along in backups, and go to and from Excel files. **By example**
+  fills a column from a cell or two you typed in it: type `Lovelace` beside `Ada Lovelace` (or
+  `Lovelace, A.`, or `ada.lovelace@example.org`) and the column's empty cells are made the same
+  way from their rows. It takes whole cells, words and initials, in any case, plus fixed text;
+  a heading that fits no pattern is left out. **Open a file** on the Artifacts screen
   imports a CSV or Excel file as a new sheet; Export saves Excel (`.xlsx`, formulas kept), CSV of the values, a web page or PDF.
 - **Notebooks**: Python cells that run on the device ([Pyodide](https://pyodide.org), Python
   3.14 and its standard library, about 13 MB the first time). A cell that imports a package
