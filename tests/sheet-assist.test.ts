@@ -189,7 +189,7 @@ describe('review fixes for sheet help', () => {
     expect(evaluateCells(pages, 0, [{ c: 0, r: 0 }])).toEqual([8000]);
   });
 
-  it('still finds a cycle too long for one stretch of the stack', () => {
+  it('still finds a cycle hundreds of cells long', () => {
     const grid = Array.from({ length: 500 }, (_, r) => [r === 499 ? '=A1+1' : `=A${r + 2}+1`, `=A${r + 1}`]);
     const values = evaluateSheet([{ name: 'Sheet1', grid }], 0);
     expect(values.every((row) => row[0] instanceof CellError && row[0].code === '#CYCLE!')).toBe(true);

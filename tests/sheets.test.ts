@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CellError, display, evaluateGrid, evaluateSheet, formatNumber, literal, parseFormula, references } from '../src/sheets/formula';
+import { CellError, display, evaluateCells, evaluateGrid, evaluateSheet, formatNumber, literal, parseFormula, references } from '../src/sheets/formula';
 import { colName, detectSeparator, padGrid, parseCsv, parseRef, readCsv, shiftFormula, toCsv, trimGrid, type Grid } from '../src/sheets/grid';
 
 /** Values of one formula column, given rows above it. */
@@ -285,12 +285,41 @@ describe('formulas, at the edges', () => {
     expect(v('D1')).toBe('5');
   });
 
-  it('shows #CYCLE! in every cell of a cycle longer than one stretch of evaluation, even inside IFERROR', () => {
+  it('shows #CYCLE! in every cell of a cycle hundreds of cells long, even inside IFERROR', () => {
     // 400 cells down column A, each reading the next, the last reading A1; B1 reads the ring from outside.
     const grid = Array.from({ length: 400 }, (_, r) => [`=IFERROR(A${r === 399 ? 1 : r + 2},0)+1`, r === 0 ? '=IFERROR(A1,5)' : '']);
     const values = evaluateSheet([{ name: 'Sheet1', grid }], 0);
     expect(values.filter((row) => !(row[0] instanceof CellError && row[0].code === '#CYCLE!'))).toEqual([]);
     expect(values[0]![1]).toBe(5);
+  });
+
+  it('shows #CYCLE! in every cell of overlapping cycles, however deep, even inside IFERROR', () => {
+    const grid = Array.from({ length: 202 }, (_, r) => [
+      r === 0 ? '=IFERROR(A2,0)+1' : r < 199 ? `=A${r + 2}+1` : r === 199 ? '=SUM(A201,A202)' : r === 200 ? '=A200+1' : '=IFERROR(A1,0)+1',
+    ]);
+    const pages = [{ name: 'Sheet1', grid }];
+    const values = evaluateSheet(pages, 0);
+    expect(values.filter((row) => !(row[0] instanceof CellError && row[0].code === '#CYCLE!'))).toEqual([]);
+    expect(evaluateCells(pages, 0, [{ c: 0, r: 201 }])).toEqual([values[201]![0]]);
+  });
+
+  it('counts a formula that can read itself as a cycle, whichever way its IF goes, as Excel does', () => {
+    const v = calc({ A1: '=IF(TRUE,1,A1)', B1: '=IF(FALSE,B1,2)', C1: '=IF(TRUE,1,D1)', D1: '=C1' });
+    expect(['A1', 'B1', 'C1', 'D1'].map(v)).toEqual(['#CYCLE!', '#CYCLE!', '#CYCLE!', '#CYCLE!']);
+  });
+
+  it('works out a big range read alongside many deep chains once, not once per chain', () => {
+    // 200 chains 250 deep on S (four to a column), all read by S!AZ1 with a 104,000-cell sum on Data.
+    const data = Array.from({ length: 2000 }, () => Array<string>(52).fill('1'));
+    const L = (c: number) => (c < 26 ? '' : 'A') + String.fromCharCode(65 + (c % 26));
+    const s = Array.from({ length: 1000 }, (_, r) => Array.from({ length: 52 }, (_, c) => (c >= 50 ? '' : r % 250 === 249 ? '1' : `=${L(c)}${r + 2}+1`)));
+    const roots: string[] = [];
+    for (let c = 0; c < 50; c++) for (let k = 0; k < 4; k++) roots.push(`${L(c)}${k * 250 + 1}`);
+    s[0]![51] = `=SUM(Data!A1:AZ2000)+${roots.join('+')}`;
+    const pages = [{ name: 'S', grid: s }, { name: 'Data', grid: data }];
+    const started = performance.now();
+    expect(evaluateCells(pages, 0, [{ c: 51, r: 0 }])).toEqual([104000 + 200 * 250]);
+    expect(performance.now() - started).toBeLessThan(700);
   });
 
   it('finds a long cycle in one go round, whatever its length', () => {
