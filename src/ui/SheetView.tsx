@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
 import { fitName, freshName, MAX_SHEETS, nameProblem, pagesOf, storedOf, type Page, type SheetPage } from '../sheets/book';
+import { fillByExample } from '../sheets/example';
 import { acceptFunction, fillDown, suggestFunctions } from '../sheets/fill';
 import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
 import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
@@ -160,6 +161,17 @@ export function SheetView({ id }: { id: string }) {
       }
       update(next);
     } else setMessage(raw.trim() ? 'Nothing to fill: the cell below isn’t empty.' : 'Pick a cell with something in it to fill down from.');
+  };
+  /** Fill the picked column's empty cells the way its typed ones were made from their rows. */
+  const fillExample = () => {
+    const { grid: next, count, examples } = fillByExample(grid, at.c);
+    if (count) {
+      update(next);
+      setMessage(`Filled ${count} ${count === 1 ? 'cell' : 'cells'} from ${examples} ${examples === 1 ? 'example' : 'examples'}.`);
+    } else
+      setMessage(
+        'Nothing to fill by example. Type what you want in a cell or two of this column, made from the other cells of their rows (a first name from a full name), and leave the cells to fill empty.',
+      );
   };
   const functions = draft === null ? [] : suggestFunctions(draft);
   const pickFunction = (name: string) => {
@@ -333,6 +345,9 @@ export function SheetView({ id }: { id: string }) {
         >
           Fill ↓
         </button>
+        <button type="button" class="sheet-fill" aria-label={`Fill column ${refName(at.c, at.r).replace(/\d+$/, '')} by example`} title="Fill by example" onClick={fillExample}>
+          By example
+        </button>
         <label class="sr-only" for="sheet-format">
           Number format for {pickedRef}
         </label>
@@ -495,7 +510,8 @@ export function SheetView({ id }: { id: string }) {
         <p class="hint sheet-help">
           Formulas start with <code>=</code>: <code>=SUM(A1:A9)</code>, <code>=AVERAGE(B2:B5)</code>, <code>=IF(C2&gt;100,"high","ok")</code>,{' '}
           <code>=A2&amp;" "&amp;B2</code>. Also MIN, MAX, COUNT, COUNTIF, SUMIF, ROUND, VLOOKUP, IFERROR and more. Start with <code>'</code> to keep
-          text as written (<code>'00123</code>). Tap the shown sheet’s tab to rename or delete it, and <strong>+</strong> to add a sheet. Up to {MAX_ROWS} rows and {MAX_COLS} columns.
+          text as written (<code>'00123</code>). <strong>By example</strong> fills a column from a cell or two typed in it (a last name beside a full
+          name). Tap the shown sheet’s tab to rename or delete it, and <strong>+</strong> to add a sheet. Up to {MAX_ROWS} rows and {MAX_COLS} columns.
         </p>
       </div>
     </div>

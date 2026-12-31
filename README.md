@@ -102,7 +102,11 @@ on it runs on your own device, even offline. Your chats never leave it.
   goes: formulas move their references (`$` keeps one fixed) and two numbers continue as a
   series. The menu beside it sets how the picked cell shows a number (`1,234.56`, `12%`,
   `$1,234.56` and others) without changing the number; Fill ↓ copies it too. Formats are kept
-  beside the sheet's CSV, come along in backups, and go to and from Excel files. **Open a file** on the Artifacts screen
+  beside the sheet's CSV, come along in backups, and go to and from Excel files. **By example**
+  fills a column from a cell or two you typed in it: type `Lovelace` beside `Ada Lovelace` (or
+  `Lovelace, A.`, or `ada.lovelace@example.org`) and the column's empty cells are made the same
+  way from their rows. It takes whole cells, words and initials, in any case, plus fixed text;
+  a heading that fits no pattern is left out. **Open a file** on the Artifacts screen
   imports a CSV or Excel file as a new sheet, every sheet of a workbook included; Export saves Excel (`.xlsx`, formulas kept, every sheet), CSV of the shown sheet's values, a web page or PDF.
   A file can hold up to 20 sheets: **+** beside the tabs adds one, and tapping the shown sheet's
   tab renames or deletes it. For now a formula reads cells of its own sheet only.
@@ -126,7 +130,10 @@ on it runs on your own device, even offline. Your chats never leave it.
   **Open a file** imports a marimo `.py` or a Jupyter `.ipynb` as a new notebook.
   With a model of 1B parameters or more loaded, **Write** on a cell turns a comment such as
   `# squares of 1..n` into code. It's a preview you accept, checked with Python's own parser
-  when Python is running, and it never redefines a name another cell owns. Nothing runs until
+  when Python is running, and it never redefines a name another cell owns. With Python running,
+  it's also checked for names that don't exist, as a best effort: a name it reads must be
+  Python's own or appear in another cell (even only in a comment there), and after a
+  `from m import *` any name passes. Nothing runs until
   you run the cell. On a cell that failed, **Explain** asks the model why, in a few sentences
   (once the error is from the code the cell has now).
 - **Writing help**: with a model of 0.5B parameters or more loaded, **Suggest** in a document
