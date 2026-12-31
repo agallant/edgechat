@@ -7,7 +7,8 @@
 import type { ChatTurn } from '../llm/protocol';
 import { cleanExplanation } from '../notebook/assist';
 import { display, evaluateSheet, formulaParts, functionNames, literal, type NamedGrid, type Value } from './formula';
-import { colName, MAX_COLS, MAX_ROWS, refName, shiftFormula, trimGrid, type Grid } from './grid';
+import { fillDown } from './fill';
+import { colName, MAX_COLS, MAX_ROWS, refName, trimGrid, type Grid } from './grid';
 
 export interface SheetRequest {
   turns: ChatTurn[];
@@ -191,6 +192,11 @@ export function checkFormula(formula: string, ctx: SheetContext): FormulaCheck {
     if (sheet !== undefined && !names.has(sheet)) return { ok: false, reason: `this file has no sheet named ${cell.s}` };
     if ((sheet === undefined || sheet === here) && cell.c === ctx.c && cell.r === ctx.r) return { ok: false, reason: 'the formula reads its own cell' };
   }
+  for (const box of parts.ranges) {
+    const sheet = box.s?.toLocaleLowerCase();
+    const inside = box.c1 <= ctx.c && ctx.c <= box.c2 && box.r1 <= ctx.r && ctx.r <= box.r2;
+    if ((sheet === undefined || sheet === here) && inside) return { ok: false, reason: 'the formula reads its own cell' };
+  }
   return { ok: true, formula };
 }
 
@@ -202,28 +208,26 @@ export interface PreviewRow {
 }
 
 /**
- * What the formula works out in its cell and, as if filled down, in up to `more` rows below that
- * have something in them: so the person sees it on real rows before taking it.
+ * What the formula works out in its cell, and then in up to `more` of the cells below that Fill ↓
+ * would fill from there, as it would copy it: so the person sees it on real rows before taking
+ * it. The cell's own value is worked out with only that cell changed, as **Put it in** leaves
+ * the sheet; the rows below are worked out after Fill ↓, which changes them too.
  */
 export function previewFormula(formula: string, ctx: SheetContext, more = 2): PreviewRow[] {
   const page = ctx.pages[ctx.active];
   if (!page) return [];
-  const t = trimGrid(page.grid);
-  const targets: { r: number; formula: string }[] = [{ r: ctx.r, formula }];
-  for (let y = ctx.r + 1; y < t.length && targets.length <= more; y++) {
-    if (!(t[y] ?? []).some((v) => v.trim())) continue;
-    // A row whose cell already has something isn't one the formula would fill.
-    if ((t[y]?.[ctx.c] ?? '').trim()) break;
-    targets.push({ r: y, formula: shiftFormula(formula, 0, y - ctx.r) });
-  }
   const grid = page.grid.map((row) => [...row]);
-  for (const { r, formula: f } of targets) {
-    while (grid.length <= r) grid.push([]);
-    const row = grid[r]!;
-    while (row.length <= ctx.c) row.push('');
-    row[ctx.c] = f;
+  while (grid.length <= ctx.r) grid.push([]);
+  const row = grid[ctx.r]!;
+  while (row.length <= ctx.c) row.push('');
+  row[ctx.c] = formula;
+  const on = (g: Grid) => evaluateSheet(ctx.pages.map((p, i) => (i === ctx.active ? { ...p, grid: g } : p)), ctx.active);
+  const out: PreviewRow[] = [{ cell: refName(ctx.c, ctx.r), formula, value: on(grid)[ctx.r]?.[ctx.c] ?? null }];
+  const filled = fillDown(grid, ctx.c, ctx.r);
+  if (!filled.count || more < 1) return out;
+  const values = on(filled.grid);
+  for (let y = ctx.r + 1; y <= ctx.r + Math.min(filled.count, more); y++) {
+    out.push({ cell: refName(ctx.c, y), formula: filled.grid[y]?.[ctx.c] ?? '', value: values[y]?.[ctx.c] ?? null });
   }
-  const pages = ctx.pages.map((p, i) => (i === ctx.active ? { ...p, grid } : p));
-  const values = evaluateSheet(pages, ctx.active);
-  return targets.map(({ r, formula: f }) => ({ cell: refName(ctx.c, r), formula: f, value: values[r]?.[ctx.c] ?? null }));
+  return out;
 }

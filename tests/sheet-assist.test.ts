@@ -102,7 +102,9 @@ describe('checking a written formula', () => {
         { c: 1, r: 3 },
         { c: 0, r: 0, s: 'Other' },
       ],
+      ranges: [{ c1: 1, r1: 1, c2: 1, r2: 3 }],
     });
+    expect(formulaParts('=SUM(C10:A1)')?.ranges).toEqual([{ c1: 0, r1: 0, c2: 2, r2: 9 }]);
     expect(formulaParts('=SUM(')).toBeNull();
   });
 });
@@ -120,6 +122,33 @@ describe('previewing a formula on the sheet', () => {
     const grid = sales.map((row, r) => (r === 2 ? [...row.slice(0, 3), 'kept'] : row));
     const pages = [{ name: 'Sheet1', grid }, { name: 'Rates', grid: [['2']] }];
     expect(previewFormula('=B2*Rates!$A$1', ctx({ pages })).map((p) => [p.cell, p.value])).toEqual([['D2', 5]]);
+  });
+});
+
+describe('review fixes for sheet help', () => {
+  const at = (c: number, r: number, pages = [{ name: 'Sheet1', grid: sales }, { name: 'Other', grid: [['1']] }]) => ctx({ pages, c, r });
+
+  it('turns down a range that holds the cell itself, whichever way round it is written', () => {
+    expect(checkFormula('=SUM(A1:C10)', at(1, 4))).toEqual({ ok: false, reason: 'the formula reads its own cell' });
+    expect(checkFormula('=SUM(C10:A1)', at(1, 4))).toEqual({ ok: false, reason: 'the formula reads its own cell' });
+    expect(checkFormula('=SUM(sheet1!A1:C10)', at(1, 4)).ok).toBe(false);
+    expect(checkFormula('=SUM(A1:A10)', at(1, 4)).ok).toBe(true);
+    expect(checkFormula('=SUM(Other!A1:C10)', at(1, 4)).ok).toBe(true);
+  });
+
+  it('previews the rows below as Fill ↓ fills them, blank rows included', () => {
+    const grid = [['', '10'], ['', ''], ['', ''], ['x', '']];
+    const rows = previewFormula('=B1+1', ctx({ pages: [{ name: 'Sheet1', grid }], c: 1, r: 1 }));
+    expect(rows.map((p) => [p.cell, p.formula, p.value])).toEqual([
+      ['B2', '=B1+1', 11],
+      ['B3', '=B2+1', 12],
+      ['B4', '=B3+1', 13],
+    ]);
+  });
+
+  it('works out the cell itself as Put it in leaves the sheet, without the filled rows', () => {
+    const rows = previewFormula('=SUM(D3:D4)+1', ctx());
+    expect(rows[0]).toEqual({ cell: 'D2', formula: '=SUM(D3:D4)+1', value: 1 });
   });
 });
 

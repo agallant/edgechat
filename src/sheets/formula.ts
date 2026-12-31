@@ -824,7 +824,11 @@ export function functionNames(): string[] {
  * The functions a formula calls (capitals, as written, unknown ones too), and the cells it reads
  * as {c, r, s}; null when it doesn't parse.
  */
-export function formulaParts(src: string): { functions: string[]; cells: { c: number; r: number; s?: string }[] } | null {
+export function formulaParts(src: string): {
+  functions: string[];
+  cells: { c: number; r: number; s?: string }[];
+  ranges: { c1: number; r1: number; c2: number; r2: number; s?: string }[];
+} | null {
   let tree: Node;
   try {
     tree = parseFormula(src.replace(/^=/, ''));
@@ -833,12 +837,15 @@ export function formulaParts(src: string): { functions: string[]; cells: { c: nu
   }
   const functions: string[] = [];
   const cells: { c: number; r: number; s?: string }[] = [];
+  const ranges: { c1: number; r1: number; c2: number; r2: number; s?: string }[] = [];
   const at = (c: number, r: number, s: string | undefined) => cells.push(s === undefined ? { c, r } : { c, r, s });
   const walk = (n: Node) => {
     if (n.t === 'ref') at(n.c, n.r, n.s);
     else if (n.t === 'range') {
       at(n.c1, n.r1, n.s);
       at(n.c2, n.r2, n.s);
+      const box = { c1: Math.min(n.c1, n.c2), r1: Math.min(n.r1, n.r2), c2: Math.max(n.c1, n.c2), r2: Math.max(n.r1, n.r2) };
+      ranges.push(n.s === undefined ? box : { ...box, s: n.s });
     } else if (n.t === 'neg' || n.t === 'pct') walk(n.x);
     else if (n.t === 'bin') {
       walk(n.a);
@@ -849,7 +856,7 @@ export function formulaParts(src: string): { functions: string[]; cells: { c: nu
     }
   };
   walk(tree);
-  return { functions, cells };
+  return { functions, cells, ranges };
 }
 
 /** Cells a formula reads, as names ("A1", "B2:B9", "Costs!B2"), for showing what a cell depends on. */

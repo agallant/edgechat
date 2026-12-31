@@ -25,14 +25,17 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
   const [help, setHelp] = useState<Help | null>(null);
   const [ask, setAsk] = useState('');
   const seq = useRef(0);
-  const { c, r, active } = context();
+  const { c, r, active, pages } = context();
   const here = refName(c, r);
+  // The sheet by name too, not only its place: deleting a sheet puts another one at the same
+  // index, and names are unique within a file.
+  const sheet = pages[active]?.name ?? '';
   // A different cell or sheet: what was shown was for the other one.
   useEffect(() => {
     seq.current++;
     cancelSheetHelp();
     setHelp((h) => (h?.kind === 'asking' ? h : null));
-  }, [c, r, active]);
+  }, [c, r, active, sheet]);
   useEffect(() => () => cancelSheetHelp(), []);
 
   const ready = engine.value.kind === 'ready' && paramsB(loadedModel.value?.params) >= SHEET_MIN_PARAMS;
@@ -77,7 +80,7 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
   };
 
   return (
-    <div class="sheet-help">
+    <div class="sheet-assist">
       {(help === null || help.kind === 'note') && (
         <div class="row">
           {isFormula && (
@@ -93,15 +96,15 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
       )}
       {help?.kind === 'asking' && (
         <form
-          class="sheet-help-ask"
+          class="sheet-assist-ask"
           onSubmit={(e) => {
             e.preventDefault();
             if (canAsk(ask)) write(ask.trim());
           }}
         >
-          <label for="sheet-help-ask">What should {here} work out?</label>
+          <label for="sheet-assist-ask">What should {here} work out?</label>
           <input
-            id="sheet-help-ask"
+            id="sheet-assist-ask"
             type="text"
             autocomplete="off"
             enterkeyhint="go"
@@ -150,7 +153,7 @@ export function SheetHelp({ context, raw, onAccept }: { context: () => SheetCont
           <p class="write-help-text">
             <code>{help.formula}</code>
           </p>
-          <table class="sheet-help-rows">
+          <table class="sheet-assist-rows">
             <tbody>
               {help.rows.map((p) => (
                 <tr key={p.cell}>

@@ -111,7 +111,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   A file can hold up to 20 sheets: **+** beside the tabs adds one, and tapping the shown sheet's
   tab renames or deletes it. A formula can read another sheet by name: `=Costs!B2`,
   `=SUM('My sheet'!A1:A9)`; renaming a sheet updates the formulas that read it.
-  With a model loaded, **Explain** says in a few sentences what the picked cell's formula works
+  With a model of 1B parameters or more loaded (smaller ones write formulas too unreliably, so
+  the buttons don't appear), **Explain** says in a few sentences what the picked cell's formula works
   out, and **Write a formula** turns a description ("price times quantity") into one. The formula
   is checked first (it must parse, use only functions the sheet has and read cells that exist),
   then shown with what it works out in its cell and in the rows below, as Fill ↓ would copy it,
