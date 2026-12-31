@@ -188,6 +188,13 @@ describe('export helpers', () => {
     expect(fileName('Café résumé', 'html')).toBe('cafe-resume.html');
     expect(fileName('../../etc/passwd', 'md')).toBe('etc-passwd.md');
     expect(fileName('???', 'md')).toBe('document.md');
+    // A sheet's name is kept whole after a long title, which is cut instead.
+    const long = 'A very long spreadsheet title that goes on and on past sixty letters';
+    expect(fileName(long, 'csv', 'Plan')).not.toBe(fileName(long, 'csv', 'Costs'));
+    expect(fileName(long, 'csv', 'Costs')).toMatch(/^a-very-long-.*-costs\.csv$/);
+    expect(fileName(long, 'csv', 'Costs').length).toBeLessThanOrEqual(64);
+    expect(fileName('Budget', 'csv', 'Q1 costs')).toBe('budget-q1-costs.csv');
+    expect(fileName('???', 'csv', '!!!')).toBe('document.csv');
     expect(fileName('a'.repeat(200), 'md')).toBe(`${'a'.repeat(60)}.md`);
   });
 

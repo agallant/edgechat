@@ -1,5 +1,4 @@
 import { signal } from '@preact/signals';
-import type { Formats } from '../sheets/numfmt';
 import {
   deleteArtifact,
   getArtifact,
@@ -44,9 +43,18 @@ function put(a: Artifact): void {
   artifacts.value = [a, ...artifacts.value.filter((x) => x.id !== a.id)].sort((x, y) => y.updatedAt - x.updatedAt);
 }
 
-export async function createDoc(title?: string, content?: string, kind: ArtifactKind = 'doc', formats?: Formats): Promise<Artifact> {
+/** What a sheet file keeps besides its first sheet's CSV. */
+export type SheetExtras = Partial<Pick<Artifact, 'formats' | 'sheetName' | 'moreSheets'>>;
+
+export async function createDoc(title?: string, content?: string, kind: ArtifactKind = 'doc', sheet?: SheetExtras): Promise<Artifact> {
   const doc = newDoc(title, content, Date.now(), kind);
-  const r = await saveArtifact(kind === 'sheet' && formats ? { ...doc, formats } : doc);
+  const extras: SheetExtras = {};
+  if (kind === 'sheet' && sheet) {
+    if (sheet.formats) extras.formats = sheet.formats;
+    if (sheet.sheetName) extras.sheetName = sheet.sheetName;
+    if (sheet.moreSheets?.length) extras.moreSheets = sheet.moreSheets;
+  }
+  const r = await saveArtifact({ ...doc, ...extras });
   if (r.kind !== 'saved') throw new Error('Could not create the document.');
   put(r.artifact);
   announce();
@@ -64,7 +72,7 @@ export async function save(a: Artifact): Promise<SaveResult> {
 export async function duplicate(id: string): Promise<Artifact | null> {
   const a = await getArtifact(id);
   if (!a) return null;
-  return createDoc(`${a.title} (copy)`, a.content, a.kind, a.formats);
+  return createDoc(`${a.title} (copy)`, a.content, a.kind, a);
 }
 
 export async function remove(id: string): Promise<void> {

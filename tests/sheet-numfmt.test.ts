@@ -68,11 +68,11 @@ describe('sheet number formats', () => {
   });
 
   it('stays with a sheet that is duplicated, and is never given to a document', async () => {
-    const sheet = await createDoc('Budget', 'a,1', 'sheet', { B1: '0%' });
+    const sheet = await createDoc('Budget', 'a,1', 'sheet', { formats: { B1: '0%' } });
     expect((await getArtifact(sheet.id))?.formats).toEqual({ B1: '0%' });
     const copy = await duplicate(sheet.id);
     expect((await getArtifact(copy!.id))?.formats).toEqual({ B1: '0%' });
-    const doc = await createDoc('Notes', 'x', 'doc', { B1: '0%' });
+    const doc = await createDoc('Notes', 'x', 'doc', { formats: { B1: '0%' } });
     expect((await getArtifact(doc.id))?.formats).toBeUndefined();
   });
 });

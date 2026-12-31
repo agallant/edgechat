@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../artifacts/export';
+import { fitName, freshName, MAX_SHEETS, nameProblem, namesInExport, pagesOf, storedOf, type Page, type SheetPage, type SheetsLeft } from '../sheets/book';
 import { fillByExample } from '../sheets/example';
 import { acceptFunction, fillDown, suggestFunctions } from '../sheets/fill';
 import { CellError, display, evaluateGrid, type Value } from '../sheets/formula';
-import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, parseCsv, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
+import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
 import { FORMAT_CHOICES, formatNumberAs, withFormat, withFormats, type Formats } from '../sheets/numfmt';
-import { fromXlsx, toXlsx, valuesGrid } from '../sheets/xlsx';
+import { fromXlsxBook, toXlsxBook, valuesGrid } from '../sheets/xlsx';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
@@ -47,11 +48,18 @@ export function SheetView({ id }: { id: string }) {
   const original = useRef<string | null>(null);
   /** Set while Enter, Tab or Escape ends an edit, so the bar losing focus doesn't save it a second time. */
   const ending = useRef(false);
+  /** Every sheet of the file. The one shown is also in `grid` and `formats`, which are its latest. */
+  const pages = useRef<Page[]>([]);
+  const [active, setActive] = useState(0);
+  /** The shown sheet's name while it's being renamed, or null. */
+  const [naming, setNaming] = useState<string | null>(null);
 
   useEffect(() => {
     if (doc && !grid) {
-      setGrid(sized(parseCsv(doc.content)));
-      setFormats(doc.formats);
+      pages.current = pagesOf(doc);
+      setActive(0);
+      setGrid(sized(pages.current[0]!.grid));
+      setFormats(pages.current[0]!.formats);
     }
   }, [doc?.id]);
 
@@ -86,10 +94,17 @@ export function SheetView({ id }: { id: string }) {
   const cols = grid[0]!.length;
   const raw = grid[at.r]?.[at.c] ?? '';
 
+  /** Keep a change to the shown sheet, and save the file. */
+  const keep = (patch: Partial<Page>) => {
+    const page = pages.current[active];
+    if (!page) return;
+    pages.current = pages.current.map((p, i) => (i === active ? { ...p, ...patch } : p));
+    change(storedOf(pages.current));
+  };
   const update = (next: Grid) => {
     const g = sized(next);
     setGrid(g);
-    change({ content: toCsv(g) });
+    keep({ grid: g });
   };
   const setCell = (c: number, r: number, text: string) => {
     if ((grid[r]?.[c] ?? '') === text) return;
@@ -130,7 +145,7 @@ export function SheetView({ id }: { id: string }) {
   const setFormat = (code: string) => {
     const next = withFormat(formats, pickedRef, code);
     setFormats(next);
-    change({ formats: next });
+    keep({ formats: next });
   };
   /** Fill the empty cells below the picked one: formulas moved, number series continued, the number format copied. */
   const fill = () => {
@@ -142,7 +157,7 @@ export function SheetView({ id }: { id: string }) {
       if (code || refs.some((ref) => formats?.[ref])) {
         const f = withFormats(formats, refs, code);
         setFormats(f);
-        change({ formats: f });
+        keep({ formats: f });
       }
       update(next);
     } else setMessage(raw.trim() ? 'Nothing to fill: the cell below isn’t empty.' : 'Pick a cell with something in it to fill down from.');
@@ -172,10 +187,51 @@ export function SheetView({ id }: { id: string }) {
     }
   };
 
+  /** Show sheet `i`, keeping what's typed in the bar on the sheet that was shown. */
+  const show = (i: number) => {
+    if (typed.current !== null) endEdit(true);
+    const page = pages.current[i];
+    if (!page) return;
+    setNaming(null);
+    setActive(i);
+    setGrid(sized(page.grid));
+    setFormats(page.formats);
+    setAt({ c: 0, r: 0 });
+  };
+  const addSheet = () => {
+    if (pages.current.length >= MAX_SHEETS) return setMessage(`A file holds up to ${MAX_SHEETS} sheets.`);
+    if (typed.current !== null) endEdit(true);
+    const page: Page = { name: freshName(pages.current.map((p) => p.name)), grid: [] };
+    pages.current = [...pages.current, page];
+    change(storedOf(pages.current));
+    show(pages.current.length - 1);
+  };
+  const renameSheet = (name: string) => {
+    const problem = nameProblem(name, pages.current.filter((_, i) => i !== active).map((p) => p.name));
+    if (problem) return setMessage(problem);
+    setNaming(null);
+    if (name.trim() !== pages.current[active]?.name) keep({ name: name.trim() });
+  };
+  const deleteSheet = () => {
+    const page = pages.current[active];
+    if (!page || pages.current.length < 2) return;
+    if (trimGrid(grid).length && !confirm(`Delete the sheet “${page.name}” and what’s in it?`)) return;
+    pages.current = pages.current.filter((_, i) => i !== active);
+    change(storedOf(pages.current));
+    const next = Math.max(0, active - 1);
+    // Shown straight from the list: `active` still names the deleted sheet in this render.
+    setNaming(null);
+    setActive(next);
+    setGrid(sized(pages.current[next]!.grid));
+    setFormats(pages.current[next]!.formats);
+    setAt({ c: 0, r: 0 });
+  };
+
   const exportAs = (kind: 'xlsx' | 'csv' | 'html' | 'pdf') => {
     const a = latest.current ?? doc;
+    const book = pages.current.map((p, i) => (i === active ? { ...p, grid, formats } : p));
     if (kind === 'xlsx') {
-      const bytes = toXlsx(grid, a.title, formats);
+      const bytes = toXlsxBook(book);
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const link = document.createElement('a');
       link.href = url;
@@ -186,8 +242,9 @@ export function SheetView({ id }: { id: string }) {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       return;
     }
-    if (kind === 'csv') return downloadText(fileName(a.title, 'csv'), toCsv(valuesGrid(grid)), 'text/csv;charset=utf-8');
-    const body = tableHtml(a.title, grid, formats);
+    // A CSV holds one sheet: the one shown, named in the file's name when there are others.
+    if (kind === 'csv') return downloadText(fileName(a.title, 'csv', book.length > 1 ? book[active]!.name : undefined), toCsv(valuesGrid(grid)), 'text/csv;charset=utf-8');
+    const body = tableHtml(a.title, book);
     if (kind === 'html') return downloadText(fileName(a.title, 'html'), htmlPage(a.title, body), 'text/html;charset=utf-8');
     printHtml(a.title, body);
   };
@@ -327,6 +384,60 @@ export function SheetView({ id }: { id: string }) {
           {raw.startsWith('=') && draft === null ? `= ${shown(v, formats?.[pickedRef])}` : ' '}
         </p>
       )}
+      <div class="sheet-tabs" role="group" aria-label="Sheets">
+        {pages.current.map((p, i) =>
+          i === active && naming !== null ? (
+            <form
+              key={i}
+              class="sheet-rename"
+              onSubmit={(e) => {
+                e.preventDefault();
+                renameSheet(naming);
+              }}
+            >
+              <label class="sr-only" for="sheet-name">
+                Name of this sheet
+              </label>
+              <input
+                id="sheet-name"
+                class="sheet-name"
+                value={naming}
+                maxLength={31}
+                autoFocus
+                onInput={(e) => setNaming(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setNaming(null);
+                  }
+                }}
+              />
+              <button type="submit" class="sheet-tab">
+                Done
+              </button>
+              {pages.current.length > 1 && (
+                <button type="button" class="sheet-tab" onClick={deleteSheet}>
+                  Delete sheet
+                </button>
+              )}
+            </form>
+          ) : (
+            <button
+              type="button"
+              key={i}
+              class="sheet-tab"
+              aria-pressed={i === active}
+              title={i === active ? 'Rename or delete this sheet' : undefined}
+              onClick={() => (i === active ? setNaming(p.name) : show(i))}
+            >
+              {p.name}
+            </button>
+          ),
+        )}
+        <button type="button" class="sheet-tab sheet-add" aria-label="Add a sheet" title="Add a sheet" onClick={addSheet}>
+          +
+        </button>
+      </div>
       <div class="page-body sheet-body">
         <div class="sheet-scroll">
           <table
@@ -400,36 +511,46 @@ export function SheetView({ id }: { id: string }) {
           Formulas start with <code>=</code>: <code>=SUM(A1:A9)</code>, <code>=AVERAGE(B2:B5)</code>, <code>=IF(C2&gt;100,"high","ok")</code>,{' '}
           <code>=A2&amp;" "&amp;B2</code>. Also MIN, MAX, COUNT, COUNTIF, SUMIF, ROUND, VLOOKUP, IFERROR and more. Start with <code>'</code> to keep
           text as written (<code>'00123</code>). <strong>By example</strong> fills a column from a cell or two typed in it (a last name beside a full
-          name). Up to {MAX_ROWS} rows and {MAX_COLS} columns.
+          name). Tap the shown sheet’s tab to rename or delete it, and <strong>+</strong> to add a sheet. Up to {MAX_ROWS} rows and {MAX_COLS} columns.
         </p>
       </div>
     </div>
   );
 }
 
-/** The sheet's values as an HTML table, for the web page and print exports. */
-function tableHtml(title: string, grid: Grid, formats?: Formats): string {
-  const g = trimGrid(grid);
-  const values = evaluateGrid(g);
-  const rows = values
-    .map(
-      (row, r) =>
-        `<tr>${row.map((v, c) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(shown(v, formats?.[refName(c, r)]))}</td>`).join('')}</tr>`,
-    )
-    .join('\n');
-  return `<h1>${escapeHtml(title)}</h1>\n<table>\n${rows}\n</table>`;
+/** The sheets' values as HTML tables, for the web page and print exports; each named when there are several. */
+function tableHtml(title: string, book: Page[]): string {
+  const named = namesInExport(book);
+  const tables = book.map(({ name, grid, formats }) => {
+    const values = evaluateGrid(trimGrid(grid));
+    const rows = values
+      .map(
+        (row, r) =>
+          `<tr>${row.map((v, c) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(shown(v, formats?.[refName(c, r)]))}</td>`).join('')}</tr>`,
+      )
+      .join('\n');
+    return `${named ? `<h2>${escapeHtml(name)}</h2>\n` : ''}<table>\n${rows}\n</table>`;
+  });
+  return `<h1>${escapeHtml(title)}</h1>\n${tables.join('\n')}`;
 }
 
 /** Larger files than this aren't read at all: far more than a sheet of the size kept could come from. */
 export const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
 
 /** A new sheet's contents from a CSV or Excel file picked on the device. */
-export async function sheetFromFile(file: File): Promise<{ title: string; content: string; cut: boolean; formats?: Formats }> {
+export async function sheetFromFile(
+  file: File,
+): Promise<{ title: string; content: string; cut: boolean; left?: SheetsLeft; formats?: Formats; sheetName?: string; moreSheets?: SheetPage[] }> {
   const base = file.name.replace(/\.[^.]+$/, '') || 'Imported sheet';
   if (file.size > MAX_IMPORT_BYTES) throw new Error(`That file is too large to open here (over ${MAX_IMPORT_BYTES / 1024 / 1024} MB).`);
   if (/\.xlsx$/i.test(file.name)) {
-    const { grid, cut, formats } = await fromXlsx(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS });
-    return { title: base, content: toCsv(grid), cut, formats };
+    const { sheets, cut, more, unread } = await fromXlsxBook(new Uint8Array(await file.arrayBuffer()), { rows: MAX_ROWS, cols: MAX_COLS }, MAX_SHEETS);
+    // Names fit to keep, in order: each made unique among those before it.
+    const named: Page[] = [];
+    for (const s of sheets) named.push({ ...s, name: fitName(s.name, named.map((p) => p.name)) });
+    const { content, formats, sheetName, moreSheets } = storedOf(named);
+    const left: SheetsLeft | undefined = more || unread ? { beyond: more, unread } : undefined;
+    return { title: base, content, cut, ...(left && { left }), ...(formats && { formats }), ...(sheetName && { sheetName }), ...(moreSheets && { moreSheets }) };
   }
   if (/\.(?:csv|tsv|txt)$/i.test(file.name) || file.type.startsWith('text/')) {
     const text = await file.text();

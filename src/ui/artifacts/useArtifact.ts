@@ -11,7 +11,10 @@ export const notice = signal<string | null>(null);
  * Edits made while a save turned into a conflict copy: the copy's view picks them up, so
  * nothing typed in the meantime is lost.
  */
-let carried: { id: string; patch: Partial<Pick<Artifact, 'title' | 'content' | 'formats'>> } | null = null;
+/** What an editor changes in an artifact. */
+type Editable = 'title' | 'content' | 'formats' | 'sheetName' | 'moreSheets';
+
+let carried: { id: string; patch: Partial<Pick<Artifact, Editable>> } | null = null;
 
 const SAVE_DELAY = 600;
 
@@ -103,7 +106,7 @@ export function useArtifact(id: string) {
           // Edits made while this save ran go to the copy too.
           const now = latest.current;
           if (dirty.current && now) {
-            const patch: Partial<Pick<Artifact, 'title' | 'content' | 'formats'>> = { content: now.content, formats: now.formats };
+            const patch: Partial<Pick<Artifact, Editable>> = { content: now.content, formats: now.formats, sheetName: now.sheetName, moreSheets: now.moreSheets };
             if (now.title !== a.title) patch.title = now.title;
             carried = { id: r.copy.id, patch };
           }
@@ -131,7 +134,7 @@ export function useArtifact(id: string) {
   };
   flushRef.current = flush;
 
-  const change = (patch: Partial<Pick<Artifact, 'title' | 'content' | 'formats'>>) => {
+  const change = (patch: Partial<Pick<Artifact, Editable>>) => {
     if (!latest.current) return;
     latest.current = { ...latest.current, ...patch };
     // A new title changes what an outline was written for, so it counts too.

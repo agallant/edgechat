@@ -7,6 +7,7 @@ import { parseNotebook } from '../notebook/format';
 import { DocView } from './DocView';
 import { DocIcon, NotebookIcon, PlusIcon, SheetIcon, SlidesIcon, UploadIcon } from './icons';
 import { notebookFromFile, NotebookView } from './NotebookView';
+import { importNotice } from '../sheets/book';
 import { SheetView, sheetFromFile } from './SheetView';
 import { SlidesView } from './SlidesView';
 import { openArtifact, openArtifactId, stillHere } from './nav';
@@ -84,10 +85,11 @@ function ArtifactList() {
         if (here()) openArtifact(a.id);
         return;
       }
-      const { title, content, cut, formats } = await sheetFromFile(file);
-      const a = await createDoc(title, content, 'sheet', formats);
-      if (cut) importNote.value = `“${a.title}” was larger than a sheet here holds, so only its first part was imported.`;
-      if (here() && !cut) openArtifact(a.id);
+      const { title, content, cut, left, ...sheets } = await sheetFromFile(file);
+      const a = await createDoc(title, content, 'sheet', sheets);
+      const note = importNotice(a.title, cut, left);
+      if (note) importNote.value = note;
+      if (here() && !note) openArtifact(a.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That file couldn’t be read.');
     }

@@ -3,17 +3,26 @@
  * link and image addresses that page may keep. Pure, so they're tested without a browser.
  */
 
-/** "Q3 plan: draft 2" → "q3-plan-draft-2.md". Never empty, never a path. */
-export function fileName(title: string, ext: string): string {
-  const base = title
+/** Text as a file name's words: "Q3 plan: draft 2" → "q3-plan-draft-2", at most `max` characters. */
+function slug(text: string, max: number): string {
+  return text
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 60)
+    .slice(0, max)
     .replace(/-+$/, '');
-  return `${base || 'document'}.${ext}`;
+}
+
+/**
+ * "Q3 plan: draft 2" → "q3-plan-draft-2.md". Never empty, never a path. A `part` (a sheet's
+ * name) is added after the title and kept whole, up to 30 characters: the title is cut instead.
+ */
+export function fileName(title: string, ext: string, part?: string): string {
+  const tail = part === undefined ? '' : slug(part, 30);
+  const base = slug(title, tail ? 60 - tail.length - 1 : 60) || 'document';
+  return `${tail ? `${base}-${tail}` : base}.${ext}`;
 }
 
 export function escapeHtml(s: string): string {
