@@ -3,6 +3,7 @@
  * `formats`), so files from before there were tabs open unchanged; any others follow in
  * `moreSheets`, each with its name, CSV and formats. Pure, for the store, the screen and exports.
  */
+import { renameSheetRefs } from './formula';
 import { parseCsv, toCsv, type Grid } from './grid';
 
 /**
@@ -10,6 +11,12 @@ import { parseCsv, toCsv, type Grid } from './grid';
  * write the others out again. Grids are replaced, never changed in place, so this stays right.
  */
 const csvCache = new WeakMap<Grid, string>();
+/** A stored sheet's grid, with the text it was read from kept as its CSV until it changes. */
+function gridOf(content: string): Grid {
+  const grid = parseCsv(content);
+  csvCache.set(grid, content);
+  return grid;
+}
 function csvOf(grid: Grid): string {
   let csv = csvCache.get(grid);
   if (csv === undefined) {
@@ -112,11 +119,33 @@ export function namesInExport(pages: { name: string }[]): boolean {
   return pages.length > 1 || (pages[0] !== undefined && pages[0].name !== FIRST_SHEET);
 }
 
+/**
+ * The sheets with formulas that name a sheet in `renames` (old name, capitals aside → new name)
+ * pointed at its new name, as renaming a sheet in Excel does. Sheets with no such formula are kept
+ * as they were.
+ */
+export function renameRefs<P extends { grid: Grid }>(pages: P[], renames: Map<string, string>): P[] {
+  if (!renames.size) return pages;
+  const to = (name: string) => renames.get(name.toLocaleLowerCase());
+  return pages.map((p) => {
+    let changed = false;
+    const grid = p.grid.map((row) =>
+      row.map((raw) => {
+        if (!raw.startsWith('=') || !raw.includes('!')) return raw;
+        const next = renameSheetRefs(raw, to);
+        if (next !== raw) changed = true;
+        return next;
+      }),
+    );
+    return changed ? { ...p, grid } : p;
+  });
+}
+
 /** The sheets of a stored sheet file, the first always there. */
 export function pagesOf(a: StoredSheets): Page[] {
-  const first: Page = { name: a.sheetName || FIRST_SHEET, grid: parseCsv(a.content) };
+  const first: Page = { name: a.sheetName || FIRST_SHEET, grid: gridOf(a.content) };
   if (a.formats) first.formats = a.formats;
-  return [first, ...(a.moreSheets ?? []).map((p) => (p.formats ? { name: p.name, grid: parseCsv(p.content), formats: p.formats } : { name: p.name, grid: parseCsv(p.content) }))];
+  return [first, ...(a.moreSheets ?? []).map((p) => (p.formats ? { name: p.name, grid: gridOf(p.content), formats: p.formats } : { name: p.name, grid: gridOf(p.content) }))];
 }
 
 /** What to store for these sheets. Fields left undefined clear what was there. */

@@ -160,6 +160,17 @@ describe('review fixes for several sheets', () => {
     expect(storedOf([{ name: 'A', grid: [['y']] }, { ...big, grid: [['9', '2']] }]).moreSheets![0]!.content).toBe('9,2');
   });
 
+  it('writes no sheet out again after reopening a file and changing only formats', () => {
+    const pages = pagesOf({ content: 'a,b', moreSheets: [{ name: 'B', content: '1,2' }] });
+    // Changing the grids in place shows whether they're written out: the text kept from the
+    // stored file comes back instead, so nothing was serialized.
+    pages[0]!.grid[0]![0] = 'z';
+    pages[1]!.grid[0]![0] = '9';
+    const stored = storedOf(pages.map((p) => ({ ...p, formats: { A1: '0.00' } })));
+    expect(stored.content).toBe('a,b');
+    expect(stored.moreSheets![0]!.content).toBe('1,2');
+  });
+
   it('names a lone sheet in exports when it has a name of its own', () => {
     expect(namesInExport([{ name: 'Sheet1' }])).toBe(false);
     expect(namesInExport([{ name: 'Costs' }])).toBe(true);

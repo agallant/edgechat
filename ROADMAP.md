@@ -189,8 +189,9 @@ Steps, each one or more PRs:
    beside the CSV, read from and written to `.xlsx`). ~~Fill by example~~ (done: whole
    cells, words and initials, case changes and fixed text, learned from the column's typed cells).
    ~~Several sheets in a file~~ (done: tabs to add, rename and delete, up to 20, every sheet to
-   and from `.xlsx`, in backups too). Still to do: formulas that read another sheet (`Costs!B2`).
-   Model help comes last and is narrow: "explain this formula", and "write a formula
+   and from `.xlsx`, in backups too). ~~Formulas that read another sheet~~ (done: `Costs!B2`,
+   `'My sheet'!A1:B3`, kept up to date when a sheet is renamed, and in Excel files).
+   Still to do: model help, which comes last and is narrow: "explain this formula", and "write a formula
    from a description" shown with its result on sample rows.
 
 Collaboration here means the person working with the model. Several people editing together
