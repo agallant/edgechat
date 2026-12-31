@@ -246,12 +246,13 @@ export function fillByExample(grid: Grid, c: number): { grid: Grid; count: numbe
   // result would otherwise read as a formula or lose its own leading apostrophe.
   const marked = used.every(({ row }) => (row[c] ?? '').trim().startsWith("'"));
   // So does a number-like code that would read as a different number: leading zeros ("00123",
-  // "007.50"), an exponent ("12E5"), or more digits than a number holds. Other numbers, "1.50"
-  // included, stay numbers.
+  // "007.50"), an exponent ("12E5"), or more significant digits than a number holds (formatting
+  // zeros, as in "1.500000000000000", don't count). Other numbers, "1.50" included, stay numbers.
+  const significant = (v: string) => v.replace(/\D/g, '').replace(/^0+/, '').replace(/0+$/, '').length;
   const changes = (v: string) =>
     /^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(v) &&
     typeof literal(v) === 'number' &&
-    (/^[+-]?0\d/.test(v) || /[eE]/.test(v) || v.replace(/\D/g, '').length > 15);
+    (/^[+-]?0\d/.test(v) || /[eE]/.test(v) || significant(v) > 15);
   const asCell = (v: string) => (marked || v.startsWith('=') || v.startsWith("'") || changes(v) ? `'${v}` : v);
   const next = grid.map((row) => [...row]);
   let count = 0;
