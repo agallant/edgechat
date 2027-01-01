@@ -331,6 +331,17 @@ describe('opening a Word file', () => {
     expect(out).toBe('| Head |\n| --- |\n| 1 |\n');
   });
 
+  it('keeps table rows and cells inside content controls and custom XML', () => {
+    const tc = (t: string) => `<w:tc>${p(r(t))}</w:tc>`;
+    const sdt = (inner: string) => `<w:sdt><w:sdtPr/><w:sdtContent>${inner}</w:sdtContent></w:sdt>`;
+    const out = md(
+      `<w:tbl>${sdt(`<w:tr>${tc('A')}${tc('B')}${tc('C')}</w:tr>`)}` +
+        `<w:tr>${sdt(tc('1'))}<w:customXml w:element="x">${tc('2')}</w:customXml>${tc('3')}</w:tr>` +
+        `<w:customXml w:element="rows">${sdt(`<w:tr>${tc('4')}${tc('5')}${tc('6')}</w:tr>`)}</w:customXml></w:tbl>`,
+    );
+    expect(out).toBe('| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n');
+  });
+
   it('nests items under a list that starts below its first level', async () => {
     const MarkdownIt = (await import('markdown-it')).default;
     const out = md(li('parent', 1, 1) + li('child', 1, 2) + li('sibling', 1, 1), { numbering: NUMBERING });

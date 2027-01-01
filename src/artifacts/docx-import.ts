@@ -419,13 +419,25 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
     blocks.push({ kind: 'p', text });
   };
 
+  /** Children named `name`, looking through content controls and custom XML as walkBody does. */
+  const unwrap = (el: XmlElement, name: string): XmlElement[] =>
+    kids(el).flatMap((c) => {
+      const n = local(c.name);
+      if (n === name) return [c];
+      if (n === 'sdt') {
+        const content = kid(c, 'sdtContent');
+        return content ? unwrap(content, name) : [];
+      }
+      return n === 'customXml' ? unwrap(c, name) : [];
+    });
+
   const tableRows = (tbl: XmlElement): string[][] =>
     // A row deleted with tracked changes is gone once they're accepted.
-    kids(tbl, 'tr')
+    unwrap(tbl, 'tr')
       .filter((tr) => !kid(kid(tr, 'trPr'), 'del'))
       .map((tr, ri) => {
       const cells: string[] = [];
-      for (const tc of kids(tr, 'tc')) {
+      for (const tc of unwrap(tr, 'tc')) {
         const tcPr = kid(tc, 'tcPr');
         const merged = kid(tcPr, 'vMerge');
         const continued = merged && attr(merged, 'val') !== 'restart';
