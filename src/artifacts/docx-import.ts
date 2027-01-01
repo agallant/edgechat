@@ -330,7 +330,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         code: font ? MONO.test(font) : (inherit(rc, 'mono') ?? baseMono),
         href,
       });
-      for (const c of kids(r)) {
+      for (const c of runChildren(r)) {
         const name = local(c.name);
         if (name === 'fldChar') {
           const type = attr(c, 'fldCharType');
@@ -593,6 +593,19 @@ function fenceFor(code: string): string {
 }
 
 /** The text inside an element (its text nodes, joined). */
+/**
+ * A run's children, with `mc:AlternateContent` opened up: the choice when it holds a picture we
+ * can show, else the fallback (Word writes some emoji as a newer symbol element with the plain
+ * character as the fallback).
+ */
+function runChildren(el: XmlElement | undefined): XmlElement[] {
+  return kids(el).flatMap((c) => {
+    if (local(c.name) !== 'AlternateContent') return [c];
+    const choice = kids(c, 'Choice').find((ch) => kid(ch, 'drawing'));
+    return runChildren(choice ?? kid(c, 'Fallback'));
+  });
+}
+
 function textOf(el: XmlElement): string {
   return el.children.map((c) => (typeof c === 'string' ? c : textOf(c))).join('');
 }

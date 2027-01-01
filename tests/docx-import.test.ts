@@ -197,6 +197,17 @@ describe('opening a Word file', () => {
     expect(out.droppedImages).toBe(2);
   });
 
+  it('reads alternate content: the fallback text, or a picture in the choice', () => {
+    const mc = (choice: string, fallback: string) =>
+      `<mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="x">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
+    const emoji = `<w:r>${mc('<w16se:symEx xmlns:w16se="s" w16se:font="Segoe UI Emoji" w16se:char="1F600"/>', '<w:t>😀</w:t>')}</w:r>`;
+    const picture = `<w:r>${mc('<w:drawing><wp:docPr xmlns:wp="wp" descr="pic"/><a:blip xmlns:a="a" r:embed="i1"/></w:drawing>', '<w:pict/>')}</w:r>`;
+    const rels = `<Relationships xmlns="x"><Relationship Id="i1" Target="media/a.png"/></Relationships>`;
+    const media = new Map([['word/media/a.png', Uint8Array.from([1, 2, 3])]]);
+    const out = docxToMarkdown({ document: doc(p(r('Smile ') + emoji + r(' and ') + picture)), rels, media });
+    expect(out.markdown).toBe('Smile 😀 and ![pic](data:image/png;base64,AQID)\n');
+  });
+
   it('round-trips what the Word export writes', async () => {
     const source = [
       '# Plan',
