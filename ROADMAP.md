@@ -179,8 +179,9 @@ Steps, each one or more PRs:
    cell that failed). ~~Check that a suggestion uses only names that exist~~ (done, a best effort
    when Python is running: a name it reads must be a builtin or appear in another cell, where a
    mention in a comment also counts; a star import turns the check off).
-6. **Import**: ~~marimo `.py` (read with Python's own `ast`) and `.ipynb`~~ (done: Open a file
-   on the Artifacts screen), Markdown and Marp files.
+6. ~~**Import**~~ (done): marimo `.py` (read with Python's own `ast`) and `.ipynb` as
+   notebooks, and Markdown files, with **Open a file** on the Artifacts screen: a Marp deck
+   (`marp: true` in its front matter) opens as slides, any other Markdown as a document.
 7. **Spreadsheets**, starting without the model. ~~A grid with formulas, `.xlsx` and `.csv`~~
    (done): the grid and the formula engine (Excel's precedence and errors, SUM to VLOOKUP) are
    EdgeChat's own, as is `.xlsx` reading and writing: SheetJS's npm release is years old with

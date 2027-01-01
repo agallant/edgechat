@@ -94,6 +94,9 @@ on it runs on your own device, even offline. Your chats never leave it.
   bullets, tables and speaker notes as editable text, split into slides as the app shows them,
   in PowerPoint's plain layout). Writing help works on slides too: **Suggest** adds bullet
   points to the slide you're on, or rewrites or shortens what you select there.
+  **Open a file** on the Artifacts screen imports a Markdown file: a Marp deck (`marp: true` in
+  its front matter) as slides, any other as a document, named from its `title`, its first
+  heading or the file.
 - **Sheets**: a spreadsheet grid with formulas worked out as you type (`=SUM(B2:B9)`,
   `=IF(C2>100,"high","ok")`, COUNTIF, SUMIF, VLOOKUP, IFERROR and more, written as in Excel).
   Tap a cell, then tap it again or start typing to edit it in the bar above; a leading `'`

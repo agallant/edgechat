@@ -1,8 +1,9 @@
 import { signal } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { artifacts, artifactsError, createDoc, getArtifact, loadArtifacts } from '../artifacts/artifacts';
+import { isMarkdownFile, markdownImport } from '../artifacts/import-md';
 import { newSlidesContent, splitFrontMatter, stripComments } from '../artifacts/slides';
-import { excerpt, type Artifact, type ArtifactKind } from '../artifacts/store';
+import { excerpt, MAX_CONTENT, type Artifact, type ArtifactKind } from '../artifacts/store';
 import { parseNotebook } from '../notebook/format';
 import { DocView } from './DocView';
 import { DocIcon, NotebookIcon, PlusIcon, SheetIcon, SlidesIcon, UploadIcon } from './icons';
@@ -80,6 +81,13 @@ function ArtifactList() {
     importNote.value = '';
     const here = stillHere();
     try {
+      if (isMarkdownFile(file.name, file.type)) {
+        if (file.size > MAX_CONTENT * 4) throw new Error('That file is too large to open as a document here.');
+        const { kind, title, content } = markdownImport(file.name, await file.text());
+        const a = await createDoc(title, content, kind);
+        if (here()) openArtifact(a.id);
+        return;
+      }
       if (/\.(?:py|ipynb)$/i.test(file.name)) {
         const a = await createDoc(file.name.replace(/\.[^.]+$/, '') || 'Imported notebook', await notebookFromFile(file), 'notebook');
         if (here()) openArtifact(a.id);
@@ -139,9 +147,9 @@ function ArtifactList() {
         <input
           ref={picker}
           type="file"
-          accept=".csv,.tsv,.txt,.xlsx,.py,.ipynb,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          accept=".csv,.tsv,.txt,.xlsx,.py,.ipynb,.md,.markdown,text/markdown,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           hidden
-          aria-label="Open a CSV, Excel, marimo or Jupyter file"
+          aria-label="Open a CSV, Excel, marimo, Jupyter or Markdown file"
           onChange={(e) => void importFile(e.currentTarget.files)}
         />
       </div>
