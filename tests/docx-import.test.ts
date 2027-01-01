@@ -208,6 +208,35 @@ describe('opening a Word file', () => {
     expect(out.markdown).toBe('Smile 😀 and ![pic](data:image/png;base64,AQID)\n');
   });
 
+  it('reads text boxes once, after their paragraph, in the body and in table cells', () => {
+    // As Word writes a text box: a drawing choice and a VML fallback, each with the same text.
+    const box = (text: string) => {
+      const content = `<w:txbxContent>${p(r(text))}</w:txbxContent>`;
+      return (
+        `<w:r><mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="wps"><w:drawing><wp:anchor xmlns:wp="wp"><wp:docPr id="1" name="Text Box 1"/>` +
+        `<a:graphic xmlns:a="a"><a:graphicData><wps:wsp xmlns:wps="wps"><wps:txbx>${content}</wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice>` +
+        `<mc:Fallback><w:pict><v:shape xmlns:v="v"><v:textbox>${content}</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>`
+      );
+    };
+    const tc = (inner: string) => `<w:tc>${inner}</w:tc>`;
+    const out = docxToMarkdown({
+      document: doc(p(r('Intro') + box('Boxed *text*')) + p(r('After.')) + `<w:tbl><w:tr>${tc(p(r('H')))}</w:tr><w:tr>${tc(p(r('Cell') + box('in box')))}</w:tr></w:tbl>`),
+    });
+    expect(out.markdown).toBe('Intro\n\nBoxed \\*text\\*\n\nAfter.\n\n| H |\n| --- |\n| Cell in box |\n');
+    expect(out.droppedImages).toBe(0);
+  });
+
+  it('keeps plain equations as code and marks structured ones', () => {
+    const math = (inner: string) => `<m:oMath xmlns:m="m">${inner}</m:oMath>`;
+    const mr = (t: string) => `<m:r><m:t>${t}</m:t></m:r>`;
+    const fraction = `<m:f><m:num>${mr('a')}</m:num><m:den>${mr('b')}</m:den></m:f>`;
+    const out = docxToMarkdown({
+      document: doc(p(r('So ') + math(mr('x=2')) + r(' and ') + math(fraction) + r('.')) + p(`<m:oMathPara xmlns:m="m">${math(mr('E=mc') + `<m:sSup><m:e>${mr('c')}</m:e><m:sup>${mr('2')}</m:sup></m:sSup>`)}</m:oMathPara>`)),
+    });
+    expect(out.markdown).toBe('So `x=2` and \\[equation\\].\n\n\\[equation\\]\n');
+    expect(out.droppedEquations).toBe(2);
+  });
+
   it('round-trips what the Word export writes', async () => {
     const source = [
       '# Plan',

@@ -93,12 +93,19 @@ function ArtifactList() {
       if (/\.docx$/i.test(file.name) || file.type === DOCX_TYPE) {
         if (file.size > MAX_CONTENT * 4) throw new Error('That file is too large to open as a document here.');
         const { docxImport } = await import('../artifacts/docx-import');
-        const { title, content, droppedImages } = await docxImport(file.name, await file.arrayBuffer());
+        const { title, content, droppedImages, droppedEquations } = await docxImport(file.name, await file.arrayBuffer());
         const a = await createDoc(title, content, 'doc');
+        const notes: string[] = [];
         if (droppedImages) {
           const one = droppedImages === 1;
-          importNote.value = `In “${a.title}”, ${one ? 'one picture' : `${droppedImages} pictures`} couldn’t come along (only PNG, JPEG and GIF pictures, up to 3 MB in all), so ${one ? 'it shows as its' : 'they show as their'} description.`;
-        } else if (here()) openArtifact(a.id);
+          notes.push(`${one ? 'one picture' : `${droppedImages} pictures`} couldn’t come along (only PNG, JPEG and GIF pictures, up to 3 MB in all), so ${one ? 'it shows as its' : 'they show as their'} description`);
+        }
+        if (droppedEquations) {
+          const one = droppedEquations === 1;
+          notes.push(`${one ? 'one equation' : `${droppedEquations} equations`} with fractions, scripts or other layout ${one ? 'shows' : 'show'} as [equation]`);
+        }
+        if (notes.length) importNote.value = `In “${a.title}”, ${notes.join('; and ')}.`;
+        else if (here()) openArtifact(a.id);
         return;
       }
       if (/\.(?:py|ipynb)$/i.test(file.name)) {

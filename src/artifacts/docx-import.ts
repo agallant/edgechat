@@ -28,7 +28,12 @@ export interface DocxMarkdown {
   heading: string;
   /** Pictures written as their alt text: not PNG, JPEG or GIF, or past the size budget. */
   droppedImages: number;
+  /** Equations with structure (fractions, scripts, roots…) written as an [equation] placeholder. */
+  droppedEquations: number;
 }
+
+/** Math elements that give an equation structure plain text can't show. */
+const MATH_STRUCTURE = new Set(['f', 'sSup', 'sSub', 'sSubSup', 'sPre', 'rad', 'nary', 'd', 'm', 'eqArr', 'func', 'limLow', 'limUpp', 'acc', 'bar', 'box', 'borderBox', 'groupChr', 'phant']);
 
 /** The most picture data one import embeds, before base64; the rest become their alt text. */
 export const IMAGE_BUDGET = 3_000_000;
@@ -263,6 +268,9 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   // The picture data written so far: each use of a picture writes it out again.
   let imageChars = 0;
   let droppedImages = 0;
+  let droppedEquations = 0;
+  /** Text boxes met in the paragraph being read: their content follows it as blocks. */
+  let pendingBoxes: XmlElement[] = [];
   const imageCache = new Map<string, string | null>();
 
   const picture = (drawing: XmlElement): string => {
@@ -314,6 +322,18 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
           const m = /HYPERLINK\s+"([^"]+)"/.exec(attr(c, 'instr') ?? '');
           walk(c, m && SAFE_LINK.test(m[1]!) ? m[1]! : href);
         } else if (name === 'ins' || name === 'smartTag' || name === 'customXml' || name === 'sdtContent' || name === 'sdt' || name === 'moveTo') walk(c, href);
+        else if (name === 'oMathPara') walk(c, href);
+        else if (name === 'oMath') {
+          // A plain run of math keeps its text, as code; one with structure gets a placeholder.
+          const plain = ![...MATH_STRUCTURE].some((n) => descendants(c, n).length);
+          const text = descendants(c, 't').map(textOf).join('');
+          const base = { raw: false, bold: baseBold, italic: false, strike: false, href: href ?? fieldHref };
+          if (plain && text.trim()) out.push({ ...base, text, code: true });
+          else {
+            droppedEquations++;
+            out.push({ ...base, text: '[equation]', code: false });
+          }
+        }
         // del, moveFrom, bookmarks, comments and proofing marks are left out.
       }
     };
@@ -357,7 +377,10 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         } else if (name === 'noBreakHyphen') out.push(seg('-'));
         else if (name === 'softHyphen') continue;
         else if (name === 'drawing' || name === 'pict' || name === 'object') {
-          const md = name === 'drawing' ? picture(c) : '';
+          // A text box (or a shape with text) is text, not a picture: it follows the paragraph.
+          const boxes = outermost(c, 'txbxContent');
+          pendingBoxes.push(...boxes);
+          const md = name === 'drawing' && (!boxes.length || descendants(c, 'blip').length) ? picture(c) : '';
           if (md) out.push(seg(md, true));
         }
       }
@@ -377,7 +400,12 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   const counters = new Map<string, number[]>();
 
   const blocks: Block[] = [];
+  /** A paragraph, then the content of any text boxes anchored in it. */
   const paragraph = (p: XmlElement) => {
+    paragraphBlock(p);
+    for (const box of pendingBoxes.splice(0)) walkBody(box);
+  };
+  const paragraphBlock = (p: XmlElement) => {
     const pPr = kid(p, 'pPr');
     const c = chain(styles, attr(kid(pPr, 'pStyle'), 'val'));
     const names = c.map((s) => s.name.toLowerCase());
@@ -431,6 +459,25 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
       return n === 'customXml' ? unwrap(c, name) : [];
     });
 
+  /**
+   * A cell's paragraphs as text, nested tables and text boxes included. Only one copy of
+   * alternate content is read (as runChildren picks it), so a text box isn't there twice.
+   */
+  const cellTexts = (el: XmlElement | undefined): string[] =>
+    kids(el).flatMap((c) => {
+      const name = local(c.name);
+      if (name === 'AlternateContent') return cellTexts(chosen(c));
+      if (name === 'p') {
+        const outer = pendingBoxes;
+        pendingBoxes = [];
+        const text = segsText(paragraphSegs(c, chain(styles, attr(kid(kid(c, 'pPr'), 'pStyle'), 'val'))), true);
+        const boxes = pendingBoxes;
+        pendingBoxes = outer;
+        return [text, ...boxes.flatMap(cellTexts)];
+      }
+      return cellTexts(c);
+    });
+
   const tableRows = (tbl: XmlElement): string[][] =>
     // A row deleted with tracked changes is gone once they're accepted.
     unwrap(tbl, 'tr')
@@ -441,13 +488,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         const tcPr = kid(tc, 'tcPr');
         const merged = kid(tcPr, 'vMerge');
         const continued = merged && attr(merged, 'val') !== 'restart';
-        const text = continued
-          ? ''
-          : descendants(tc, 'p')
-              .map((p) => segsText(paragraphSegs(p, chain(styles, attr(kid(kid(p, 'pPr'), 'pStyle'), 'val'))), true))
-              .filter((t) => t.trim())
-              .join(' ')
-              .replace(/\\\n/g, ' ');
+        const text = continued ? '' : cellTexts(tc).filter((t) => t.trim()).join(' ').replace(/\\\n/g, ' ');
         // A header row is bold anyway: bold over a whole header cell is dropped.
         cells.push(ri === 0 && /^\*\*[^*]+\*\*$/.test(text) ? text.slice(2, -2) : text);
         const span = Number(attr(kid(tcPr, 'gridSpan'), 'val') ?? 1);
@@ -472,7 +513,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   // The first heading's text, at any level, as Word shows it.
   const head = blocks.find((b) => b.kind === 'h');
   const heading = head && head.kind === 'h' ? head.plain : '';
-  return { markdown: writeBlocks(blocks), title, heading, droppedImages };
+  return { markdown: writeBlocks(blocks), title, heading, droppedImages, droppedEquations };
 }
 
 /** Blocks as Markdown: list items on neighbouring lines, everything else a blank line apart. */
@@ -599,11 +640,17 @@ function fenceFor(code: string): string {
  * character as the fallback).
  */
 function runChildren(el: XmlElement | undefined): XmlElement[] {
-  return kids(el).flatMap((c) => {
-    if (local(c.name) !== 'AlternateContent') return [c];
-    const choice = kids(c, 'Choice').find((ch) => kid(ch, 'drawing'));
-    return runChildren(choice ?? kid(c, 'Fallback'));
-  });
+  return kids(el).flatMap((c) => (local(c.name) === 'AlternateContent' ? runChildren(chosen(c)) : [c]));
+}
+
+/** The one copy of alternate content that's read: a choice with a picture, else the fallback. */
+function chosen(alt: XmlElement): XmlElement | undefined {
+  return kids(alt, 'Choice').find((ch) => kid(ch, 'drawing')) ?? kid(alt, 'Fallback');
+}
+
+/** Descendants with a local name, but not those inside another match (a box in a box). */
+function outermost(el: XmlElement, name: string): XmlElement[] {
+  return kids(el).flatMap((c) => (local(c.name) === name ? [c] : outermost(c, name)));
 }
 
 function textOf(el: XmlElement): string {
@@ -679,7 +726,7 @@ const TOO_LARGE = 'That file is too large to open as a document here.';
 export class TooLong extends Error {}
 
 /** What to make from a Word file: a document's title and Markdown. Throws when it isn't one, or is too large. */
-export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Array): Promise<{ title: string; content: string; droppedImages: number }> {
+export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Array): Promise<{ title: string; content: string; droppedImages: number; droppedEquations: number }> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(data);
@@ -734,5 +781,5 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   if (!result) throw new Error(TOO_LARGE);
   const named = fileName.replace(/\.[^.]+$/, '').trim();
   const title = (result.title || result.heading || named || 'Imported document').slice(0, 200);
-  return { title, content: result.markdown, droppedImages: result.droppedImages };
+  return { title, content: result.markdown, droppedImages: result.droppedImages, droppedEquations: result.droppedEquations };
 }
