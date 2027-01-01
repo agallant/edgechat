@@ -167,17 +167,50 @@ const xml = (s: string) =>
     // Control characters XML 1.0 can't hold (all below a space but tab, line feed and return).
     .replace(/[^\t\n\r\x20-\uffff]/gu, (ch) => (ch.codePointAt(0)! > 0xffff ? ch : ''));
 
-/** A formula as files store it: commas between arguments, whatever was typed. */
-function storedFormula(raw: string): string {
+/**
+ * Functions newer than the file format, which files name with a prefix (`_xlfn.XLOOKUP`): without
+ * it Excel reads the name as unknown and shows #NAME?.
+ */
+const NEWER_FUNCTIONS: Record<string, string> = {
+  CONCAT: '_xlfn.CONCAT',
+  DAYS: '_xlfn.DAYS',
+  FILTER: '_xlfn._xlws.FILTER',
+  SEQUENCE: '_xlfn.SEQUENCE',
+  SORT: '_xlfn._xlws.SORT',
+  SORTBY: '_xlfn.SORTBY',
+  UNIQUE: '_xlfn.UNIQUE',
+  XLOOKUP: '_xlfn.XLOOKUP',
+};
+const NEWER_CALL = new RegExp(`(^|[^A-Za-z0-9_.$])(${Object.keys(NEWER_FUNCTIONS).join('|')})(\\s*\\()`, 'gi');
+
+/** A formula's text outside "text" and 'sheet names', changed by `f`; what's quoted is kept as it is. */
+function outsideQuotes(src: string, f: (part: string) => string): string {
   let out = '';
-  // Inside "text" or a 'sheet name', a ; is kept as it is.
+  let part = '';
   let quote: '"' | "'" | null = null;
-  for (const ch of raw.slice(1)) {
-    if (ch === quote) quote = null;
-    else if (!quote && (ch === '"' || ch === "'")) quote = ch;
-    out += !quote && ch === ';' ? ',' : ch;
+  for (const ch of src) {
+    if (quote) {
+      out += ch;
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      out += f(part) + ch;
+      part = '';
+      quote = ch;
+    } else part += ch;
   }
-  return out;
+  return out + f(part);
+}
+
+/** A formula as files store it: commas between arguments, whatever was typed, and newer functions prefixed. */
+function storedFormula(raw: string): string {
+  return outsideQuotes(raw.slice(1), (part) =>
+    part.replace(/;/g, ',').replace(NEWER_CALL, (_, before: string, name: string, paren: string) => `${before}${NEWER_FUNCTIONS[name.toUpperCase()]}${paren}`),
+  );
+}
+
+/** A formula as a file stores it, as the sheet reads it: without the prefixes on newer functions. */
+function readFormula(src: string): string {
+  return outsideQuotes(src, (part) => part.replace(/(^|[^A-Za-z0-9_.$])_xlfn\.(?:_xlws\.)?(?=[A-Za-z])/gi, '$1'));
 }
 
 function cellXml(ref: string, raw: string, v: Value, style = 0): string {
@@ -525,7 +558,7 @@ function readCells(
     if (!p) continue;
     const type = attr(attrs, 't');
     const fm = fRe.exec(body);
-    let formula = fm?.[2] !== undefined ? unxml(fm[2]) : undefined;
+    let formula = fm?.[2] !== undefined ? readFormula(unxml(fm[2])) : undefined;
     if (fm && attr(fm[1]!, 't') === 'shared') {
       const si = attr(fm[1]!, 'si') ?? '';
       const def = sharedFormulas.get(si);

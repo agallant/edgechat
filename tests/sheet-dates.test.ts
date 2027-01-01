@@ -3,7 +3,7 @@ import { canonicalDateFormat, dateFromText, formatDate, parseDateFormat, partsOf
 import { autoFormat, display, evaluateGrid } from '../src/sheets/formula';
 import { padGrid, parseRef, type Grid } from '../src/sheets/grid';
 import { canonicalFormat } from '../src/sheets/numfmt';
-import { fromXlsx, toXlsx } from '../src/sheets/xlsx';
+import { fromXlsx, toXlsx, unzip } from '../src/sheets/xlsx';
 
 /** Each cell's shown value, for cells given as { A1: '…' }. */
 function calc(cells: Record<string, string>): (ref: string) => string {
@@ -200,5 +200,17 @@ describe('lookups', () => {
     expect(one('=INDEX(A1:B5,6,1)', table)).toBe('#REF!');
     expect(one('=INDEX(A1:B5,MATCH("cherry",A1:A5,0),2)', table)).toBe('4');
     expect(one('=INDEX(A1,1,1)', table)).toBe('apple');
+  });
+
+  it('names newer functions in Excel files the way Excel needs, and reads them back plain', async () => {
+    const grid = [['=XLOOKUP(1,A2:A3,B2:B3)', '=concat("DAYS(x)";B1)', `='XLOOKUP(s'!A1+DAYS(A2,A3)`, '=MYXLOOKUP(1)']];
+    const bytes = toXlsx(grid);
+    const sheet = new TextDecoder().decode((await unzip(bytes)).get('xl/worksheets/sheet1.xml'));
+    expect(sheet).toContain('<f>_xlfn.XLOOKUP(1,A2:A3,B2:B3)</f>');
+    expect(sheet).toContain('<f>_xlfn.CONCAT(&quot;DAYS(x)&quot;,B1)</f>');
+    expect(sheet).toContain(`<f>'XLOOKUP(s'!A1+_xlfn.DAYS(A2,A3)</f>`);
+    expect(sheet).toContain('<f>MYXLOOKUP(1)</f>');
+    const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
+    expect(back.grid[0]).toEqual(['=XLOOKUP(1,A2:A3,B2:B3)', '=CONCAT("DAYS(x)",B1)', `='XLOOKUP(s'!A1+DAYS(A2,A3)`, '=MYXLOOKUP(1)']);
   });
 });
