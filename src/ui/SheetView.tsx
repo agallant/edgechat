@@ -258,7 +258,7 @@ export function SheetView({ id }: { id: string }) {
       return;
     }
     // A CSV holds one sheet: the one shown, named in the file's name when there are others.
-    if (kind === 'csv') return downloadText(fileName(a.title, 'csv', book.length > 1 ? book[active]!.name : undefined), toCsv(valuesGrid(grid, evaluateSheet(book, active))), 'text/csv;charset=utf-8');
+    if (kind === 'csv') return downloadText(fileName(a.title, 'csv', book.length > 1 ? book[active]!.name : undefined), toCsv(valuesGrid(grid, evaluateSheet(book, active), formats)), 'text/csv;charset=utf-8');
     const body = tableHtml(a.title, book);
     if (kind === 'html') return downloadText(fileName(a.title, 'html'), htmlPage(a.title, body), 'text/html;charset=utf-8');
     printHtml(a.title, body);

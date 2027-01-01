@@ -3,7 +3,7 @@ import { canonicalDateFormat, dateFromText, formatDate, parseDateFormat, partsOf
 import { autoFormat, display, evaluateGrid } from '../src/sheets/formula';
 import { padGrid, parseRef, type Grid } from '../src/sheets/grid';
 import { canonicalFormat } from '../src/sheets/numfmt';
-import { fromXlsx, toXlsx, unzip } from '../src/sheets/xlsx';
+import { fromXlsx, toXlsx, unzip, valuesGrid } from '../src/sheets/xlsx';
 
 /** Each cell's shown value, for cells given as { A1: '…' }. */
 function calc(cells: Record<string, string>): (ref: string) => string {
@@ -157,6 +157,11 @@ describe('date functions', () => {
     expect(autoFormat('=DATE(')).toBeUndefined();
     expect(autoFormat('2027')).toBeUndefined();
     expect(autoFormat('Jan 31')).toBeUndefined();
+  });
+
+  it('writes dates year first in files of values (CSV), other numbers as they are', () => {
+    const grid = [['2027-01-31', '=A1+1', '2027-01-31 18:00', '46418', '=YEAR(A1)', '46418.5']];
+    expect(valuesGrid(grid, undefined, { D1: 'd mmm yyyy', F1: 'h:mm AM/PM' })).toEqual([['2027-01-31', '46419', '2027-01-31 18:00:00', '2027-01-31', '2027', '12:00:00']]);
   });
 
   it('writes dates into Excel files as dates', async () => {

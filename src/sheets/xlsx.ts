@@ -5,6 +5,7 @@
  */
 import { autoFormat, CellError, display, evaluateBook, evaluateGrid, isErrorCode, literal, renameSheetRefs, type Value } from './formula';
 import { parseRef, refName, shiftFormula, trimGrid, type Grid } from './grid';
+import { formatDate, parseDateFormat } from './dates';
 import { BUILTIN_FORMATS, canonicalFormat, xlsxFormatCode, type Formats } from './numfmt';
 
 // ---- Zip ----
@@ -350,12 +351,27 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
  * ("=…", "+…", "-…", "@…") gets a leading apostrophe, as spreadsheets mark text, so opening the
  * file never runs anything.
  */
-export function valuesGrid(grid: Grid, worked?: Value[][]): Grid {
+export function valuesGrid(grid: Grid, worked?: Value[][], formats?: Formats): Grid {
   const g = trimGrid(grid);
   // Values worked out with the other sheets (for formulas that read them) line up with the grid's
   // cells; trimming only drops empty rows and columns at the ends.
   const values = worked ? g.map((row, r) => row.map((_, c) => worked[r]?.[c] ?? null)) : evaluateGrid(g);
-  return values.map((row) => row.map((v) => (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : display(v))));
+  return values.map((row, r) =>
+    row.map((v, c) => {
+      if (typeof v === 'string' && /^[=+\-@\t\r]/.test(v)) return `'${v}`;
+      // A date is written year first (2027-01-31), which other programs read back as a date; other numbers as they are.
+      const code = typeof v === 'number' ? formats?.[refName(c, r)] || autoFormat(g[r]![c]!) : undefined;
+      const date = code && parseDateFormat(code) ? formatDate(v as number, fileDateFormat(code)) : null;
+      return date ?? display(v);
+    }),
+  );
+}
+
+/** The year-first form of a date or time format, as a file of values writes it. */
+function fileDateFormat(code: string): string {
+  const time = /[hs]/i.test(code.replace(/"[^"]*"/g, ''));
+  const day = /[yd]/i.test(code.replace(/"[^"]*"/g, ''));
+  return [day ? 'yyyy-mm-dd' : '', time ? 'hh:mm:ss' : ''].filter(Boolean).join(' ') || 'yyyy-mm-dd';
 }
 
 // ---- Reading ----
