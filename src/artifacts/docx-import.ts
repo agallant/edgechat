@@ -160,13 +160,15 @@ interface Seg {
 
 const SAFE_LINK = /^(?:https?:|mailto:)/i;
 
-/** Text escaped so Markdown shows it as written: marks, brackets and angle brackets. */
-export function escapeMarkdown(s: string): string {
-  return s.replace(/[\\`*[\]<>~]/g, '\\$&').replace(/&(?=#?\w+;)/g, '\\&').replace(/(^|[^\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (m) => m.replace('_', '\\_'));
+/** Text escaped so Markdown shows it as written: marks, brackets and angle brackets (and pipes, in a table cell). */
+export function escapeMarkdown(s: string, cell = false): string {
+  return s.replace(cell ? /[\\`*[\]<>~|]/g : /[\\`*[\]<>~]/g, '\\$&').replace(/&(?=#?\w+;)/g, '\\&').replace(/(^|[^\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (m) => m.replace('_', '\\_'));
 }
 
 /** Code text in backticks: a run longer than any inside it, padded when it starts or ends with one. */
-function codeSpan(s: string): string {
+function codeSpan(s: string, cell = false): string {
+  // In a table cell a pipe ends the cell even inside code: GFM reads `\|` there as the pipe itself.
+  if (cell) s = s.replace(/\|/g, '\\|');
   const longest = Math.max(0, ...[...s.matchAll(/`+/g)].map((m) => m[0].length));
   const ticks = '`'.repeat(longest + 1);
   const pad = s.startsWith('`') || s.endsWith('`') ? ' ' : '';
@@ -174,7 +176,7 @@ function codeSpan(s: string): string {
 }
 
 /** Segments as Markdown: neighbours with the same formatting joined, marks kept off edge spaces. */
-function writeSegs(segs: Seg[]): string {
+function writeSegs(segs: Seg[], cell = false): string {
   const merged: Seg[] = [];
   for (const s of segs) {
     const last = merged[merged.length - 1];
@@ -188,21 +190,21 @@ function writeSegs(segs: Seg[]): string {
     const href = merged[i]!.href;
     let j = i;
     let inner = '';
-    while (j < merged.length && merged[j]!.href === href) inner += formatSeg(merged[j++]!);
-    out += href && inner.trim() ? `[${inner}](${href.replace(/[()\s]/g, (c) => encodeURIComponent(c))})` : inner;
+    while (j < merged.length && merged[j]!.href === href) inner += formatSeg(merged[j++]!, cell);
+    out += href && inner.trim() ? `[${inner}](${href.replace(/[()|\s]/g, (c) => encodeURIComponent(c))})` : inner;
     i = j;
   }
   return out;
 }
 
-function formatSeg(s: Seg): string {
+function formatSeg(s: Seg, cell: boolean): string {
   if (s.raw) return s.text;
-  if (s.code) return s.text.trim() ? codeSpan(s.text) : s.text;
+  if (s.code) return s.text.trim() ? codeSpan(s.text, cell) : s.text;
   const lead = /^\s*/.exec(s.text)![0];
   const trail = /\s*$/.exec(s.text.slice(lead.length))![0];
   const core = s.text.slice(lead.length, s.text.length - trail.length);
   if (!core) return s.text;
-  let t = escapeMarkdown(core);
+  let t = escapeMarkdown(core, cell);
   if (s.strike) t = `~~${t}~~`;
   if (s.italic) t = `*${t}*`;
   if (s.bold) t = `**${t}**`;
@@ -248,9 +250,10 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         imageCache.set(path, url);
       }
     }
-    if (url) return `![${escapeMarkdown(alt).replace(/\n/g, ' ')}](${url})`;
+    // Pipes are escaped too: the picture may sit in a table cell, and `\|` reads as `|` anywhere.
+    if (url) return `![${escapeMarkdown(alt, true).replace(/\n/g, ' ')}](${url})`;
     droppedImages++;
-    return alt ? `[${escapeMarkdown(alt)}]` : '';
+    return alt ? `[${escapeMarkdown(alt, true)}]` : '';
   };
 
   /** A paragraph's runs (and links, insertions, fields) as segments. */
@@ -326,8 +329,8 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
 
   // A paragraph style's own bold or italic (a heading's, a quote's) is the style, not emphasis.
   const paragraphSegs = (p: XmlElement, c: Style[]): Seg[] => segments(p, false, false, !!inherit(c, 'mono'));
-  const segsText = (segs: Seg[]): string =>
-    writeSegs(segs)
+  const segsText = (segs: Seg[], cell = false): string =>
+    writeSegs(segs, cell)
       .replace(/(?:\\\n)+$/, '')
       .replace(/^(?:\\\n)+/, '');
 
@@ -384,11 +387,10 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         const text = continued
           ? ''
           : descendants(tc, 'p')
-              .map((p) => segsText(paragraphSegs(p, chain(styles, attr(kid(kid(p, 'pPr'), 'pStyle'), 'val')))))
+              .map((p) => segsText(paragraphSegs(p, chain(styles, attr(kid(kid(p, 'pPr'), 'pStyle'), 'val'))), true))
               .filter((t) => t.trim())
               .join(' ')
-              .replace(/\\\n/g, ' ')
-              .replace(/\|/g, '\\|');
+              .replace(/\\\n/g, ' ');
         // A header row is bold anyway: bold over a whole header cell is dropped.
         cells.push(ri === 0 && /^\*\*[^*]+\*\*$/.test(text) ? text.slice(2, -2) : text);
         const span = Number(attr(kid(tcPr, 'gridSpan'), 'val') ?? 1);

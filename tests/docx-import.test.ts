@@ -143,6 +143,21 @@ describe('opening a Word file', () => {
     expect(out).toBe('| Name | Cost | Note |\n| --- | --- | --- |\n| a \\| b second | wide |   |\n|   | 1 |   |\n');
   });
 
+  it('keeps backslashes, pipes, code and links whole in a table cell', async () => {
+    const MarkdownIt = (await import('markdown-it')).default;
+    const tc = (inner: string) => `<w:tc>${inner}</w:tc>`;
+    const rels = `<Relationships xmlns="x"><Relationship Id="l1" Target="https://a.test/x|y" TargetMode="External"/></Relationships>`;
+    const mono = '<w:rFonts w:ascii="Consolas"/>';
+    const out = md(
+      `<w:tbl><w:tr>${tc(p(r('H')))}${tc(p(r('I')))}${tc(p(r('J')))}</w:tr>` +
+        `<w:tr>${tc(p(r('a\\|b \\')))}${tc(p(r('x | y', mono)))}${tc(p(`<w:hyperlink r:id="l1">${r('go')}</w:hyperlink>`))}</w:tr></w:tbl>`,
+      { rels },
+    );
+    const html = new MarkdownIt().render(out);
+    const cells = [...html.matchAll(/<td>(.*?)<\/td>/g)].map((m) => m[1]);
+    expect(cells).toEqual(['a\\|b \\', '<code>x | y</code>', '<a href="https://a.test/x%7Cy">go</a>']);
+  });
+
   it('embeds PNG, JPEG and GIF pictures within a budget, and describes the rest', () => {
     const rels = `<Relationships xmlns="x"><Relationship Id="i1" Target="media/a.png"/><Relationship Id="i2" Target="/word/media/b.emf"/><Relationship Id="i3" Target="../word/media/c.gif"/><Relationship Id="i4" Target="media/big.jpg"/></Relationships>`;
     const pic = (id: string, descr: string) =>
