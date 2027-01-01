@@ -322,12 +322,23 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         } else if (name === 'fldSimple') {
           const m = /HYPERLINK\s+"([^"]+)"/.exec(attr(c, 'instr') ?? '');
           walk(c, m && SAFE_LINK.test(m[1]!) ? m[1]! : href);
-        } else if (name === 'ins' || name === 'smartTag' || name === 'customXml' || name === 'sdtContent' || name === 'sdt' || name === 'moveTo') walk(c, href);
+        } else if (name === 'ins' || name === 'smartTag' || name === 'customXml' || name === 'sdtContent' || name === 'sdt' || name === 'moveTo' || name === 'dir' || name === 'bdo') walk(c, href);
         else if (name === 'oMathPara') walk(c, href);
         else if (name === 'oMath') {
           // A plain run of math keeps its text, as code; one with structure gets a placeholder.
-          const plain = ![...MATH_STRUCTURE].some((n) => descendants(c, n).length);
-          const text = descendants(c, 't').map(textOf).join('');
+          // Tracked deletions aren't part of the equation: skip them for both text and structure.
+          let plain = true;
+          let text = '';
+          const stack: XmlElement[] = [];
+          pushReversed(stack, kids(c));
+          while (stack.length) {
+            const e = stack.pop()!;
+            const n = local(e.name);
+            if (n === 'del' || n === 'moveFrom') continue;
+            if (MATH_STRUCTURE.has(n)) plain = false;
+            if (n === 't') text += textOf(e);
+            else pushReversed(stack, kids(e));
+          }
           const base = { raw: false, bold: baseBold, italic: false, strike: false, href: href ?? fieldHref };
           if (plain && text.trim()) out.push({ ...base, text, code: true });
           else {
@@ -380,7 +391,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         else if (name === 'drawing' || name === 'pict' || name === 'object') {
           // A text box (or a shape with text) is text, not a picture: it follows the paragraph.
           const boxes = outermost(c, 'txbxContent');
-          pendingBoxes.push(...boxes);
+          for (const box of boxes) pendingBoxes.push(box);
           const md = name === 'drawing' && (!boxes.length || outside(c, 'blip', 'txbxContent').length) ? picture(c) : '';
           if (md) out.push(seg(md, true));
         }
@@ -476,15 +487,15 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
     while (stack.length) {
       const c = stack.pop()!;
       const name = local(c.name);
-      if (name === 'AlternateContent') stack.push(...kids(chosen(c)).reverse());
+      if (name === 'AlternateContent') pushReversed(stack, kids(chosen(c)));
       else if (name === 'p') {
         const outer = pendingBoxes;
         pendingBoxes = [];
         out.push(segsText(paragraphSegs(c, chain(styles, attr(kid(kid(c, 'pPr'), 'pStyle'), 'val'))), true));
         // The paragraph's text boxes come next, in order.
-        for (const box of pendingBoxes.reverse()) stack.push(...kids(box).reverse());
+        for (let k = pendingBoxes.length - 1; k >= 0; k--) pushReversed(stack, kids(pendingBoxes[k]!));
         pendingBoxes = outer;
-      } else stack.push(...kids(c).reverse());
+      } else pushReversed(stack, kids(c));
     }
     return out;
   };
@@ -656,10 +667,18 @@ function runChildren(el: XmlElement | undefined): XmlElement[] {
   const stack = kids(el).reverse();
   while (stack.length) {
     const c = stack.pop()!;
-    if (local(c.name) === 'AlternateContent') stack.push(...kids(chosen(c)).reverse());
+    if (local(c.name) === 'AlternateContent') pushReversed(stack, kids(chosen(c)));
     else out.push(c);
   }
   return out;
+}
+
+/**
+ * Push children onto a traversal stack so they pop in document order. One at a time: spreading an
+ * element's children into push() overflows the stack when there are very many of them.
+ */
+function pushReversed(stack: XmlElement[], children: XmlElement[]): void {
+  for (let k = children.length - 1; k >= 0; k--) stack.push(children[k]!);
 }
 
 /** The one copy of alternate content that's read: a choice with a picture, else the fallback. */
@@ -675,7 +694,7 @@ function outside(el: XmlElement, name: string, skip: string): XmlElement[] {
     const c = stack.pop()!;
     const n = local(c.name);
     if (n === name) out.push(c);
-    else if (n !== skip) stack.push(...kids(c).reverse());
+    else if (n !== skip) pushReversed(stack, kids(c));
   }
   return out;
 }
@@ -687,7 +706,7 @@ function outermost(el: XmlElement, name: string): XmlElement[] {
   while (stack.length) {
     const c = stack.pop()!;
     if (local(c.name) === name) out.push(c);
-    else stack.push(...kids(c).reverse());
+    else pushReversed(stack, kids(c));
   }
   return out;
 }

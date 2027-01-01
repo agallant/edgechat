@@ -264,6 +264,29 @@ describe('opening a Word file', () => {
     await expect(docxImport('deep.docx', await zip.generateAsync({ type: 'uint8array' }))).rejects.toThrow('nests its content too deeply');
   });
 
+  it('reads alternate content with very many children', () => {
+    const many = '<w:t>x</w:t>'.repeat(150_000);
+    const out = docxToMarkdown({ document: doc(p(`<w:r><mc:AlternateContent xmlns:mc="mc"><mc:Fallback>${many}</mc:Fallback></mc:AlternateContent></w:r>`)) });
+    expect(out.markdown).toBe('x'.repeat(150_000) + '\n');
+  });
+
+  it('leaves tracked deletions out of equations', () => {
+    const math = (inner: string) => `<m:oMath xmlns:m="m">${inner}</m:oMath>`;
+    const mr = (t: string) => `<m:r><m:t>${t}</m:t></m:r>`;
+    const del = (inner: string) => `<w:del w:id="1" w:author="a">${inner}</w:del>`;
+    const fraction = `<m:f><m:num>${mr('a')}</m:num><m:den>${mr('b')}</m:den></m:f>`;
+    const out = docxToMarkdown({
+      document: doc(p(r('So ') + math(del(mr('x=1')) + `<w:ins w:id="2" w:author="a">${mr('x=2')}</w:ins>`)) + p(r('and ') + math(del(fraction) + mr('y=3')))),
+    });
+    expect(out.markdown).toBe('So `x=2`\n\nand `y=3`\n');
+    expect(out.droppedEquations).toBe(0);
+  });
+
+  it('keeps text in bidirectional wrappers', () => {
+    const out = docxToMarkdown({ document: doc(p(r('A ') + `<w:dir w:val="rtl">${r('שלום')}</w:dir>` + r(' B ') + `<w:bdo w:val="rtl">${r('عالم')}</w:bdo>`)) });
+    expect(out.markdown).toBe('A שלום B عالم\n');
+  });
+
   it('round-trips what the Word export writes', async () => {
     const source = [
       '# Plan',
