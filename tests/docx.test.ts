@@ -160,6 +160,50 @@ describe('Word export', () => {
     expect(await zip.file('word/document.xml')!.async('string')).toContain('Heading1');
   });
 
+  it('gives every item its mark, whatever the item starts with', () => {
+    const marks = (markdown: string) => [...docxParts(markdown).body.matchAll(/<w:ilvl w:val="(\d)"\/><w:numId w:val="(\d+)"\/>/g)].map((m) => `${m[1]}:${m[2]}`);
+    // A nested list first: the outer item's mark comes before it, then the next item's.
+    expect(marks('1. - child\n2. next\n')).toEqual(['0:2', '1:1', '0:2']);
+    // A code block first: its first line carries the mark, later lines don't.
+    const codeMd = '1. ```\n   one\n   two\n   ```\n2. next\n';
+    expect(marks(codeMd)).toEqual(['0:2', '0:2']);
+    const code = paras(docxParts(codeMd).body);
+    expect(code[0]).toContain('<w:pStyle w:val="Code"/><w:numPr>');
+    expect(code[1]).toContain('<w:ind w:left="720"/>');
+    // A heading first: the heading itself is numbered, with no empty numbered paragraph after.
+    const head = paras(docxParts('1. # Big\n2. next\n').body);
+    expect(head).toHaveLength(2);
+    expect(head[0]).toContain('<w:pStyle w:val="Heading1"/><w:numPr>');
+    // A table first: the mark goes on a paragraph before it, and the table lines up with the item's text.
+    const tableMd = '1. | a |\n   | - |\n   | b |\n2. next\n';
+    expect(marks(tableMd)).toEqual(['0:2', '0:2']);
+    const tbl = docxParts(tableMd).body;
+    expect(tbl.indexOf('<w:numId')).toBeLessThan(tbl.indexOf('<w:tbl>'));
+    expect(tbl).toContain('<w:tblInd w:w="720" w:type="dxa"/>');
+    expect(balanced(tbl)).toBe(true);
+  });
+
+  it('keeps a numbered list that starts at 0', () => {
+    expect(docxParts('0. zero\n1. one\n').ordered).toEqual([{ start: 0, level: 0 }]);
+    expect(docxParts('1. one\n').ordered).toEqual([{ start: 1, level: 0 }]);
+  });
+
+  it('keeps the code look for code inside a link', () => {
+    const { body } = docxParts('[`code`](https://a.test)');
+    expect(body).toContain('<w:rStyle w:val="Hyperlink"/><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/>');
+  });
+
+  it('reads a JPEG size past fill bytes before a marker', () => {
+    const filled = Uint8Array.from([0xff, 0xd8, 0xff, 0xff, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xff, 0xc0, 0, 11, 8, 0, 6, 0, 7, 3, 0, 0, 0]);
+    expect(imageSize(filled, 'jpeg')).toEqual({ w: 7, h: 6 });
+  });
+
+  it('writes the Code style’s paragraph properties in the order Word requires', () => {
+    const styles = docxFiles('t', 'x')['word/styles.xml'] as string;
+    const code = /<w:style w:type="paragraph" w:styleId="Code">.*?<\/w:style>/.exec(styles)![0];
+    expect(code.indexOf('<w:shd')).toBeLessThan(code.indexOf('<w:spacing'));
+  });
+
   it('writes an empty document', () => {
     const files = docxFiles('Empty', '');
     expect(files['word/document.xml']).toContain('<w:body><w:sectPr>');

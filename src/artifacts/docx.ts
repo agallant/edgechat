@@ -56,6 +56,8 @@ interface Run {
   link: number | null;
 }
 
+const MONO = 'Consolas';
+const CODE_FILL = 'F2F2F2';
 const EMU_PER_PX = 9525;
 /** The widest a picture is placed: 6 inches, the text width of a Letter or A4 page with 1" margins. */
 const MAX_WIDTH_EMU = 6 * 914400;
@@ -70,6 +72,8 @@ export function imageSize(data: Uint8Array, type: DocxImage['type']): { w: numbe
   let i = 2;
   while (i + 9 < data.length) {
     if (data[i] !== 0xff) return null;
+    // Any number of 0xFF fill bytes may come before a marker.
+    while (data[i + 1] === 0xff && i + 10 < data.length) i++;
     const marker = data[i + 1]!;
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { w: u16(i + 7), h: u16(i + 5) };
     i += 2 + u16(i + 2);
@@ -100,28 +104,36 @@ export function docxParts(markdown: string): DocxParts {
   const ordered: DocxParts['ordered'] = [];
   const out: string[] = [];
 
-  // Where we are: the lists around us (their numbering id), whether the current item's first
-  // paragraph has had its mark yet, quotes, and table state.
-  const lists: { num: number }[] = [];
-  let itemFresh = false;
+  // Where we are: the lists around us, each with its numbering id and whether its current item
+  // has had its mark yet; quotes; and table state.
+  const lists: { num: number; fresh: boolean }[] = [];
+  const top = () => lists[lists.length - 1];
   let quote = 0;
   let heading = 0;
   // A table being read: its rows, each a header flag and its cells' XML; and the open cell.
-  let table: { rows: { head: boolean; cells: string[] }[]; cell: { head: boolean; align: string | null } | null } | null = null;
+  let table: { rows: { head: boolean; cells: string[] }[]; cell: { head: boolean; align: string | null } | null; indent: number } | null = null;
 
+  const linkIds = new Map<string, number>();
   const linkId = (href: string): number => {
-    const at = links.indexOf(href);
-    if (at >= 0) return at + 1;
-    links.push(href);
-    return links.length;
+    let id = linkIds.get(href);
+    if (id === undefined) {
+      links.push(href);
+      id = links.length;
+      linkIds.set(href, id);
+    }
+    return id;
   };
 
   const runProps = (r: Run, code = false): string => {
+    // A run has one character style: code in a link keeps the link's, with the code look added directly.
+    const linkedCode = code && r.link !== null;
     const p = [
       r.link !== null ? '<w:rStyle w:val="Hyperlink"/>' : code ? '<w:rStyle w:val="CodeChar"/>' : '',
+      linkedCode ? `<w:rFonts w:ascii="${MONO}" w:hAnsi="${MONO}" w:cs="${MONO}"/>` : '',
       r.bold ? '<w:b/>' : '',
       r.italic ? '<w:i/>' : '',
       r.strike ? '<w:strike/>' : '',
+      linkedCode ? `<w:shd w:val="clear" w:color="auto" w:fill="${CODE_FILL}"/>` : '',
     ].join('');
     return p ? `<w:rPr>${p}</w:rPr>` : '';
   };
@@ -223,17 +235,25 @@ export function docxParts(markdown: string): DocxParts {
     return parts.join('');
   };
 
-  const paraProps = (): string => {
-    if (heading) return `<w:pPr><w:pStyle w:val="Heading${heading}"/></w:pPr>`;
-    const style = quote ? '<w:pStyle w:val="Quote"/>' : lists.length ? '<w:pStyle w:val="ListParagraph"/>' : '';
-    if (!lists.length) return style ? `<w:pPr>${style}</w:pPr>` : '';
-    const level = Math.min(lists.length, 9) - 1;
-    if (itemFresh) {
-      itemFresh = false;
-      return `<w:pPr>${style}<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${lists[lists.length - 1]!.num}"/></w:numPr></w:pPr>`;
-    }
-    // A later paragraph of an item lines up with its text, without a mark.
-    return `<w:pPr>${style}<w:ind w:left="${720 * (level + 1)}"/></w:pPr>`;
+  /** The item's mark, if it hasn't had one yet (and now has), else null. */
+  const takeMark = (): string | null => {
+    const list = top();
+    if (!list?.fresh) return null;
+    list.fresh = false;
+    return `<w:numPr><w:ilvl w:val="${Math.min(lists.length, 9) - 1}"/><w:numId w:val="${list.num}"/></w:numPr>`;
+  };
+  /** Where a list's later content lines up: with its items' text. */
+  const listIndent = () => `<w:ind w:left="${720 * Math.min(lists.length, 9)}"/>`;
+
+  /** A paragraph's properties: its style, then in a list the item's mark or the indent of its text. */
+  const paraProps = (style = heading ? `Heading${heading}` : quote ? 'Quote' : lists.length ? 'ListParagraph' : ''): string => {
+    const st = style ? `<w:pStyle w:val="${style}"/>` : '';
+    if (!lists.length) return st ? `<w:pPr>${st}</w:pPr>` : '';
+    return `<w:pPr>${st}${takeMark() ?? listIndent()}</w:pPr>`;
+  };
+  /** An empty paragraph holding the item's mark, when the item starts with something that can't carry one. */
+  const markFirst = () => {
+    if (top()?.fresh) emit(`<w:p>${paraProps('ListParagraph')}</w:p>`);
   };
 
   const emit = (xml: string) => {
@@ -268,11 +288,16 @@ export function docxParts(markdown: string): DocxParts {
         inTask = false;
         break;
       case 'bullet_list_open':
-        lists.push({ num: 1 });
+        markFirst();
+        lists.push({ num: 1, fresh: false });
         break;
       case 'ordered_list_open': {
-        ordered.push({ start: Number(attr(t, 'start') ?? 1) || 1, level: Math.min(lists.length, 8) });
-        lists.push({ num: ordered.length + 1 });
+        markFirst();
+        // 0 is a real start; only a missing or unreadable one means 1.
+        const raw = attr(t, 'start');
+        const start = raw === null ? 1 : Number(raw);
+        ordered.push({ start: Number.isFinite(start) ? start : 1, level: Math.min(lists.length, 8) });
+        lists.push({ num: ordered.length + 1, fresh: false });
         break;
       }
       case 'bullet_list_close':
@@ -280,13 +305,12 @@ export function docxParts(markdown: string): DocxParts {
         lists.pop();
         break;
       case 'list_item_open':
-        itemFresh = true;
+        top()!.fresh = true;
         inTask = true;
         break;
       case 'list_item_close':
         // An item with no paragraph of its own (empty) still gets its mark.
-        if (itemFresh) emit(`<w:p>${paraProps()}</w:p>`);
-        itemFresh = false;
+        markFirst();
         inTask = false;
         break;
       case 'blockquote_open':
@@ -298,16 +322,20 @@ export function docxParts(markdown: string): DocxParts {
       case 'fence':
       case 'code_block': {
         const lines = t.content.replace(/\n$/, '').split('\n');
-        const ind = lists.length ? `<w:ind w:left="${720 * Math.min(lists.length, 9)}"/>` : '';
-        for (const line of lines) emit(`<w:p><w:pPr><w:pStyle w:val="Code"/>${ind}</w:pPr>${textRun(line, { bold: 0, italic: 0, strike: 0, link: null })}</w:p>`);
-        itemFresh = false;
+        // The first line carries the item's mark when the item starts with the code.
+        for (const line of lines) {
+          const place = lists.length ? (takeMark() ?? listIndent()) : '';
+          emit(`<w:p><w:pPr><w:pStyle w:val="Code"/>${place}</w:pPr>${textRun(line, { bold: 0, italic: 0, strike: 0, link: null })}</w:p>`);
+        }
         break;
       }
       case 'hr':
         emit('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="999999"/></w:pBdr></w:pPr></w:p>');
         break;
       case 'table_open':
-        table = { rows: [], cell: null };
+        // A table can't hold the item's mark: it goes on a paragraph before, and the table lines up with the item's text.
+        markFirst();
+        table = { rows: [], cell: null, indent: 720 * Math.min(lists.length, 9) };
         break;
       case 'tr_open':
         table!.rows.push({ head: false, cells: [] });
@@ -335,7 +363,7 @@ export function docxParts(markdown: string): DocxParts {
           })
           .join('');
         out.push(
-          `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>${'<w:gridCol/>'.repeat(cols)}</w:tblGrid>${rows}</w:tbl><w:p/>`,
+          `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/>${tb.indent ? `<w:tblInd w:w="${tb.indent}" w:type="dxa"/>` : ''}</w:tblPr><w:tblGrid>${'<w:gridCol/>'.repeat(cols)}</w:tblGrid>${rows}</w:tbl><w:p/>`,
         );
         break;
       }
@@ -366,7 +394,7 @@ function stylesXml(): string {
     [36, 30, 26, 24, 22, 22].map((s, i) => heading(i + 1, s)).join('') +
     '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="40"/><w:contextualSpacing/></w:pPr></w:style>' +
     '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:pPr><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="BBBBBB"/></w:pBdr><w:ind w:left="360"/></w:pPr><w:rPr><w:i/><w:color w:val="555555"/></w:rPr></w:style>' +
-    '<w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="20"/></w:rPr></w:style>' +
+    '<w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="20"/></w:rPr></w:style>' +
     '<w:style w:type="character" w:styleId="CodeChar"><w:name w:val="Code Char"/><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/></w:rPr></w:style>' +
     '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>' +
     '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders>' +
