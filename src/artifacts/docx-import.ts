@@ -493,7 +493,8 @@ function writeBlocks(all: Block[]): string {
     const sameList = b.kind === 'li' && prev === 'li' && !(b.level === 0 && topList && (topList.list !== b.list || topList.ordered !== b.ordered));
     if (b.kind === 'li' && b.level === 0) {
       // Only a list of the same kind needs it: a bulleted one ends a numbered one by itself.
-      alt = prev === 'li' && !sameList && topList?.ordered === b.ordered ? !alt : false;
+      // The list keeps its marker for all its items; only a new list changes it.
+      if (!sameList) alt = prev === 'li' && topList?.ordered === b.ordered ? !alt : false;
       topList = { list: b.list, ordered: b.ordered };
     }
     // A numbered list that doesn't start at 1 can only start after a blank line.
@@ -540,7 +541,7 @@ function writeBlocks(all: Block[]): string {
       case 'table': {
         const cols = Math.max(1, maxOf(b.rows.map((r) => r.length)));
         // Every row is padded to the widest, so a sparse table can grow far past its file.
-        if (length + (b.rows.length + 1) * (cols * 3 + 2) > MAX_CONTENT) throw new TooLong();
+        if (length + (b.rows.length + 1) * (cols * 3 + 2) + 1 > MAX_CONTENT) throw new TooLong();
         const row = (r: string[]) => `| ${Array.from({ length: cols }, (_, k) => r[k] || ' ').join(' | ')} |`;
         const [head = [], ...rest] = b.rows;
         text = [row(head), `|${' --- |'.repeat(cols)}`, ...rest.map(row)].join('\n');
@@ -549,7 +550,8 @@ function writeBlocks(all: Block[]): string {
     }
     out.push(sep + text);
     length += sep.length + text.length;
-    if (length > MAX_CONTENT) throw new TooLong();
+    // One more for the newline that ends the document.
+    if (length + 1 > MAX_CONTENT) throw new TooLong();
     prev = b.kind;
     if (b.kind === 'li') prevLevel = b.level;
     else prevLevel = -1;

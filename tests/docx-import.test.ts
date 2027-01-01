@@ -6,11 +6,11 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { toString } from 'mdast-util-to-string';
 import { gfm } from 'micromark-extension-gfm';
+import { docxFiles } from '../src/artifacts/docx';
+import { MAX_CONTENT } from '../src/artifacts/store';
 
 /** Markdown as the editor reads it: remark with GFM, as Milkdown's gfm preset sets up. */
 const gfmParse = (s: string): Root => fromMarkdown(s, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-import { docxFiles } from '../src/artifacts/docx';
-import { MAX_CONTENT } from '../src/artifacts/store';
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="r"';
 const doc = (body: string) => `<w:document ${W}><w:body>${body}</w:body></w:document>`;
@@ -446,5 +446,21 @@ describe('opening a Word file', () => {
     zip.file('word/document.xml', doc(body));
     const file = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
     await expect(docxImport('x.docx', file)).rejects.toThrow('too large');
+  });
+
+  it('keeps the other marker on every item of a restarted list', () => {
+    const out = md(li('first', 3) + li('restart-1', 2) + li('restart-2', 2), { numbering: NUMBERING });
+    expect(out).toBe('1. first\n\n5) restart-1\n6) restart-2\n');
+    const lists = gfmParse(out).children.filter((n): n is List => n.type === 'list');
+    expect(lists.map((l) => [l.start, l.children.length])).toEqual([
+      [1, 1],
+      [5, 2],
+    ]);
+  });
+
+  it('counts the closing newline toward the content limit', () => {
+    const exact = 'x'.repeat(MAX_CONTENT);
+    expect(() => docxToMarkdown({ document: doc(p(r(exact))) })).toThrow(TooLong);
+    expect(docxToMarkdown({ document: doc(p(r(exact.slice(1)))) }).markdown.length).toBe(MAX_CONTENT);
   });
 });
