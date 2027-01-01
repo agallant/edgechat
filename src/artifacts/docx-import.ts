@@ -162,7 +162,7 @@ const SAFE_LINK = /^(?:https?:|mailto:)/i;
 
 /** Text escaped so Markdown shows it as written: marks, brackets and angle brackets. */
 export function escapeMarkdown(s: string): string {
-  return s.replace(/[\\`*[\]<>~]/g, '\\$&').replace(/(^|[^\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (m) => m.replace('_', '\\_'));
+  return s.replace(/[\\`*[\]<>~]/g, '\\$&').replace(/&(?=#?\w+;)/g, '\\&').replace(/(^|[^\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (m) => m.replace('_', '\\_'));
 }
 
 /** Code text in backticks: a run longer than any inside it, padded when it starts or ends with one. */
@@ -521,6 +521,49 @@ function base64(data: Uint8Array): string {
   return btoa(bin);
 }
 
+/** The most one XML part of a Word file may unpack to: a small zip can't balloon past this. */
+export const PART_LIMIT = 64_000_000;
+
+/** A zip entry's bytes, or null once it unpacks past `limit` (read in pieces, and stopped there). */
+export function readCapped(f: JSZip.JSZipObject, limit: number): Promise<Uint8Array | null> {
+  return new Promise((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    let done = false;
+    // JSZip's internalStream is public at run time but missing from its types.
+    const stream = (f as unknown as { internalStream(type: 'uint8array'): JSZip.JSZipStreamHelper<Uint8Array> }).internalStream('uint8array');
+    stream
+      .on('data', (chunk) => {
+        if (done) return;
+        size += chunk.length;
+        if (size > limit) {
+          done = true;
+          stream.pause();
+          resolve(null);
+        } else chunks.push(chunk);
+      })
+      .on('error', (e) => {
+        if (done) return;
+        done = true;
+        reject(e);
+      })
+      .on('end', () => {
+        if (done) return;
+        done = true;
+        const out = new Uint8Array(size);
+        let at = 0;
+        for (const c of chunks) {
+          out.set(c, at);
+          at += c.length;
+        }
+        resolve(out);
+      })
+      .resume();
+  });
+}
+
+const TOO_LARGE = 'That file is too large to open as a document here.';
+
 /** What to make from a Word file: a document's title and Markdown. Throws when it isn't one, or is too large. */
 export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Array): Promise<{ title: string; content: string; droppedImages: number }> {
   let zip: JSZip;
@@ -529,12 +572,27 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   } catch {
     throw new Error('That file isn’t a Word document this can read.');
   }
-  const read = (name: string) => zip.file(name)?.async('string');
+  const text = new TextDecoder();
+  const read = async (name: string): Promise<string | undefined> => {
+    const f = zip.file(name);
+    if (!f) return undefined;
+    const bytes = await readCapped(f, PART_LIMIT);
+    if (!bytes) throw new Error(TOO_LARGE);
+    return text.decode(bytes);
+  };
   const document = await read('word/document.xml');
   if (!document) throw new Error('That file isn’t a Word document this can read.');
+  // A picture past the budget on its own can never be embedded, so it isn't unpacked, and
+  // unpacking stops once a few budgets' worth are in (the rest show as their descriptions).
   const media = new Map<string, Uint8Array>();
+  let mediaBytes = 0;
   for (const f of Object.values(zip.files)) {
-    if (!f.dir && /^word\/media\/[^/]+\.(?:png|jpe?g|gif)$/i.test(f.name)) media.set(f.name, await f.async('uint8array'));
+    if (mediaBytes > 4 * IMAGE_BUDGET) break;
+    if (f.dir || !/^word\/media\/[^/]+\.(?:png|jpe?g|gif)$/i.test(f.name)) continue;
+    const data = await readCapped(f, IMAGE_BUDGET);
+    if (!data) continue;
+    mediaBytes += data.length;
+    media.set(f.name, data);
   }
   const src: DocxSource = {
     document,
@@ -550,7 +608,7 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
     const without = docxToMarkdown({ ...src, media: new Map() });
     result = { ...without, droppedImages: without.droppedImages };
   }
-  if (result.markdown.length > MAX_CONTENT) throw new Error('That file is too large to open as a document here.');
+  if (result.markdown.length > MAX_CONTENT) throw new Error(TOO_LARGE);
   const named = fileName.replace(/\.[^.]+$/, '').trim();
   const title = (result.title || firstHeading(result.markdown) || named || 'Imported document').slice(0, 200);
   return { title, content: result.markdown, droppedImages: result.droppedImages };

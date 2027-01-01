@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { docxImport, docxToMarkdown, escapeMarkdown, IMAGE_BUDGET } from '../src/artifacts/docx-import';
+import { docxImport, docxToMarkdown, escapeMarkdown, IMAGE_BUDGET, readCapped } from '../src/artifacts/docx-import';
 import { docxFiles } from '../src/artifacts/docx';
 import { MAX_CONTENT } from '../src/artifacts/store';
 
@@ -37,6 +37,8 @@ const li = (text: string, numId: number, ilvl = 0) => p(r(text), `<w:numPr><w:il
 describe('opening a Word file', () => {
   it('escapes text so Markdown shows it as written, underscores inside words left alone', () => {
     expect(escapeMarkdown('a *b* [c] <d> `e` ~f~ \\ snake_case _x_')).toBe('a \\*b\\* \\[c\\] \\<d\\> \\`e\\` \\~f\\~ \\\\ snake_case \\_x\\_');
+    // Text that would read as a character reference stays as written; a lone & needs nothing.
+    expect(escapeMarkdown('&copy; &#169; &x27; Q&A & more')).toBe('\\&copy; \\&#169; \\&x27; Q&A & more');
   });
 
   it('reads bold, italic, struck and code runs, directly or from character styles', () => {
@@ -221,6 +223,25 @@ describe('opening a Word file', () => {
     zip.file('word/media/a.png', new Uint8Array(10_000));
     const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array' }));
     expect(got.content.endsWith('[pic]\n')).toBe(true);
+    expect(got.droppedImages).toBe(1);
+  });
+
+  it('stops unpacking a part once it passes its limit', async () => {
+    const zip = await JSZip.loadAsync(await new JSZip().file('a.xml', 'x'.repeat(200_000)).generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+    const f = zip.file('a.xml')!;
+    expect(await readCapped(f, 100_000)).toBeNull();
+    expect((await readCapped(f, 200_000))?.length).toBe(200_000);
+  });
+
+  it('leaves out a picture past the budget without unpacking it', async () => {
+    const zip = new JSZip();
+    const rels = `<Relationships xmlns="x"><Relationship Id="i1" Target="media/a.png"/></Relationships>`;
+    const pic = `<w:r><w:drawing><wp:docPr xmlns:wp="wp" descr="huge"/><a:blip xmlns:a="a" r:embed="i1"/></w:drawing></w:r>`;
+    zip.file('word/document.xml', doc(p(r('x') + pic)));
+    zip.file('word/_rels/document.xml.rels', rels);
+    zip.file('word/media/a.png', new Uint8Array(IMAGE_BUDGET + 1));
+    const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+    expect(got.content).toBe('x[huge]\n');
     expect(got.droppedImages).toBe(1);
   });
 });
