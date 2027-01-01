@@ -38,6 +38,24 @@ describe('backup reminder', () => {
     expect(backupAge(now + DAY, now)).toBe('today');
   });
 
+  it('counts days by this device’s calendar, across both midnights and a clock change', () => {
+    const tz = process.env.TZ;
+    process.env.TZ = 'America/Los_Angeles';
+    try {
+      const at = (d: string) => new Date(d).getTime();
+      // 15:30 local is 23:30 UTC; an hour later is the next UTC day but the same local one.
+      expect(backupAge(at('2027-01-10T15:30:00'), at('2027-01-10T16:30:00'))).toBe('today');
+      // Past local midnight it's yesterday, though it's the same UTC day.
+      expect(backupAge(at('2027-01-10T23:30:00'), at('2027-01-11T00:30:00'))).toBe('yesterday');
+      // Clocks go forward on 14 March 2027 there: still two calendar days.
+      expect(backupAge(at('2027-03-13T00:30:00'), at('2027-03-15T23:30:00'))).toBe('2 days ago');
+      expect(backupAge(at('2027-11-06T23:59:00'), at('2027-11-07T23:59:00'))).toBe('yesterday');
+    } finally {
+      if (tz === undefined) delete process.env.TZ;
+      else process.env.TZ = tz;
+    }
+  });
+
   it('is due with data and no backup in 14 days', () => {
     const now = Date.UTC(2027, 0, 30);
     expect(backupDue(null, false, now)).toBe(false);

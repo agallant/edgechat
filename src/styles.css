@@ -2913,7 +2913,7 @@ table.sheet {
   font-size: 0.85rem;
 }
 
-.backup-due {
+.panel p.backup-due {
   padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid var(--danger);

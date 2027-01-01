@@ -51,10 +51,16 @@ export function markBackedUp(now = Date.now()): void {
   }
 }
 
-/** How long ago a backup was made, in words: "today", "yesterday", "5 days ago", or "never". */
+/** The local calendar day a time falls on, as a day count: whole days apart whatever the clock changes in between. */
+function localDay(t: number): number {
+  const d = new Date(t);
+  return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY);
+}
+
+/** How long ago a backup was made, by this device's calendar: "today", "yesterday", "5 days ago", or "never". */
 export function backupAge(last: number | null, now = Date.now()): string {
   if (last === null) return 'never';
-  const days = Math.max(0, Math.floor(now / DAY) - Math.floor(last / DAY));
+  const days = Math.max(0, localDay(now) - localDay(last));
   return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { artifacts, exportArtifacts, importBackup } from '../artifacts/artifacts';
+import { artifacts, exportArtifacts, importBackup, loadArtifacts } from '../artifacts/artifacts';
 import { backupAge, backupDue, backupSettings, keepStorage, lastBackup, markBackedUp, restoredSettings, storageKept } from '../backup';
 import { reduced, resetBudget } from '../llm/budget';
 import { systemPromptFor, systemRoom } from '../chat/active-prompt';
@@ -70,6 +70,8 @@ export function SettingsView() {
   const [kept, setKept] = useState<boolean | undefined>(undefined);
   useEffect(() => {
     void storageKept().then(setKept);
+    // Artifacts load with their own screen; the reminder needs to know about them here too.
+    loadArtifacts().catch(() => undefined);
   }, []);
   const hasData = conversations.value.length > 0 || allNotes.value.length > 0 || artifacts.value.length > 0;
 
@@ -84,8 +86,11 @@ export function SettingsView() {
       const [notes, docs] = await Promise.all([exportNotes(), exportArtifacts()]);
       const file = { ...(await exportChats()), notes: notes ?? [], artifacts: docs ?? [], settings: backupSettings(settings.value) };
       download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, file);
-      markBackedUp();
-      setLast(lastBackup());
+      // A file missing part of the data isn't a full backup: the reminder stays.
+      if (notes !== null && docs !== null) {
+        markBackedUp();
+        setLast(lastBackup());
+      }
       const parts = ['chats', notes?.length ? 'notes' : '', docs?.length ? 'documents' : '', 'settings'].filter(Boolean);
       const missing = [notes === null ? 'notes' : '', docs === null ? 'documents' : ''].filter(Boolean);
       setNote(
