@@ -152,13 +152,13 @@ describe('opening a Word file', () => {
     const rels = `<Relationships xmlns="x"><Relationship Id="l1" Target="https://a.test/x|y" TargetMode="External"/></Relationships>`;
     const mono = '<w:rFonts w:ascii="Consolas"/>';
     const out = md(
-      `<w:tbl><w:tr>${tc(p(r('H')))}${tc(p(r('I')))}${tc(p(r('J')))}</w:tr>` +
-        `<w:tr>${tc(p(r('a\\|b \\')))}${tc(p(r('x | y', mono)))}${tc(p(`<w:hyperlink r:id="l1">${r('go')}</w:hyperlink>`))}</w:tr></w:tbl>`,
+      `<w:tbl><w:tr>${tc(p(r('H')))}${tc(p(r('I')))}${tc(p(r('K')))}${tc(p(r('J')))}</w:tr>` +
+        `<w:tr>${tc(p(r('a\\|b \\')))}${tc(p(r('x | y', mono)))}${tc(p(r('a\\|b\\', mono)))}${tc(p(`<w:hyperlink r:id="l1">${r('go')}</w:hyperlink>`))}</w:tr></w:tbl>`,
       { rels },
     );
     const html = new MarkdownIt().render(out);
     const cells = [...html.matchAll(/<td>(.*?)<\/td>/g)].map((m) => m[1]);
-    expect(cells).toEqual(['a\\|b \\', '<code>x | y</code>', '<a href="https://a.test/x%7Cy">go</a>']);
+    expect(cells).toEqual(['a\\|b \\', '<code>x | y</code>', '<code>a\\|b\\</code>', '<a href="https://a.test/x%7Cy">go</a>']);
   });
 
   it('embeds PNG, JPEG and GIF pictures within a budget, and describes the rest', () => {

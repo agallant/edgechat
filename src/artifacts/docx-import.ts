@@ -182,7 +182,8 @@ export function escapeMarkdown(s: string, cell = false): string {
 /** Code text in backticks: a run longer than any inside it, padded when it starts or ends with one. */
 function codeSpan(s: string, cell = false): string {
   // In a table cell a pipe ends the cell even inside code: GFM reads `\|` there as the pipe itself.
-  if (cell) s = s.replace(/\|/g, '\\|');
+  // Backslashes stay single: GFM turns only `\|` back into `|`, and code shows every other one.
+  if (cell) s = s.split('|').join('\\|');
   const longest = maxOf(Array.from(s.matchAll(/`+/g), (m) => m[0].length));
   const ticks = '`'.repeat(longest + 1);
   // Markdown takes one space off each end when both have one, so those ends get one more.
