@@ -33,11 +33,22 @@ describe('opening a Markdown file', () => {
     const deck = '---\nmarp: true # enable slides\n---\n\n# Deck';
     expect(markdownImport('d.md', deck)).toEqual({ kind: 'slides', title: 'Deck', content: deck });
     expect(markdownImport('d.md', '---\nmarp: false\n---\n# Doc').kind).toBe('doc');
+    const quotedKey = '---\nmarp: true\n"theme": default\n\'title\': Quoted\n---\n# Deck';
+    expect(markdownImport('d.md', quotedKey)).toEqual({ kind: 'slides', title: 'Quoted', content: quotedKey });
+    expect(markdownImport('x.md', "---\ntitle: 'Bob''s plan'\n---\n").title).toBe("Bob's plan");
+    expect(markdownImport('x.md', "---\ntitle: 'It''s a plan'\n---\n").title).toBe("It's a plan");
+    expect(markdownImport('x.md', '---\ntitle: "Say \\"hi\\" \\\\ bye"\n---\n').title).toBe('Say "hi" \\ bye');
+    expect(markdownImport('x.md', '---\ntitle: "unclosed\n---\n# Heading').title).toBe('"unclosed');
   });
 
   it('keeps a file that opens with a rule rather than front matter whole', () => {
     const text = '---\n# Important\nKeep this paragraph.\n\n---\n\n# Next\nMore.';
     expect(markdownImport('notes.md', text)).toEqual({ kind: 'doc', title: 'Important', content: text });
+    for (const kept of ['---\n- Important task\n- Another task\n---\n# Next', '---\n    code sample\n---\n# Next', '---\n# just a comment?\n---\n# Next']) {
+      expect(markdownImport('notes.md', kept).content).toBe(kept);
+    }
+    const listed = '---\ntags:\n  - a\n- b\n---\n# Body';
+    expect(markdownImport('notes.md', listed).content).toBe('# Body');
   });
 
   it('closes a code block only on a fence with nothing after it', () => {
@@ -49,14 +60,19 @@ describe('opening a Markdown file', () => {
     expect(markdownImport('x.md', '# C#').title).toBe('C#');
     expect(markdownImport('x.md', '# Closed ##').title).toBe('Closed');
     expect(markdownImport('x.md', '# snake_case_name').title).toBe('snake_case_name');
+    expect(markdownImport('x.md', '# snake__case__name').title).toBe('snake__case__name');
+    expect(markdownImport('x.md', '# **bold_name** and __strong__').title).toBe('bold_name and strong');
     expect(markdownImport('x.md', '# _Really_ __big__ `code` *now*').title).toBe('Really big code now');
     expect(markdownImport('x.md', '#nospace\n# Real').title).toBe('Real');
+    expect(markdownImport('x.md', '# [Report](https://example.test/' + 'a'.repeat(1200) + ')').title).toBe('Report');
+    expect(markdownImport('x.md', '# [Report](https://example.test/' + 'a'.repeat(9000) + ')').title).toBe('Report');
   });
 
   it('reads a heading with a long run of spaces quickly', () => {
     const started = performance.now();
     expect(markdownImport('x.md', '# a' + ' '.repeat(50_000) + 'b').title.startsWith('a')).toBe(true);
     expect(markdownImport('x.md', '---\ntitle: a' + ' '.repeat(50_000) + 'b\n---\n').title.startsWith('a')).toBe(true);
+    expect(markdownImport('x.md', '# ' + '['.repeat(200_000)).title.startsWith('[')).toBe(true);
     expect(performance.now() - started).toBeLessThan(200);
   });
 
