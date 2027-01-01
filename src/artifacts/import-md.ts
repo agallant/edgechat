@@ -11,25 +11,80 @@ export function isMarkdownFile(name: string, type = ''): boolean {
   return /\.(?:md|markdown|mdown|mkd)$/i.test(name) || type === 'text/markdown' || type === 'text/x-markdown';
 }
 
-/** A front matter's value for `key` (one line, quotes taken off), or ''. */
+/** Whether a block between `---` lines reads as YAML metadata: keys, comments, and what's under them. */
+function isMetadata(front: string): boolean {
+  const lines = front.split('\n').slice(1, -1);
+  return lines.some((l) => /\S/.test(l)) && lines.every((l) => !/\S/.test(l) || /^[\w.-]+[ \t]*:(?:[ \t]|$)/.test(l) || /^[ \t]*#/.test(l) || /^[ \t]/.test(l) || /^-(?:[ \t]|$)/.test(l));
+}
+
+/**
+ * A front matter's value for a top-level `key`, as YAML reads it for a plain title: quotes taken
+ * off, a ` # comment` after it left out, and a block (`>` or `|`) joined into one line; or ''.
+ */
 function frontValue(front: string, key: string): string {
-  const m = new RegExp(`^${key}[ \\t]*:[ \\t]*(.*)$`, 'im').exec(front);
-  return (m?.[1] ?? '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+  const lines = front.split('\n');
+  const at = lines.findIndex((l) => /^[\w.-]+(?=[ \t]*:)/.exec(l)?.[0].toLowerCase() === key);
+  if (at < 0) return '';
+  const raw = lines[at]!.slice(lines[at]!.indexOf(':') + 1).trim();
+  if (raw[0] === '"' || raw[0] === "'") {
+    const close = raw.indexOf(raw[0], 1);
+    if (close > 0) return raw.slice(1, close).trim();
+  }
+  // A comment starts at a # after a space (or at the start), as in YAML.
+  const hash = raw.startsWith('#') ? 0 : raw.search(/[ \t]#/);
+  const value = (hash >= 0 ? raw.slice(0, hash) : raw).trim();
+  if (/^[>|][+-]?\d*$/.test(value)) {
+    // A block scalar: the lines indented under the key, as one line for a title.
+    const block: string[] = [];
+    for (const l of lines.slice(at + 1)) {
+      if (/\S/.test(l) && !/^[ \t]/.test(l)) break;
+      if (/\S/.test(l)) block.push(l.trim());
+    }
+    return block.join(' ');
+  }
+  return value;
+}
+
+/** Inline Markdown taken off a heading's text: links, code, and emphasis markers, not underscores inside words. */
+function plainText(h: string): string {
+  return h
+    .slice(0, 1000)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/(\*\*|__)(?=\S)([^*_]+?)\1/g, '$2')
+    .replace(/\*(?=\S)([^*]+?)\*/g, '$1')
+    .replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_]+?)_(?![\p{L}\p{N}_])/gu, '$1$2')
+    .trim();
+}
+
+/** A line's ATX heading text at level 1, or '': linear, so a long line can't stall it. */
+function headingText(line: string): string {
+  const open = /^ {0,3}#(?=[ \t]|$)/.exec(line);
+  if (!open) return '';
+  let text = line.slice(open[0].length).trim();
+  // A closing run of #s is dropped only when a space comes before it ('C#' stays).
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '#') end--;
+  if (end < text.length && (end === 0 || text[end - 1] === ' ' || text[end - 1] === '\t')) text = text.slice(0, end).trim();
+  return text;
 }
 
 /** The text of the first `# Heading` outside code blocks, with simple inline marks taken off. */
 function firstHeading(body: string): string {
   let fence = '';
   for (const line of body.split('\n')) {
-    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (f) {
-      if (!fence) fence = f[0]!.repeat(f.length);
-      else if (line.trim().startsWith(fence)) fence = '';
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      // Closed by the same mark, at least as long, with nothing but spaces after it.
+      if (f && f[1]![0] === fence[0] && f[1]!.length >= fence.length && !/\S/.test(line.slice(f[0].length))) fence = '';
       continue;
     }
-    if (fence) continue;
-    const h = /^ {0,3}#\s+(.+?)\s*#*\s*$/.exec(line)?.[1];
-    if (h) return h.replace(/[*_`]+/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim();
+    if (f) {
+      fence = f[1]!;
+      continue;
+    }
+    const h = headingText(line);
+    if (h) return plainText(h);
   }
   return '';
 }
@@ -49,9 +104,11 @@ export interface MarkdownImport {
 export function markdownImport(fileName: string, raw: string): MarkdownImport {
   const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   if (text.length > MAX_CONTENT) throw new Error('That file is too large to open as a document here.');
-  const { front, body } = splitFrontMatter(text);
+  const split = splitFrontMatter(text);
+  // A file can open with a rule (`---`) that isn't front matter: then nothing is left out.
+  const { front, body } = split.front && isMetadata(split.front.replace(/\n$/, '')) ? split : { front: '', body: text };
   const named = fileName.replace(/\.[^.]+$/, '').trim();
-  const marp = /^marp[ \t]*:[ \t]*true[ \t]*$/im.test(front);
+  const marp = frontValue(front, 'marp').toLowerCase() === 'true';
   const title = (frontValue(front, 'title') || firstHeading(body) || named || (marp ? 'Imported slides' : 'Imported document')).slice(0, 200);
   return marp ? { kind: 'slides', title, content: text } : { kind: 'doc', title, content: body.replace(/^\n+/, '') };
 }
