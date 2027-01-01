@@ -83,15 +83,17 @@ const firstLoad = new Promise<void>((resolve) => (markLoaded = resolve));
 /**
  * Read the chats from storage. A chat whose latest change failed to save, or that changed while
  * the read was running (the read may predate it), keeps its in-memory version (or stays deleted),
- * so a reload, say after an import, can't undo unsaved or newer work.
+ * so a reload, say after an import, can't undo unsaved or newer work. Resolves true when the
+ * stored chats were read and applied; false when the read failed, or a delete-all during it made
+ * the listing stale.
  */
-export async function loadConversations(): Promise<void> {
+export async function loadConversations(): Promise<boolean> {
   const started = opCount;
   const clearsBefore = clears;
   try {
     const stored = await listConversations();
     // Everything was deleted while we read: the listing is stale, so keep memory as it is.
-    if (clears !== clearsBefore) return;
+    if (clears !== clearsBefore) return false;
     const unsaved = failed.value;
     const mine = (id: string) => unsaved.has(id) || (latestOp.get(id) ?? 0) > started;
     const kept = conversations.value.filter((c) => mine(c.id));
@@ -101,8 +103,10 @@ export async function loadConversations(): Promise<void> {
       recoveryDone = true;
       await recoverReplies();
     }
+    return true;
   } catch {
     storageDown.value = true;
+    return false;
   } finally {
     markLoaded();
   }
@@ -333,7 +337,8 @@ export async function onTabMessage(m: TabMessage): Promise<void> {
       failed.value = new Map();
       return;
     case 'reload':
-      return loadConversations();
+      await loadConversations();
+      return;
   }
 }
 
@@ -412,13 +417,17 @@ export async function exportChats(): Promise<ExportFile> {
   await firstLoad;
   // Read storage again: another tab may have saved or imported chats this one hasn't reloaded yet.
   // Chats with unsaved or newer changes here keep their in-memory version, as in any reload.
-  await loadConversations();
+  // The export's own read decides if it's complete, not an earlier one: a failed read, or one a
+  // delete-all made stale (that delete may yet fail and leave chats stored), leaves it incomplete.
+  exportRead = await loadConversations();
   return exportFile(conversations.value);
 }
 
-/** Whether the latest read of the stored chats (an export's own, after exportChats) worked; if not, an export holds only those in memory. */
+let exportRead = false;
+
+/** Whether the last exportChats read every stored chat; if not, its file holds only those in memory. */
 export function storedChatsRead(): boolean {
-  return !storageDown.value;
+  return exportRead;
 }
 
 function message(role: ChatMessage['role'], content: string): ChatMessage {

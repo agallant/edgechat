@@ -298,7 +298,7 @@ describe('reply recovery', () => {
   it('ignores a malformed draft', async () => {
     storage().setItem(KEY('a1'), '{"conversationId":1}');
     const session = await import('../src/chat/session');
-    await expect(session.loadConversations()).resolves.toBeUndefined();
+    await expect(session.loadConversations()).resolves.toBe(true);
     expect(session.conversations.value).toHaveLength(0);
   });
 

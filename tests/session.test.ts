@@ -87,6 +87,23 @@ describe('chat persistence', () => {
     store.failList = true;
     await session.exportChats();
     expect(session.storedChatsRead()).toBe(false);
+    store.failList = false;
+  });
+
+  it('does not count an export read that a delete-all made stale', async () => {
+    store.stored = [convo('kept')];
+    await session.loadConversations();
+    let release = () => undefined as void;
+    store.holdList = new Promise<void>((r) => (release = r));
+    const exporting = session.exportChats();
+    await settle(); // the export's read is now waiting on storage
+    // Delete everything while the export reads; the delete fails, so the chat is still stored.
+    store.failClear = true;
+    await expect(session.removeAllConversations()).rejects.toThrow('blocked');
+    release();
+    store.holdList = null;
+    expect((await exporting).conversations).toEqual([]);
+    expect(session.storedChatsRead()).toBe(false);
   });
 
   it('reports a failed clear after emptying memory', async () => {
@@ -108,7 +125,7 @@ describe('chat persistence', () => {
 
   it('still clears storage after a failed load, and reports a failed clear', async () => {
     store.failList = true;
-    await session.loadConversations();
+    await session.exportChats();
     // An export now holds only the chats in memory, so it isn't a full backup.
     expect(session.storedChatsRead()).toBe(false);
     const before = store.cleared;
@@ -117,7 +134,7 @@ describe('chat persistence', () => {
     store.failClear = true;
     await expect(session.removeAllConversations()).rejects.toThrow('blocked');
     store.failList = false;
-    await session.loadConversations();
+    await session.exportChats();
     expect(session.storedChatsRead()).toBe(true);
   });
 
