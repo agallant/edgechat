@@ -410,10 +410,13 @@ export async function removeAllConversations(): Promise<void> {
  */
 export async function exportChats(): Promise<ExportFile> {
   await firstLoad;
+  // Read storage again: another tab may have saved or imported chats this one hasn't reloaded yet.
+  // Chats with unsaved or newer changes here keep their in-memory version, as in any reload.
+  await loadConversations();
   return exportFile(conversations.value);
 }
 
-/** Whether the chats stored on the device could be read; if not, an export holds only those in memory. */
+/** Whether the latest read of the stored chats (an export's own, after exportChats) worked; if not, an export holds only those in memory. */
 export function storedChatsRead(): boolean {
   return !storageDown.value;
 }

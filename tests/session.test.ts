@@ -76,6 +76,19 @@ describe('chat persistence', () => {
     expect((await session.exportChats()).conversations.map((c) => c.id)).toEqual(['x']);
   });
 
+  it('reads storage again for an export, so chats another tab saved are in it', async () => {
+    store.stored = [];
+    await session.loadConversations();
+    // Another tab imports a chat; this tab hasn't reloaded.
+    store.stored = [convo('other-tab')];
+    expect((await session.exportChats()).conversations.map((c) => c.id)).toContain('other-tab');
+    expect(session.storedChatsRead()).toBe(true);
+    // And if that read fails, the export says so.
+    store.failList = true;
+    await session.exportChats();
+    expect(session.storedChatsRead()).toBe(false);
+  });
+
   it('reports a failed clear after emptying memory', async () => {
     session.upsert(convo('y'));
     store.failClear = true;

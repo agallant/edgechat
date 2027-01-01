@@ -64,9 +64,9 @@ export function backupAge(last: number | null, now = Date.now()): string {
   return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
-/** Whether to suggest a backup: there's something to lose, and none was made lately. */
+/** Whether to suggest a backup: there's something to lose, and none was made in the last 14 calendar days (as backupAge counts them). */
 export function backupDue(last: number | null, hasData: boolean, now = Date.now()): boolean {
-  return hasData && (last === null || now - last >= REMIND_AFTER_DAYS * DAY);
+  return hasData && (last === null || localDay(now) - localDay(last) >= REMIND_AFTER_DAYS);
 }
 
 /** Whether the browser keeps this site's data when space runs low: true, false, or undefined if it can't say. */

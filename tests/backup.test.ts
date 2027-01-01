@@ -50,6 +50,10 @@ describe('backup reminder', () => {
       // Clocks go forward on 14 March 2027 there: still two calendar days.
       expect(backupAge(at('2027-03-13T00:30:00'), at('2027-03-15T23:30:00'))).toBe('2 days ago');
       expect(backupAge(at('2027-11-06T23:59:00'), at('2027-11-07T23:59:00'))).toBe('yesterday');
+      // The reminder counts the same days: 23:00 to 09:00 fourteen calendar days on is due, though under 14 × 24 hours.
+      expect(backupAge(at('2027-01-01T23:00:00'), at('2027-01-15T09:00:00'))).toBe('14 days ago');
+      expect(backupDue(at('2027-01-01T23:00:00'), true, at('2027-01-15T09:00:00'))).toBe(true);
+      expect(backupDue(at('2027-01-01T23:00:00'), true, at('2027-01-14T23:59:00'))).toBe(false);
     } finally {
       if (tz === undefined) delete process.env.TZ;
       else process.env.TZ = tz;
