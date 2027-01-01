@@ -134,6 +134,20 @@ describe('Word export', () => {
     expect(body).toContain('<wp:extent cx="5486400" cy="1646"/>');
   });
 
+  it('shrinks a tall picture to fit the page height', () => {
+    const tall = png.slice();
+    tall.set([0, 0, 0x27, 0x10], 20); // 10000 px tall
+    const { body } = docxParts(`![t](data:image/png;base64,${b64(tall)})`);
+    expect(body).toContain('<wp:extent cx="1554" cy="7772400"/>');
+  });
+
+  it('exports an editor blank line as an empty paragraph', () => {
+    const { body } = docxParts('a\n\n<br />\n\nb\n\n| h |\n| - |\n| <br> |\n\n`<br />` and \\<br />');
+    // The blank line and the empty cell have no text; inline code and the escaped tag keep theirs.
+    expect(text(body)).toBe('abh&lt;br /&gt; and &lt;br /&gt;');
+    expect(body).toContain('<w:p></w:p>');
+  });
+
   it('packages the parts Word needs', async () => {
     const files = docxFiles('Plan & "more"', `Hi [a](https://a.test)\n\n![p](data:image/png;base64,${b64(png)})\n\n2. x\n`, new Date(Date.UTC(2027, 0, 1)));
     expect(Object.keys(files).sort()).toEqual([

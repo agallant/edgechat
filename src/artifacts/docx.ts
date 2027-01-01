@@ -61,6 +61,8 @@ const CODE_FILL = 'F2F2F2';
 const EMU_PER_PX = 9525;
 /** The widest a picture is placed: 6 inches, the text width of a Letter or A4 page with 1" margins. */
 const MAX_WIDTH_EMU = 6 * 914400;
+/** Just under the 9 inches between the page's top and bottom margins: Word never splits a picture. */
+const MAX_HEIGHT_EMU = 8.5 * 914400;
 
 /** A picture's size in pixels from its header, or null when it can't be read. */
 export function imageSize(data: Uint8Array, type: DocxImage['type']): { w: number; h: number } | null {
@@ -145,12 +147,9 @@ export function docxParts(markdown: string): DocxParts {
     if (!size || !size.w || !size.h) return '';
     const n = images.length + 1;
     images.push({ name: `image${n}.${img.type === 'jpeg' ? 'jpg' : img.type}`, data: img.data, type: img.type });
-    let cx = size.w * EMU_PER_PX;
-    let cy = size.h * EMU_PER_PX;
-    if (cx > MAX_WIDTH_EMU) {
-      cy = Math.round((cy * MAX_WIDTH_EMU) / cx);
-      cx = MAX_WIDTH_EMU;
-    }
+    const scale = Math.min(1, MAX_WIDTH_EMU / (size.w * EMU_PER_PX), MAX_HEIGHT_EMU / (size.h * EMU_PER_PX));
+    const cx = Math.round(size.w * EMU_PER_PX * scale);
+    const cy = Math.round(size.h * EMU_PER_PX * scale);
     const name = xmlText(alt || `Picture ${n}`);
     return (
       `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/>` +
@@ -276,17 +275,21 @@ export function docxParts(markdown: string): DocxParts {
       case 'paragraph_open':
         paraOpen = table ? '' : paraProps();
         break;
-      case 'inline':
+      case 'inline': {
+        // The editor saves a kept empty paragraph as a lone `<br />`; markdown-it (html off) would
+        // show it as text, so it becomes an empty paragraph, as the other exports read it.
+        const kids = /^<br\s*\/?>$/i.test(t.content.trim()) ? [] : (t.children ?? []);
         if (table?.cell) {
           const { head, align } = table.cell;
           const jc = align ? `<w:pPr><w:jc w:val="${align}"/></w:pPr>` : '';
-          emit(`<w:p>${jc}${inline(t.children ?? [], false, head)}</w:p>`);
+          emit(`<w:p>${jc}${inline(kids, false, head)}</w:p>`);
           break;
         }
-        emit(`<w:p>${paraOpen ?? ''}${inline(t.children ?? [], inTask)}</w:p>`);
+        emit(`<w:p>${paraOpen ?? ''}${inline(kids, inTask)}</w:p>`);
         paraOpen = null;
         inTask = false;
         break;
+      }
       case 'bullet_list_open':
         markFirst();
         lists.push({ num: 1, fresh: false });
