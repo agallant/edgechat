@@ -201,6 +201,8 @@ describe('Word export', () => {
   it('writes the Code style’s paragraph properties in the order Word requires', () => {
     const styles = docxFiles('t', 'x')['word/styles.xml'] as string;
     const code = /<w:style w:type="paragraph" w:styleId="Code">.*?<\/w:style>/.exec(styles)![0];
+    expect(code).toContain('<w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/>');
+    expect(code).toContain('<w:spacing ');
     expect(code.indexOf('<w:shd')).toBeLessThan(code.indexOf('<w:spacing'));
   });
 
