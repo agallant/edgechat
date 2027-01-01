@@ -3,7 +3,7 @@ import { downloadText, escapeHtml, fileName, htmlPage, printHtml } from '../arti
 import { fitName, freshName, MAX_SHEETS, nameProblem, namesInExport, pagesOf, renameRefs, storedOf, type Page, type SheetPage, type SheetsLeft } from '../sheets/book';
 import { fillByExample } from '../sheets/example';
 import { acceptFunction, fillDown, suggestFunctions } from '../sheets/fill';
-import { CellError, display, evaluateBook, evaluateSheet, type Value } from '../sheets/formula';
+import { autoFormat, CellError, display, evaluateBook, evaluateSheet, type Value } from '../sheets/formula';
 import { colName, detectSeparator, MAX_COLS, MAX_ROWS, padGrid, readCsv, refName, toCsv, trimGrid, type Grid } from '../sheets/grid';
 import { FORMAT_CHOICES, formatNumberAs, withFormat, withFormats, type Formats } from '../sheets/numfmt';
 import { fromXlsxBook, toXlsxBook, valuesGrid } from '../sheets/xlsx';
@@ -22,9 +22,9 @@ function sized(g: Grid): Grid {
   return padGrid(g, Math.max(30, t.length + SPARE_ROWS), Math.max(8, (t[0]?.length ?? 0) + SPARE_COLS));
 }
 
-/** What a cell shows: its value, through the cell's number format when it has one. */
-function shown(v: Value, code: string | undefined): string {
-  return (typeof v === 'number' && formatNumberAs(v, code)) || display(v);
+/** What a cell shows: its value, through the cell's number format, or a date's when it's a date and has none. */
+function shown(v: Value, code: string | undefined, raw: string): string {
+  return (typeof v === 'number' && formatNumberAs(v, code || autoFormat(raw))) || display(v);
 }
 
 const kindOf = (v: Value) => (v instanceof CellError ? 'err' : typeof v === 'number' ? 'num' : typeof v === 'boolean' ? 'bool' : '');
@@ -396,7 +396,7 @@ export function SheetView({ id }: { id: string }) {
         </div>
       ) : (
         <p class="sheet-value hint" aria-live="polite">
-          {raw.startsWith('=') && draft === null ? `= ${shown(v, formats?.[pickedRef])}` : ' '}
+          {raw.startsWith('=') && draft === null ? `= ${shown(v, formats?.[pickedRef], raw)}` : ' '}
         </p>
       )}
       {draft === null && (
@@ -506,7 +506,7 @@ export function SheetView({ id }: { id: string }) {
                   <th scope="row" class={r === at.r ? 'on' : ''}>
                     {r + 1}
                   </th>
-                  {row.map((_, c) => {
+                  {row.map((cellRaw, c) => {
                     const val = values[r]?.[c] ?? null;
                     const picked = r === at.r && c === at.c;
                     return (
@@ -520,7 +520,7 @@ export function SheetView({ id }: { id: string }) {
                         // An edit in progress is saved as the bar loses focus to the cell.
                         onClick={() => (picked ? startEdit() : setAt({ c, r }))}
                       >
-                        {shown(val, formats?.[refName(c, r)])}
+                        {shown(val, formats?.[refName(c, r)], cellRaw)}
                       </td>
                     );
                   })}
@@ -531,7 +531,8 @@ export function SheetView({ id }: { id: string }) {
         </div>
         <p class="hint sheet-help">
           Formulas start with <code>=</code>: <code>=SUM(A1:A9)</code>, <code>=AVERAGE(B2:B5)</code>, <code>=IF(C2&gt;100,"high","ok")</code>,{' '}
-          <code>=A2&amp;" "&amp;B2</code>. Also MIN, MAX, COUNT, COUNTIF, SUMIF, ROUND, VLOOKUP, IFERROR and more. Start with <code>'</code> to keep
+          <code>=A2&amp;" "&amp;B2</code>. Also MIN, MAX, COUNTIF, SUMIF, ROUND, XLOOKUP, IFERROR and more. Dates typed year first
+          (<code>2027-01-31</code>) add and subtract, with TODAY, EDATE, DATEDIF, NETWORKDAYS and the like. Start with <code>'</code> to keep
           text as written (<code>'00123</code>). <strong>By example</strong> fills a column from a cell or two typed in it (a last name beside a full
           name). Tap the shown sheet’s tab to rename or delete it, and <strong>+</strong> to add a sheet. A formula reads another sheet by its name:{' '}
           <code>=Costs!B2</code>, or <code>=SUM('My sheet'!A1:A9)</code> when the name has spaces. Up to {MAX_ROWS} rows and {MAX_COLS} columns.
@@ -546,11 +547,12 @@ function tableHtml(title: string, book: Page[]): string {
   const named = namesInExport(book);
   const all = evaluateBook(book);
   const tables = book.map(({ name, grid, formats }, i) => {
-    const values = trimGrid(grid).map((row, r) => row.map((_, c) => all[i]![r]?.[c] ?? null));
+    const trimmed = trimGrid(grid);
+    const values = trimmed.map((row, r) => row.map((_, c) => all[i]![r]?.[c] ?? null));
     const rows = values
       .map(
         (row, r) =>
-          `<tr>${row.map((v, c) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(shown(v, formats?.[refName(c, r)]))}</td>`).join('')}</tr>`,
+          `<tr>${row.map((v, c) => `<td${typeof v === 'number' ? ' style="text-align:right"' : ''}>${escapeHtml(shown(v, formats?.[refName(c, r)], trimmed[r]?.[c] ?? ''))}</td>`).join('')}</tr>`,
       )
       .join('\n');
     return `${named ? `<h2>${escapeHtml(name)}</h2>\n` : ''}<table>\n${rows}\n</table>`;

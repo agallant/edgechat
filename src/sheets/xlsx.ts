@@ -3,7 +3,7 @@
  * years out of date and carries known advisories, and newer builds come only from its own server.
  * An .xlsx is a zip of XML parts; one sheet of values and formulas needs only a few of them.
  */
-import { CellError, display, evaluateBook, evaluateGrid, isErrorCode, literal, renameSheetRefs, type Value } from './formula';
+import { autoFormat, CellError, display, evaluateBook, evaluateGrid, isErrorCode, literal, renameSheetRefs, type Value } from './formula';
 import { parseRef, refName, shiftFormula, trimGrid, type Grid } from './grid';
 import { BUILTIN_FORMATS, canonicalFormat, xlsxFormatCode, type Formats } from './numfmt';
 
@@ -257,9 +257,9 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
   });
   const follow = (raw: string) => (renames.size && raw.startsWith('=') && raw.includes('!') ? renameSheetRefs(raw, (n) => renames.get(n.toLocaleLowerCase())) : raw);
   const book = pages.map((p, i) => ({ ...p, g: trimGrid(p.grid).map((row) => row.map(follow)), values: all[i]! }));
-  const used = [
-    ...new Set(book.flatMap(({ g, formats }) => g.flatMap((row, r) => row.flatMap((raw, c) => (raw !== '' && formats?.[refName(c, r)] ? [formats[refName(c, r)]!] : []))))),
-  ].sort();
+  // A cell's own format, else a date's when it holds one (see autoFormat), so Excel shows it as a date too.
+  const formatOf = (formats: Formats | undefined, raw: string, c: number, r: number) => (raw === '' ? undefined : formats?.[refName(c, r)] || autoFormat(raw));
+  const used = [...new Set(book.flatMap(({ g, formats }) => g.flatMap((row, r) => row.flatMap((raw, c) => formatOf(formats, raw, c, r) ?? []))))].sort();
   const styles = used.length ? stylesXml(used) : null;
   const sheetXml = ({ g, values, formats }: (typeof book)[number]) =>
     g
@@ -268,7 +268,7 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
           .map((raw, c) => {
             if (raw === '') return '';
             const ref = refName(c, r);
-            const code = formats?.[ref];
+            const code = formatOf(formats, raw, c, r);
             return cellXml(ref, raw, values[r]![c]!, code ? (styles?.index.get(code) ?? 0) : 0);
           })
           .join('');

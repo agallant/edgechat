@@ -98,7 +98,10 @@ on it runs on your own device, even offline. Your chats never leave it.
   its front matter) as slides, any other as a document, named from its `title`, its first
   heading or the file.
 - **Sheets**: a spreadsheet grid with formulas worked out as you type (`=SUM(B2:B9)`,
-  `=IF(C2>100,"high","ok")`, COUNTIF, SUMIF, VLOOKUP, IFERROR and more, written as in Excel).
+  `=IF(C2>100,"high","ok")`, COUNTIF, SUMIF, XLOOKUP, INDEX and MATCH, IFERROR and more, written
+  as in Excel). Dates typed year first (`2027-01-31`) are real dates: they add, subtract and sort,
+  show as dates in the grid and in Excel, and work with TODAY, DATE, EDATE, EOMONTH, DATEDIF,
+  NETWORKDAYS and WORKDAY. Date and time formats are in the format menu.
   Tap a cell, then tap it again or start typing to edit it in the bar above; a leading `'`
   keeps text as written (`'00123`). While you type a formula, matching functions appear as
   buttons. **Fill ↓** fills the empty cells below the picked one, as far as the data beside it

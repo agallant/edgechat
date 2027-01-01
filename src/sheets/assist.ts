@@ -79,7 +79,7 @@ export function tableText(grid: Grid, c: number, r: number, chars: number, rows 
 
 export const FORMULA_RULES =
   'Reply with one spreadsheet formula only, starting with =, on one line: no explanation, no Markdown. ' +
-  'Use cell references such as A2 or B2:B20 and common Excel functions (SUM, AVERAGE, IF, ROUND, VLOOKUP and the like).';
+  'Use cell references such as A2 or B2:B20 and common Excel functions (SUM, AVERAGE, IF, ROUND, XLOOKUP, TODAY, DATEDIF and the like).';
 
 /** A description worth asking about: a few words at least. */
 export function canAsk(description: string): boolean {
