@@ -92,9 +92,12 @@ describe('opening a Word file', () => {
     expect(md(li('\u2611 done', 1) + li('\u2610 todo', 1), { numbering: NUMBERING })).toBe('- [x] done\n- [ ] todo\n');
   });
 
-  it('keeps text that would read as Markdown syntax at a line start as text', () => {
-    expect(md(p(r('# not a heading')) + p(r('- not a list')) + p(r('12. not numbered')) + p(r('---')))).toBe(
-      '\\# not a heading\n\n\\- not a list\n\n\\12. not numbered\n\n\\---\n',
+  it('keeps text that would read as Markdown syntax at a line start as text', async () => {
+    const out = md(p(r('# not a heading')) + p(r('- not a list')) + p(r('12. not numbered')) + p(r('---')) + p(r('   # indented')) + p(r('    four spaces')));
+    expect(out).toBe('\\# not a heading\n\n\\- not a list\n\n12\\. not numbered\n\n\\---\n\n\\# indented\n\nfour spaces\n');
+    const MarkdownIt = (await import('markdown-it')).default;
+    expect(new MarkdownIt().render(out)).toBe(
+      '<p># not a heading</p>\n<p>- not a list</p>\n<p>12. not numbered</p>\n<p>---</p>\n<p># indented</p>\n<p>four spaces</p>\n',
     );
   });
 
@@ -244,8 +247,14 @@ describe('opening a Word file', () => {
   it('stops unpacking a part once it passes its limit', async () => {
     const zip = await JSZip.loadAsync(await new JSZip().file('a.xml', 'x'.repeat(200_000)).generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
     const f = zip.file('a.xml')!;
-    expect(await readCapped(f, 100_000)).toBeNull();
-    expect((await readCapped(f, 200_000))?.length).toBe(200_000);
+    const over = await readCapped(f, 100_000);
+    expect(over.data).toBeNull();
+    // What was unpacked before it stopped is counted.
+    expect(over.read).toBeGreaterThan(100_000);
+    expect(over.read).toBeLessThan(200_000);
+    const whole = await readCapped(f, 200_000);
+    expect(whole.data?.length).toBe(200_000);
+    expect(whole.read).toBe(200_000);
   });
 
   it('leaves out a picture past the budget without unpacking it', async () => {
@@ -258,5 +267,85 @@ describe('opening a Word file', () => {
     const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
     expect(got.content).toBe('x[huge]\n');
     expect(got.droppedImages).toBe(1);
+  });
+
+  it('keeps an explicit 0 as a list’s start, from a level or an override', () => {
+    const numbering = `<w:numbering ${W}>
+      <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="0"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+      <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="x"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      <w:num w:numId="2"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="0"/></w:lvlOverride></w:num>
+      <w:num w:numId="3"><w:abstractNumId w:val="1"/></w:num>
+    </w:numbering>`;
+    expect(md(li('zero', 1) + li('one', 1) + p(r('x')) + li('again', 2) + p(r('y')) + li('unreadable', 3), { numbering })).toBe(
+      '0. zero\n1. one\n\nx\n\n0. again\n\ny\n\n1. unreadable\n',
+    );
+  });
+
+  it('handles very many backtick runs in code without running out of stack', () => {
+    const many = '`a'.repeat(150_000);
+    const out = md(p(r(many, '<w:rFonts w:ascii="Consolas"/>')));
+    expect(out.length).toBeGreaterThan(many.length);
+  });
+
+  it('keeps the spaces at both ends of inline code', async () => {
+    const MarkdownIt = (await import('markdown-it')).default;
+    const out = md(p(r('a') + r(' x ', '<w:rFonts w:ascii="Consolas"/>') + r('b')));
+    expect(new MarkdownIt().renderInline(out.trim())).toBe('a<code> x </code>b');
+  });
+
+  it('keeps parentheses and spaces inside a link’s address', async () => {
+    const MarkdownIt = (await import('markdown-it')).default;
+    const rels = `<Relationships xmlns="x"><Relationship Id="l1" Target="https://example.test/a)b (c)" TargetMode="External"/></Relationships>`;
+    const out = md(p(`<w:hyperlink r:id="l1">${r('site')}</w:hyperlink>`), { rels });
+    expect(new MarkdownIt().renderInline(out.trim())).toBe('<a href="https://example.test/a%29b%20%28c%29">site</a>');
+  });
+
+  it('leaves out table rows deleted with tracked changes', () => {
+    const tc = (t: string) => `<w:tc>${p(r(t))}</w:tc>`;
+    const out = md(
+      `<w:tbl><w:tr><w:trPr><w:del w:id="1" w:author="a"/></w:trPr>${tc('DELETED')}</w:tr><w:tr>${tc('Head')}</w:tr><w:tr>${tc('1')}</w:tr></w:tbl>`,
+    );
+    expect(out).toBe('| Head |\n| --- |\n| 1 |\n');
+  });
+
+  it('nests items under a list that starts below its first level', async () => {
+    const MarkdownIt = (await import('markdown-it')).default;
+    const out = md(li('parent', 1, 1) + li('child', 1, 2) + li('sibling', 1, 1), { numbering: NUMBERING });
+    const html = new MarkdownIt().render(out).replace(/\n/g, '');
+    expect(html).toBe('<ol><li>parent<ul><li>child</li></ul></li><li>sibling</li></ol>');
+  });
+
+  it('takes a heading at any level as the title', async () => {
+    const zip = new JSZip();
+    zip.file('word/document.xml', doc(p(r('intro')) + p(r('Level *two*'), '<w:outlineLvl w:val="1"/>')));
+    expect((await docxImport('file.docx', await zip.generateAsync({ type: 'uint8array' }))).title).toBe('Level *two*');
+  });
+
+  it('unpacks only the pictures the document uses', async () => {
+    const zip = new JSZip();
+    const rels = `<Relationships xmlns="x"><Relationship Id="i1" Target="media/kept.png"/></Relationships>`;
+    for (let k = 0; k < 5; k++) zip.file(`word/media/unused${k}.png`, new Uint8Array(IMAGE_BUDGET));
+    zip.file('word/media/kept.png', new Uint8Array(100));
+    zip.file('word/document.xml', doc(p(`<w:r><w:drawing><wp:docPr xmlns:wp="wp" descr="kept"/><a:blip xmlns:a="a" r:embed="i1"/></w:drawing></w:r>`)));
+    zip.file('word/_rels/document.xml.rels', rels);
+    const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+    expect(got.droppedImages).toBe(0);
+    expect(got.content).toMatch(/^!\[kept\]\(data:image\/png;base64,/);
+  });
+
+  it('counts pictures it stopped unpacking toward the limit for them all', async () => {
+    const zip = new JSZip();
+    const ids = Array.from({ length: 6 }, (_, k) => k);
+    const rels = `<Relationships xmlns="x">${ids.map((k) => `<Relationship Id="i${k}" Target="media/p${k}.png"/>`).join('')}<Relationship Id="s" Target="media/small.png"/></Relationships>`;
+    const pic = (id: string) => `<w:r><w:drawing><wp:docPr xmlns:wp="wp" descr="${id}"/><a:blip xmlns:a="a" r:embed="${id}"/></w:drawing></w:r>`;
+    for (const k of ids) zip.file(`word/media/p${k}.png`, new Uint8Array(IMAGE_BUDGET + 1));
+    zip.file('word/media/small.png', new Uint8Array(100));
+    zip.file('word/document.xml', doc(p(ids.map((k) => pic(`i${k}`)).join('') + pic('s'))));
+    zip.file('word/_rels/document.xml.rels', rels);
+    const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+    // Four oversized pictures use up the allowance: the small one after them isn't unpacked.
+    expect(got.droppedImages).toBe(7);
+    expect(got.content).not.toContain('data:image');
   });
 });

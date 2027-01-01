@@ -7,7 +7,6 @@
  * so it's tested without a browser; loaded only when a Word file is opened.
  */
 import JSZip from 'jszip';
-import { firstHeading } from './import-md';
 import { MAX_CONTENT } from './store';
 import { attr, descendants, kid, kids, local, parseXml, type XmlElement } from './xml';
 
@@ -25,6 +24,8 @@ export interface DocxMarkdown {
   markdown: string;
   /** The file's own title (from its properties), or ''. */
   title: string;
+  /** The first heading's text, at whatever level, or ''. */
+  heading: string;
   /** Pictures written as their alt text: not PNG, JPEG or GIF, or past the size budget. */
   droppedImages: number;
 }
@@ -97,6 +98,19 @@ function inherit<K extends keyof Style>(c: Style[], key: K): Style[K] | undefine
   return undefined;
 }
 
+/** A list's start number: an explicit 0 stays 0; missing or unreadable gives `fallback`. */
+function startNumber(v: string | undefined, fallback: number): number {
+  const n = v === undefined || v.trim() === '' ? NaN : Number(v);
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
+/** The largest of some numbers (0 for none), without spreading them into arguments. */
+function maxOf(values: Iterable<number>): number {
+  let max = 0;
+  for (const v of values) if (v > max) max = v;
+  return max;
+}
+
 interface NumLevel {
   ordered: boolean;
   start: number;
@@ -113,7 +127,7 @@ function readNumbering(xml: string | undefined): Map<string, NumLevel[]> {
       const i = Number(attr(l, 'ilvl') ?? 0);
       if (!(i >= 0 && i < 9)) continue;
       const fmt = attr(kid(l, 'numFmt'), 'val') ?? 'decimal';
-      levels[i] = { ordered: fmt !== 'bullet' && fmt !== 'none', start: Number(attr(kid(l, 'start'), 'val') ?? 1) || 1 };
+      levels[i] = { ordered: fmt !== 'bullet' && fmt !== 'none', start: startNumber(attr(kid(l, 'start'), 'val'), 1) };
     }
     return levels;
   };
@@ -128,7 +142,7 @@ function readNumbering(xml: string | undefined): Map<string, NumLevel[]> {
       const inner = kid(o, 'lvl');
       if (inner) levels[i] = levelsOf({ ...o, children: [inner] })[i] ?? levels[i]!;
       const start = attr(kid(o, 'startOverride'), 'val');
-      if (start !== undefined && levels[i]) levels[i] = { ...levels[i]!, start: Number(start) || 0 };
+      if (start !== undefined && levels[i]) levels[i] = { ...levels[i]!, start: startNumber(start, levels[i]!.start) };
     }
     out.set(id, levels);
   }
@@ -169,9 +183,10 @@ export function escapeMarkdown(s: string, cell = false): string {
 function codeSpan(s: string, cell = false): string {
   // In a table cell a pipe ends the cell even inside code: GFM reads `\|` there as the pipe itself.
   if (cell) s = s.replace(/\|/g, '\\|');
-  const longest = Math.max(0, ...[...s.matchAll(/`+/g)].map((m) => m[0].length));
+  const longest = maxOf(Array.from(s.matchAll(/`+/g), (m) => m[0].length));
   const ticks = '`'.repeat(longest + 1);
-  const pad = s.startsWith('`') || s.endsWith('`') ? ' ' : '';
+  // Markdown takes one space off each end when both have one, so those ends get one more.
+  const pad = s.startsWith('`') || s.endsWith('`') || (s.startsWith(' ') && s.endsWith(' ')) ? ' ' : '';
   return `${ticks}${pad}${s}${pad}${ticks}`;
 }
 
@@ -191,7 +206,7 @@ function writeSegs(segs: Seg[], cell = false): string {
     let j = i;
     let inner = '';
     while (j < merged.length && merged[j]!.href === href) inner += formatSeg(merged[j++]!, cell);
-    out += href && inner.trim() ? `[${inner}](${href.replace(/[()|\s]/g, (c) => encodeURIComponent(c))})` : inner;
+    out += href && inner.trim() ? `[${inner}](${href.replace(/[()|\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)})` : inner;
     i = j;
   }
   return out;
@@ -213,7 +228,7 @@ function formatSeg(s: Seg, cell: boolean): string {
 
 type Block =
   | { kind: 'p' | 'quote'; text: string }
-  | { kind: 'h'; level: number; text: string }
+  | { kind: 'h'; level: number; text: string; plain: string }
   | { kind: 'code'; text: string }
   | { kind: 'li'; level: number; ordered: boolean; number: number; list: string; text: string }
   | { kind: 'hr' }
@@ -359,7 +374,10 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
       if (border && attr(border, 'val') !== 'none' && attr(border, 'val') !== 'nil') blocks.push({ kind: 'hr' });
       return;
     }
-    if (level) return void blocks.push({ kind: 'h', level: Math.min(6, level), text: text.replace(/\\\n/g, ' ') });
+    if (level) {
+      const plain = segs.map((s) => (s.raw ? ' ' : s.text)).join('').replace(/\s+/g, ' ').trim();
+      return void blocks.push({ kind: 'h', level: Math.min(6, level), text: text.replace(/\\\n/g, ' '), plain });
+    }
     const levels = numId && numId !== '0' ? numbering.get(numId) : undefined;
     if (levels) {
       const lv = levels[ilvl] ?? { ordered: false, start: 1 };
@@ -378,7 +396,10 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   };
 
   const tableRows = (tbl: XmlElement): string[][] =>
-    kids(tbl, 'tr').map((tr, ri) => {
+    // A row deleted with tracked changes is gone once they're accepted.
+    kids(tbl, 'tr')
+      .filter((tr) => !kid(kid(tr, 'trPr'), 'del'))
+      .map((tr, ri) => {
       const cells: string[] = [];
       for (const tc of kids(tr, 'tc')) {
         const tcPr = kid(tc, 'tcPr');
@@ -412,7 +433,10 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
 
   const core = src.core ? parseXml(src.core) : null;
   const title = (kids(core, 'title')[0] ? textOf(kids(core, 'title')[0]!) : '').replace(/\s+/g, ' ').trim();
-  return { markdown: writeBlocks(blocks), title, droppedImages };
+  // The first heading's text, at any level, as Word shows it.
+  const head = blocks.find((b) => b.kind === 'h');
+  const heading = head && head.kind === 'h' ? head.plain : '';
+  return { markdown: writeBlocks(blocks), title, heading, droppedImages };
 }
 
 /** Blocks as Markdown: list items on neighbouring lines, everything else a blank line apart. */
@@ -462,7 +486,8 @@ function writeBlocks(all: Block[]): string {
         break;
       }
       case 'li': {
-        const indent = widths.slice(0, b.level).reduce((x, w) => x + w, 0) + Math.max(0, b.level - widths.length) * 2;
+        // A level with no item of its own above this one (a list that starts deeper) counts as 2.
+        const indent = Array.from({ length: b.level }, (_, k) => widths[k] ?? 2).reduce((x, w) => x + w, 0);
         const marker = b.ordered ? `${b.number}.` : '-';
         widths = widths.slice(0, b.level);
         widths[b.level] = marker.length + 1;
@@ -476,7 +501,7 @@ function writeBlocks(all: Block[]): string {
         break;
       }
       case 'table': {
-        const cols = Math.max(1, ...b.rows.map((r) => r.length));
+        const cols = Math.max(1, maxOf(b.rows.map((r) => r.length)));
         const row = (r: string[]) => `| ${Array.from({ length: cols }, (_, k) => r[k] || ' ').join(' | ')} |`;
         const [head = [], ...rest] = b.rows;
         text = [row(head), `|${' --- |'.repeat(cols)}`, ...rest.map(row)].join('\n');
@@ -489,16 +514,24 @@ function writeBlocks(all: Block[]): string {
   return out.join('') + (out.length ? '\n' : '');
 }
 
-/** A paragraph that would read as Markdown syntax at a line start (`# `, `- `, `1. `, `> `) kept as text. */
+/**
+ * A paragraph that would read as Markdown syntax at a line start (`# `, `- `, `1. `, `> `) kept as
+ * text. Leading spaces go first: Markdown shows none of them, and four would make a code block.
+ */
 function startSafe(text: string): string {
   return text
     .split('\n')
-    .map((l) => (/^(?:#{1,6}(?:\s|$)|[-+](?:\s|$)|\d{1,9}[.)](?:\s|$)|>|={3,}\s*$|-{3,}\s*$)/.test(l) ? `\\${l}` : l))
+    .map((line) => {
+      const l = line.replace(/^[ \t]+/, '');
+      const num = /^(\d{1,9})([.)])(?=\s|$)/.exec(l);
+      if (num) return `${num[1]}\\${l.slice(num[1]!.length)}`;
+      return /^(?:#{1,6}(?:\s|$)|[-+](?:\s|$)|>|={3,}\s*$|-{3,}\s*$)/.test(l) ? `\\${l}` : l;
+    })
     .join('\n');
 }
 
 function fenceFor(code: string): string {
-  const longest = Math.max(0, ...[...code.matchAll(/^ {0,3}(`{3,})/gm)].map((m) => m[1]!.length));
+  const longest = maxOf(Array.from(code.matchAll(/^ {0,3}(`{3,})/gm), (m) => m[1]!.length));
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
@@ -526,8 +559,14 @@ function base64(data: Uint8Array): string {
 /** The most one XML part of a Word file may unpack to: a small zip can't balloon past this. */
 export const PART_LIMIT = 64_000_000;
 
-/** A zip entry's bytes, or null once it unpacks past `limit` (read in pieces, and stopped there). */
-export function readCapped(f: JSZip.JSZipObject, limit: number): Promise<Uint8Array | null> {
+/** Pictures unpacked in all before the rest are left as their descriptions, rejected ones counted too. */
+export const MEDIA_LIMIT = 4 * IMAGE_BUDGET;
+
+/**
+ * A zip entry's bytes, or null once it unpacks past `limit` (read in pieces, and stopped there),
+ * with how many bytes were unpacked either way.
+ */
+export function readCapped(f: JSZip.JSZipObject, limit: number): Promise<{ data: Uint8Array | null; read: number }> {
   return new Promise((resolve, reject) => {
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -541,7 +580,7 @@ export function readCapped(f: JSZip.JSZipObject, limit: number): Promise<Uint8Ar
         if (size > limit) {
           done = true;
           stream.pause();
-          resolve(null);
+          resolve({ data: null, read: size });
         } else chunks.push(chunk);
       })
       .on('error', (e) => {
@@ -558,7 +597,7 @@ export function readCapped(f: JSZip.JSZipObject, limit: number): Promise<Uint8Ar
           out.set(c, at);
           at += c.length;
         }
-        resolve(out);
+        resolve({ data: out, read: size });
       })
       .resume();
   });
@@ -578,29 +617,32 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   const read = async (name: string): Promise<string | undefined> => {
     const f = zip.file(name);
     if (!f) return undefined;
-    const bytes = await readCapped(f, PART_LIMIT);
+    const { data: bytes } = await readCapped(f, PART_LIMIT);
     if (!bytes) throw new Error(TOO_LARGE);
     return text.decode(bytes);
   };
   const document = await read('word/document.xml');
   if (!document) throw new Error('That file isn’t a Word document this can read.');
-  // A picture past the budget on its own can never be embedded, so it isn't unpacked, and
-  // unpacking stops once a few budgets' worth are in (the rest show as their descriptions).
+  const rels = await read('word/_rels/document.xml.rels');
+  // Only pictures the document points at are unpacked, in the order its relationships list them.
+  // One past the budget on its own can never be embedded, so it's stopped there; and every byte
+  // unpacked, kept or not, counts toward MEDIA_LIMIT (the rest show as their descriptions).
   const media = new Map<string, Uint8Array>();
-  let mediaBytes = 0;
-  for (const f of Object.values(zip.files)) {
-    if (mediaBytes > 4 * IMAGE_BUDGET) break;
-    if (f.dir || !/^word\/media\/[^/]+\.(?:png|jpe?g|gif)$/i.test(f.name)) continue;
-    const data = await readCapped(f, IMAGE_BUDGET);
-    if (!data) continue;
-    mediaBytes += data.length;
-    media.set(f.name, data);
+  let unpacked = 0;
+  for (const { target, external } of readRels(rels).values()) {
+    if (external || unpacked >= MEDIA_LIMIT) continue;
+    const path = partPath(target);
+    const f = zip.file(path);
+    if (!f || media.has(path) || !/\.(?:png|jpe?g|gif)$/i.test(path)) continue;
+    const { data, read: n } = await readCapped(f, Math.min(IMAGE_BUDGET, MEDIA_LIMIT - unpacked));
+    unpacked += n;
+    if (data) media.set(path, data);
   }
   const src: DocxSource = {
     document,
     styles: await read('word/styles.xml'),
     numbering: await read('word/numbering.xml'),
-    rels: await read('word/_rels/document.xml.rels'),
+    rels,
     core: await read('docProps/core.xml'),
     media,
   };
@@ -612,6 +654,6 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   }
   if (result.markdown.length > MAX_CONTENT) throw new Error(TOO_LARGE);
   const named = fileName.replace(/\.[^.]+$/, '').trim();
-  const title = (result.title || firstHeading(result.markdown) || named || 'Imported document').slice(0, 200);
+  const title = (result.title || result.heading || named || 'Imported document').slice(0, 200);
   return { title, content: result.markdown, droppedImages: result.droppedImages };
 }

@@ -25,7 +25,35 @@ export function decodeEntities(s: string): string {
   });
 }
 
-const ATTR = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const SPACE = /\s/;
+
+/**
+ * A start tag's attributes, in one pass: a name, `=`, and a quoted value. Anything else (a name
+ * with no value, an unquoted value) is stepped over, so a long malformed tag can't stall it.
+ */
+function readAttrs(s: string, attrs: Record<string, string>): void {
+  let i = 0;
+  const n = s.length;
+  while (i < n) {
+    while (i < n && (SPACE.test(s[i]!) || s[i] === '/')) i++;
+    const start = i;
+    while (i < n && !SPACE.test(s[i]!) && s[i] !== '=' && s[i] !== '/') i++;
+    const name = s.slice(start, i);
+    while (i < n && SPACE.test(s[i]!)) i++;
+    if (s[i] !== '=') {
+      if (i === start) i++;
+      continue;
+    }
+    i++;
+    while (i < n && SPACE.test(s[i]!)) i++;
+    const q = s[i];
+    if (q !== '"' && q !== "'") continue;
+    const close = s.indexOf(q, i + 1);
+    const end = close < 0 ? n : close;
+    if (name) attrs[name] = decodeEntities(s.slice(i + 1, end));
+    i = end + 1;
+  }
+}
 
 /** The document's root element, or null when there's none. */
 export function parseXml(xml: string): XmlElement | null {
@@ -81,9 +109,7 @@ export function parseXml(xml: string): XmlElement | null {
       const space = body.search(/\s/);
       const name = space < 0 ? body : body.slice(0, space);
       const attrs: Record<string, string> = {};
-      if (space >= 0) {
-        for (const m of body.slice(space).matchAll(ATTR)) attrs[m[1]!] = decodeEntities(m[2] ?? m[3] ?? '');
-      }
+      if (space >= 0) readAttrs(body.slice(space), attrs);
       const el: XmlElement = { name, attrs, children: [] };
       if (name) {
         stack[stack.length - 1]!.children.push(el);

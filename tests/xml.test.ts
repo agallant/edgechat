@@ -40,4 +40,10 @@ describe('XML reader', () => {
     expect(kids(parseXml(big), 'p')).toHaveLength(100_000);
     expect(performance.now() - started).toBeLessThan(2000);
   });
+
+  it('reads a long malformed start tag in one pass', () => {
+    const root = parseXml(`<a ${'x'.repeat(300_000)} b="1" c=2 d = 'three' e>t</a>`)!;
+    expect(root.attrs).toEqual({ b: '1', d: 'three' });
+    expect(root.children).toEqual(['t']);
+  });
 });
