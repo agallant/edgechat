@@ -237,6 +237,21 @@ describe('opening a Word file', () => {
     expect(out.droppedEquations).toBe(2);
   });
 
+  it('reads deeply nested alternate content without running out of stack', () => {
+    const depth = 5000;
+    const open = '<mc:AlternateContent xmlns:mc="mc"><mc:Fallback>'.repeat(depth);
+    const close = '</mc:Fallback></mc:AlternateContent>'.repeat(depth);
+    const out = docxToMarkdown({ document: doc(p(r('Before ') + `<w:r>${open}<w:t>deep</w:t>${close}</w:r>` + r(' after.'))) });
+    expect(out.markdown).toBe('Before deep after.\n');
+  });
+
+  it('refuses a document nested too deeply to follow, with a clear message', async () => {
+    const depth = 50_000;
+    const zip = new JSZip();
+    zip.file('word/document.xml', doc(p('<w:ins>'.repeat(depth) + r('x') + '</w:ins>'.repeat(depth))));
+    await expect(docxImport('deep.docx', await zip.generateAsync({ type: 'uint8array' }))).rejects.toThrow('nests its content too deeply');
+  });
+
   it('round-trips what the Word export writes', async () => {
     const source = [
       '# Plan',

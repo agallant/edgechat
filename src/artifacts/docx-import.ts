@@ -401,9 +401,15 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
 
   const blocks: Block[] = [];
   /** A paragraph, then the content of any text boxes anchored in it. */
+  let boxDepth = 0;
   const paragraph = (p: XmlElement) => {
     paragraphBlock(p);
-    for (const box of pendingBoxes.splice(0)) walkBody(box);
+    const boxes = pendingBoxes.splice(0);
+    // A box in a box in a box… is read a few levels down, not until the stack runs out.
+    if (boxDepth >= 4) return;
+    boxDepth++;
+    for (const box of boxes) walkBody(box);
+    boxDepth--;
   };
   const paragraphBlock = (p: XmlElement) => {
     const pPr = kid(p, 'pPr');
@@ -463,20 +469,24 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
    * A cell's paragraphs as text, nested tables and text boxes included. Only one copy of
    * alternate content is read (as runChildren picks it), so a text box isn't there twice.
    */
-  const cellTexts = (el: XmlElement | undefined): string[] =>
-    kids(el).flatMap((c) => {
+  const cellTexts = (el: XmlElement | undefined): string[] => {
+    const out: string[] = [];
+    const stack = kids(el).reverse();
+    while (stack.length) {
+      const c = stack.pop()!;
       const name = local(c.name);
-      if (name === 'AlternateContent') return cellTexts(chosen(c));
-      if (name === 'p') {
+      if (name === 'AlternateContent') stack.push(...kids(chosen(c)).reverse());
+      else if (name === 'p') {
         const outer = pendingBoxes;
         pendingBoxes = [];
-        const text = segsText(paragraphSegs(c, chain(styles, attr(kid(kid(c, 'pPr'), 'pStyle'), 'val'))), true);
-        const boxes = pendingBoxes;
+        out.push(segsText(paragraphSegs(c, chain(styles, attr(kid(kid(c, 'pPr'), 'pStyle'), 'val'))), true));
+        // The paragraph's text boxes come next, in order.
+        for (const box of pendingBoxes.reverse()) stack.push(...kids(box).reverse());
         pendingBoxes = outer;
-        return [text, ...boxes.flatMap(cellTexts)];
-      }
-      return cellTexts(c);
-    });
+      } else stack.push(...kids(c).reverse());
+    }
+    return out;
+  };
 
   const tableRows = (tbl: XmlElement): string[][] =>
     // A row deleted with tracked changes is gone once they're accepted.
@@ -640,7 +650,15 @@ function fenceFor(code: string): string {
  * character as the fallback).
  */
 function runChildren(el: XmlElement | undefined): XmlElement[] {
-  return kids(el).flatMap((c) => (local(c.name) === 'AlternateContent' ? runChildren(chosen(c)) : [c]));
+  // With a stack, not recursion: alternate content can be nested deep enough to overflow it.
+  const out: XmlElement[] = [];
+  const stack = kids(el).reverse();
+  while (stack.length) {
+    const c = stack.pop()!;
+    if (local(c.name) === 'AlternateContent') stack.push(...kids(chosen(c)).reverse());
+    else out.push(c);
+  }
+  return out;
 }
 
 /** The one copy of alternate content that's read: a choice with a picture, else the fallback. */
@@ -650,7 +668,14 @@ function chosen(alt: XmlElement): XmlElement | undefined {
 
 /** Descendants with a local name, but not those inside another match (a box in a box). */
 function outermost(el: XmlElement, name: string): XmlElement[] {
-  return kids(el).flatMap((c) => (local(c.name) === name ? [c] : outermost(c, name)));
+  const out: XmlElement[] = [];
+  const stack = kids(el).reverse();
+  while (stack.length) {
+    const c = stack.pop()!;
+    if (local(c.name) === name) out.push(c);
+    else stack.push(...kids(c).reverse());
+  }
+  return out;
 }
 
 function textOf(el: XmlElement): string {
@@ -721,6 +746,7 @@ export function readCapped(f: JSZip.JSZipObject, limit: number): Promise<{ data:
 }
 
 const TOO_LARGE = 'That file is too large to open as a document here.';
+const TOO_DEEP = 'That file nests its content too deeply to open as a document here.';
 
 /** Thrown once a conversion's Markdown would pass MAX_CONTENT, before the string is built. */
 export class TooLong extends Error {}
@@ -773,6 +799,8 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
       return docxToMarkdown(from);
     } catch (e) {
       if (e instanceof TooLong) return null;
+      // Elements nested deeper than the converter can follow: no partial document.
+      if (e instanceof RangeError) throw new Error(TOO_DEEP, { cause: e });
       throw e;
     }
   };
