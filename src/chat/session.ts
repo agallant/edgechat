@@ -413,6 +413,11 @@ export async function exportChats(): Promise<ExportFile> {
   return exportFile(conversations.value);
 }
 
+/** Whether the chats stored on the device could be read; if not, an export holds only those in memory. */
+export function storedChatsRead(): boolean {
+  return !storageDown.value;
+}
+
 function message(role: ChatMessage['role'], content: string): ChatMessage {
   return { id: crypto.randomUUID(), role, content, createdAt: Date.now() };
 }

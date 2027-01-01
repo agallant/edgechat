@@ -96,11 +96,16 @@ describe('chat persistence', () => {
   it('still clears storage after a failed load, and reports a failed clear', async () => {
     store.failList = true;
     await session.loadConversations();
+    // An export now holds only the chats in memory, so it isn't a full backup.
+    expect(session.storedChatsRead()).toBe(false);
     const before = store.cleared;
     await session.removeAllConversations();
     expect(store.cleared).toBe(before + 1);
     store.failClear = true;
     await expect(session.removeAllConversations()).rejects.toThrow('blocked');
+    store.failList = false;
+    await session.loadConversations();
+    expect(session.storedChatsRead()).toBe(true);
   });
 
   it('keeps a reply that lands while a reload is reading storage', async () => {

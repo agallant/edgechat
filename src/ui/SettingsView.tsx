@@ -3,7 +3,7 @@ import { artifacts, exportArtifacts, importBackup, loadArtifacts } from '../arti
 import { backupAge, backupDue, backupSettings, keepStorage, lastBackup, markBackedUp, restoredSettings, storageKept } from '../backup';
 import { reduced, resetBudget } from '../llm/budget';
 import { systemPromptFor, systemRoom } from '../chat/active-prompt';
-import { announceImport, budget, conversations, exportChats, loadConversations, removeAllConversations } from '../chat/session';
+import { announceImport, budget, conversations, exportChats, loadConversations, removeAllConversations, storedChatsRead } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
 import { exportNotes, importNotes, notes as allNotes } from '../notes/notes';
 import { parseNotes } from '../notes/store';
@@ -85,14 +85,16 @@ export function SettingsView() {
     try {
       const [notes, docs] = await Promise.all([exportNotes(), exportArtifacts()]);
       const file = { ...(await exportChats()), notes: notes ?? [], artifacts: docs ?? [], settings: backupSettings(settings.value) };
+      // Read after the chats are: if the stored ones couldn't be, the file has only those in memory.
+      const chatsRead = storedChatsRead();
       download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, file);
       // A file missing part of the data isn't a full backup: the reminder stays.
-      if (notes !== null && docs !== null) {
+      if (chatsRead && notes !== null && docs !== null) {
         markBackedUp();
         setLast(lastBackup());
       }
       const parts = ['chats', notes?.length ? 'notes' : '', docs?.length ? 'documents' : '', 'settings'].filter(Boolean);
-      const missing = [notes === null ? 'notes' : '', docs === null ? 'documents' : ''].filter(Boolean);
+      const missing = [chatsRead ? '' : 'chats', notes === null ? 'notes' : '', docs === null ? 'documents' : ''].filter(Boolean);
       setNote(
         `Exported your ${list(parts)}.` +
           (missing.length ? ` Your saved ${list(missing)} couldn't be read, so they aren't in this file.` : ''),
