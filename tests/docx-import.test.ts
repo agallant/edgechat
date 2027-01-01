@@ -226,6 +226,18 @@ describe('opening a Word file', () => {
     expect(out.droppedImages).toBe(0);
   });
 
+  it("reads a picture inside a text box once, as the box's", () => {
+    const inBox = (id: string) =>
+      `<w:r><w:drawing><wp:anchor xmlns:wp="wp"><wp:docPr id="1" name="Text Box 1"/><a:graphic xmlns:a="a"><a:graphicData><wps:wsp xmlns:wps="wps"><wps:txbx><w:txbxContent>` +
+      p(r('Caption ') + `<w:r><w:drawing><wp:inline xmlns:wp="wp"><wp:docPr id="2" name="p" descr="pic ${id}"/><a:blip xmlns:a="a" r:embed="${id}"/></wp:inline></w:drawing></w:r>`) +
+      `</w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+    const rels = `<Relationships xmlns="x"><Relationship Id="i1" Target="media/a.png"/><Relationship Id="i2" Target="media/b.emf"/></Relationships>`;
+    const media = new Map([['word/media/a.png', Uint8Array.from([1, 2, 3])]]);
+    const out = docxToMarkdown({ document: doc(p(r('One') + inBox('i1')) + p(r('Two') + inBox('i2'))), rels, media });
+    expect(out.markdown).toBe('One\n\nCaption ![pic i1](data:image/png;base64,AQID)\n\nTwo\n\nCaption [pic i2]\n');
+    expect(out.droppedImages).toBe(1);
+  });
+
   it('keeps plain equations as code and marks structured ones', () => {
     const math = (inner: string) => `<m:oMath xmlns:m="m">${inner}</m:oMath>`;
     const mr = (t: string) => `<m:r><m:t>${t}</m:t></m:r>`;

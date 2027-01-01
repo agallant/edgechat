@@ -276,7 +276,8 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   const picture = (drawing: XmlElement): string => {
     const docPr = descendants(drawing, 'docPr')[0];
     const alt = (attr(docPr, 'descr') || attr(docPr, 'title') || '').replace(/\s+/g, ' ').trim();
-    const blip = descendants(drawing, 'blip')[0];
+    // A picture inside a text box is the box's, read with its content, not this drawing's.
+    const blip = outside(drawing, 'blip', 'txbxContent')[0];
     const id = attr(blip, 'embed');
     const rel = id ? rels.get(id) : undefined;
     let url: string | null = null;
@@ -380,7 +381,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
           // A text box (or a shape with text) is text, not a picture: it follows the paragraph.
           const boxes = outermost(c, 'txbxContent');
           pendingBoxes.push(...boxes);
-          const md = name === 'drawing' && (!boxes.length || descendants(c, 'blip').length) ? picture(c) : '';
+          const md = name === 'drawing' && (!boxes.length || outside(c, 'blip', 'txbxContent').length) ? picture(c) : '';
           if (md) out.push(seg(md, true));
         }
       }
@@ -664,6 +665,19 @@ function runChildren(el: XmlElement | undefined): XmlElement[] {
 /** The one copy of alternate content that's read: a choice with a picture, else the fallback. */
 function chosen(alt: XmlElement): XmlElement | undefined {
   return kids(alt, 'Choice').find((ch) => kid(ch, 'drawing')) ?? kid(alt, 'Fallback');
+}
+
+/** Descendants named `name` that aren't inside an element named `skip` (or another match). */
+function outside(el: XmlElement, name: string, skip: string): XmlElement[] {
+  const out: XmlElement[] = [];
+  const stack = kids(el).reverse();
+  while (stack.length) {
+    const c = stack.pop()!;
+    const n = local(c.name);
+    if (n === name) out.push(c);
+    else if (n !== skip) stack.push(...kids(c).reverse());
+  }
+  return out;
 }
 
 /** Descendants with a local name, but not those inside another match (a box in a box). */
