@@ -184,11 +184,19 @@ function codeSpan(s: string, cell = false): string {
   // In a table cell a pipe ends the cell even inside code: GFM reads `\|` there as the pipe itself.
   // Backslashes stay single: GFM turns only `\|` back into `|`, and code shows every other one.
   if (cell) s = s.split('|').join('\\|');
+  // Markdown shows a line break in code as a space: writing it as one keeps the line's
+  // indent out of reach of the pass that drops spaces at a line start.
+  s = s.replace(/\r?\n/g, ' ');
   const longest = maxOf(Array.from(s.matchAll(/`+/g), (m) => m[0].length));
   const ticks = '`'.repeat(longest + 1);
   // Markdown takes one space off each end when both have one, so those ends get one more.
   const pad = s.startsWith('`') || s.endsWith('`') || (s.startsWith(' ') && s.endsWith(' ')) ? ' ' : '';
   return `${ticks}${pad}${s}${pad}${ticks}`;
+}
+
+/** An address as a Markdown link target: whitespace and pipes as UTF-8 escapes, parentheses too. */
+function linkTarget(href: string): string {
+  return href.replace(/[|\s]/gu, (c) => encodeURIComponent(c)).replace(/\(/g, '%28').replace(/\)/g, '%29');
 }
 
 /** Segments as Markdown: neighbours with the same formatting joined, marks kept off edge spaces. */
@@ -207,7 +215,7 @@ function writeSegs(segs: Seg[], cell = false): string {
     let j = i;
     let inner = '';
     while (j < merged.length && merged[j]!.href === href) inner += formatSeg(merged[j++]!, cell);
-    out += href && inner.trim() ? `[${inner}](${href.replace(/[()|\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)})` : inner;
+    out += href && inner.trim() ? `[${inner}](${linkTarget(href)})` : inner;
     i = j;
   }
   return out;
@@ -629,12 +637,14 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   // One past the budget on its own can never be embedded, so it's stopped there; and every byte
   // unpacked, kept or not, counts toward MEDIA_LIMIT (the rest show as their descriptions).
   const media = new Map<string, Uint8Array>();
+  const tried = new Set<string>();
   let unpacked = 0;
   for (const { target, external } of readRels(rels).values()) {
     if (external || unpacked >= MEDIA_LIMIT) continue;
     const path = partPath(target);
     const f = zip.file(path);
-    if (!f || media.has(path) || !/\.(?:png|jpe?g|gif)$/i.test(path)) continue;
+    if (!f || tried.has(path) || !/\.(?:png|jpe?g|gif)$/i.test(path)) continue;
+    tried.add(path);
     const { data, read: n } = await readCapped(f, Math.min(IMAGE_BUDGET, MEDIA_LIMIT - unpacked));
     unpacked += n;
     if (data) media.set(path, data);

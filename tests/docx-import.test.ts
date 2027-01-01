@@ -348,4 +348,29 @@ describe('opening a Word file', () => {
     expect(got.droppedImages).toBe(7);
     expect(got.content).not.toContain('data:image');
   });
+
+  it('writes other whitespace in a link’s address as UTF-8', () => {
+    const rels = `<Relationships xmlns="x"><Relationship Id="l1" Target="https://example.test/a\u2003b" TargetMode="External"/></Relationships>`;
+    expect(md(p(`<w:hyperlink r:id="l1">${r('site')}</w:hyperlink>`), { rels })).toBe('[site](https://example.test/a%E2%80%83b)\n');
+  });
+
+  it('keeps the spaces after a newline inside inline code', async () => {
+    const MarkdownIt = (await import('markdown-it')).default;
+    const out = md(p(r('x ') + r('a\n  b', '<w:rFonts w:ascii="Consolas"/>') + r(' y')));
+    expect(new MarkdownIt().renderInline(out.trim())).toBe('x <code>a   b</code> y');
+  });
+
+  it('unpacks a picture the document names more than once only once', async () => {
+    const zip = new JSZip();
+    const big = Array.from({ length: 4 }, (_, k) => `<Relationship Id="b${k}" Target="media/big.png"/>`).join('');
+    const rels = `<Relationships xmlns="x">${big}<Relationship Id="s" Target="media/small.png"/></Relationships>`;
+    const pic = (id: string) => `<w:r><w:drawing><wp:docPr xmlns:wp="wp" descr="${id}"/><a:blip xmlns:a="a" r:embed="${id}"/></w:drawing></w:r>`;
+    zip.file('word/media/big.png', new Uint8Array(IMAGE_BUDGET + 1));
+    zip.file('word/media/small.png', new Uint8Array(100));
+    zip.file('word/document.xml', doc(p(pic('b0') + pic('b1') + pic('b2') + pic('b3') + pic('s'))));
+    zip.file('word/_rels/document.xml.rels', rels);
+    const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+    expect(got.droppedImages).toBe(4);
+    expect(got.content).toContain('![s](data:image/png;base64,');
+  });
 });
