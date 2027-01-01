@@ -66,6 +66,8 @@ function preview(a: Artifact): string {
   return excerpt(stripComments(splitFrontMatter(a.content).body));
 }
 
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
 function ArtifactList() {
   const [error, setError] = useState('');
   const picker = useRef<HTMLInputElement>(null);
@@ -86,6 +88,17 @@ function ArtifactList() {
         const { kind, title, content } = markdownImport(file.name, await file.text());
         const a = await createDoc(title, content, kind);
         if (here()) openArtifact(a.id);
+        return;
+      }
+      if (/\.docx$/i.test(file.name) || file.type === DOCX_TYPE) {
+        if (file.size > MAX_CONTENT * 4) throw new Error('That file is too large to open as a document here.');
+        const { docxImport } = await import('../artifacts/docx-import');
+        const { title, content, droppedImages } = await docxImport(file.name, await file.arrayBuffer());
+        const a = await createDoc(title, content, 'doc');
+        if (droppedImages) {
+          const one = droppedImages === 1;
+          importNote.value = `In “${a.title}”, ${one ? 'one picture' : `${droppedImages} pictures`} couldn’t come along (only PNG, JPEG and GIF pictures, up to 3 MB in all), so ${one ? 'it shows as its' : 'they show as their'} description.`;
+        } else if (here()) openArtifact(a.id);
         return;
       }
       if (/\.(?:py|ipynb)$/i.test(file.name)) {
@@ -126,7 +139,7 @@ function ArtifactList() {
     <Page title="Artifacts">
       <p class="hint">
         Documents, slides, sheets and notebooks you make here are saved on this device as you type, work offline, and export
-        (Markdown, Excel, CSV, marimo, Jupyter, HTML or PDF). They’re in the backup file from Settings too.
+        (Markdown, Word, Excel, CSV, marimo, Jupyter, HTML or PDF). They’re in the backup file from Settings too.
       </p>
       <div class="row-actions">
         <button type="button" class="btn primary" onClick={() => void create('doc')}>
@@ -147,7 +160,7 @@ function ArtifactList() {
         <input
           ref={picker}
           type="file"
-          accept=".csv,.tsv,.txt,.xlsx,.py,.ipynb,.md,.markdown,text/markdown,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          accept={`.csv,.tsv,.txt,.xlsx,.docx,.py,.ipynb,.md,.markdown,text/markdown,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,${DOCX_TYPE}`}
           hidden
           aria-label="Open a CSV, Excel, marimo, Jupyter or Markdown file"
           onChange={(e) => void importFile(e.currentTarget.files)}

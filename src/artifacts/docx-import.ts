@@ -1,0 +1,557 @@
+/**
+ * Word files (.docx) opened as documents: headings, paragraphs, bold, italic, struck and code
+ * text, links, bulleted and numbered lists (nested), quotes, code, tables and pictures become the
+ * Markdown the document editor reads. Layout that Markdown has no words for (fonts, colours,
+ * columns, headers and footers, comments) is left behind. Tracked insertions are kept and
+ * deletions left out, as Word shows the file with changes accepted. Pure apart from unzipping,
+ * so it's tested without a browser; loaded only when a Word file is opened.
+ */
+import JSZip from 'jszip';
+import { firstHeading } from './import-md';
+import { MAX_CONTENT } from './store';
+import { attr, descendants, kid, kids, local, parseXml, type XmlElement } from './xml';
+
+/** A Word file's parts, as text, and its pictures by path inside the zip. */
+export interface DocxSource {
+  document: string;
+  styles?: string;
+  numbering?: string;
+  rels?: string;
+  core?: string;
+  media?: Map<string, Uint8Array>;
+}
+
+export interface DocxMarkdown {
+  markdown: string;
+  /** The file's own title (from its properties), or ''. */
+  title: string;
+  /** Pictures written as their alt text: not PNG, JPEG or GIF, or past the size budget. */
+  droppedImages: number;
+}
+
+/** The most picture data one import embeds, before base64; the rest become their alt text. */
+export const IMAGE_BUDGET = 3_000_000;
+
+const MONO = /^(?:consolas|courier(?: new)?|menlo|monaco|lucida console|source code pro|fira (?:code|mono)|jetbrains mono|sf mono|cascadia (?:code|mono)|dejavu sans mono|liberation mono|ubuntu mono|roboto mono|andale mono)$/i;
+
+interface Style {
+  name: string;
+  basedOn?: string;
+  outline?: number;
+  numId?: string;
+  ilvl?: number;
+  bold?: boolean;
+  italic?: boolean;
+  mono?: boolean;
+}
+
+/** A Word on/off property (`<w:b/>`, `<w:b w:val="0"/>`): on, off, or not set. */
+function toggle(el: XmlElement | undefined): boolean | undefined {
+  if (!el) return undefined;
+  const v = attr(el, 'val');
+  return !(v === '0' || v === 'false' || v === 'off' || v === 'none');
+}
+
+function readStyles(xml: string | undefined): Map<string, Style> {
+  const out = new Map<string, Style>();
+  const root = xml ? parseXml(xml) : null;
+  for (const s of kids(root, 'style')) {
+    const id = attr(s, 'styleId');
+    if (!id) continue;
+    const pPr = kid(s, 'pPr');
+    const rPr = kid(s, 'rPr');
+    const numPr = kid(pPr, 'numPr');
+    const outline = attr(kid(pPr, 'outlineLvl'), 'val');
+    const font = attr(kid(rPr, 'rFonts'), 'ascii') ?? attr(kid(rPr, 'rFonts'), 'hAnsi');
+    out.set(id, {
+      name: attr(kid(s, 'name'), 'val') ?? id,
+      basedOn: attr(kid(s, 'basedOn'), 'val'),
+      outline: outline !== undefined ? Number(outline) : undefined,
+      numId: attr(kid(numPr, 'numId'), 'val'),
+      ilvl: attr(kid(numPr, 'ilvl'), 'val') !== undefined ? Number(attr(kid(numPr, 'ilvl'), 'val')) : undefined,
+      bold: toggle(kid(rPr, 'b')),
+      italic: toggle(kid(rPr, 'i')),
+      mono: font ? MONO.test(font) : undefined,
+    });
+  }
+  return out;
+}
+
+/** A style and the ones it's based on, nearest first (at most 10, so a loop can't hang). */
+function chain(styles: Map<string, Style>, id: string | undefined): Style[] {
+  const out: Style[] = [];
+  const seen = new Set<string>();
+  while (id && !seen.has(id) && out.length < 10) {
+    seen.add(id);
+    const s = styles.get(id);
+    if (!s) break;
+    out.push(s);
+    id = s.basedOn;
+  }
+  return out;
+}
+
+/** The first value a style chain sets for a property. */
+function inherit<K extends keyof Style>(c: Style[], key: K): Style[K] | undefined {
+  for (const s of c) if (s[key] !== undefined) return s[key];
+  return undefined;
+}
+
+interface NumLevel {
+  ordered: boolean;
+  start: number;
+}
+
+/** Numbering: each list's levels, bulleted or numbered, with their start numbers. */
+function readNumbering(xml: string | undefined): Map<string, NumLevel[]> {
+  const out = new Map<string, NumLevel[]>();
+  const root = xml ? parseXml(xml) : null;
+  const abstracts = new Map<string, NumLevel[]>();
+  const levelsOf = (el: XmlElement | undefined): NumLevel[] => {
+    const levels: NumLevel[] = [];
+    for (const l of kids(el, 'lvl')) {
+      const i = Number(attr(l, 'ilvl') ?? 0);
+      if (!(i >= 0 && i < 9)) continue;
+      const fmt = attr(kid(l, 'numFmt'), 'val') ?? 'decimal';
+      levels[i] = { ordered: fmt !== 'bullet' && fmt !== 'none', start: Number(attr(kid(l, 'start'), 'val') ?? 1) || 1 };
+    }
+    return levels;
+  };
+  for (const a of kids(root, 'abstractNum')) abstracts.set(attr(a, 'abstractNumId') ?? '', levelsOf(a));
+  for (const n of kids(root, 'num')) {
+    const id = attr(n, 'numId');
+    if (!id) continue;
+    const levels = [...(abstracts.get(attr(kid(n, 'abstractNumId'), 'val') ?? '') ?? [])];
+    for (const o of kids(n, 'lvlOverride')) {
+      const i = Number(attr(o, 'ilvl') ?? -1);
+      if (!(i >= 0 && i < 9)) continue;
+      const inner = kid(o, 'lvl');
+      if (inner) levels[i] = levelsOf({ ...o, children: [inner] })[i] ?? levels[i]!;
+      const start = attr(kid(o, 'startOverride'), 'val');
+      if (start !== undefined && levels[i]) levels[i] = { ...levels[i]!, start: Number(start) || 0 };
+    }
+    out.set(id, levels);
+  }
+  return out;
+}
+
+function readRels(xml: string | undefined): Map<string, { target: string; external: boolean }> {
+  const out = new Map<string, { target: string; external: boolean }>();
+  const root = xml ? parseXml(xml) : null;
+  for (const r of kids(root, 'Relationship')) {
+    const id = attr(r, 'Id');
+    const target = attr(r, 'Target');
+    if (id && target !== undefined) out.set(id, { target, external: attr(r, 'TargetMode') === 'External' });
+  }
+  return out;
+}
+
+/** A piece of text with its formatting, before it's written as Markdown. */
+interface Seg {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  strike: boolean;
+  code: boolean;
+  href: string | null;
+  /** Already Markdown (a picture or a line break): written as it is. */
+  raw?: boolean;
+}
+
+const SAFE_LINK = /^(?:https?:|mailto:)/i;
+
+/** Text escaped so Markdown shows it as written: marks, brackets and angle brackets. */
+export function escapeMarkdown(s: string): string {
+  return s.replace(/[\\`*[\]<>~]/g, '\\$&').replace(/(^|[^\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (m) => m.replace('_', '\\_'));
+}
+
+/** Code text in backticks: a run longer than any inside it, padded when it starts or ends with one. */
+function codeSpan(s: string): string {
+  const longest = Math.max(0, ...[...s.matchAll(/`+/g)].map((m) => m[0].length));
+  const ticks = '`'.repeat(longest + 1);
+  const pad = s.startsWith('`') || s.endsWith('`') ? ' ' : '';
+  return `${ticks}${pad}${s}${pad}${ticks}`;
+}
+
+/** Segments as Markdown: neighbours with the same formatting joined, marks kept off edge spaces. */
+function writeSegs(segs: Seg[]): string {
+  const merged: Seg[] = [];
+  for (const s of segs) {
+    const last = merged[merged.length - 1];
+    if (last && !last.raw && !s.raw && last.bold === s.bold && last.italic === s.italic && last.strike === s.strike && last.code === s.code && last.href === s.href) last.text += s.text;
+    else if (s.text) merged.push({ ...s });
+  }
+  // Links span their segments: group neighbours with the same target.
+  let out = '';
+  let i = 0;
+  while (i < merged.length) {
+    const href = merged[i]!.href;
+    let j = i;
+    let inner = '';
+    while (j < merged.length && merged[j]!.href === href) inner += formatSeg(merged[j++]!);
+    out += href && inner.trim() ? `[${inner}](${href.replace(/[()\s]/g, (c) => encodeURIComponent(c))})` : inner;
+    i = j;
+  }
+  return out;
+}
+
+function formatSeg(s: Seg): string {
+  if (s.raw) return s.text;
+  if (s.code) return s.text.trim() ? codeSpan(s.text) : s.text;
+  const lead = /^\s*/.exec(s.text)![0];
+  const trail = /\s*$/.exec(s.text.slice(lead.length))![0];
+  const core = s.text.slice(lead.length, s.text.length - trail.length);
+  if (!core) return s.text;
+  let t = escapeMarkdown(core);
+  if (s.strike) t = `~~${t}~~`;
+  if (s.italic) t = `*${t}*`;
+  if (s.bold) t = `**${t}**`;
+  return lead + t + trail;
+}
+
+type Block =
+  | { kind: 'p' | 'quote'; text: string }
+  | { kind: 'h'; level: number; text: string }
+  | { kind: 'code'; text: string }
+  | { kind: 'li'; level: number; ordered: boolean; number: number; list: string; text: string }
+  | { kind: 'hr' }
+  | { kind: 'table'; rows: string[][] };
+
+/** Reads a Word document's body into Markdown. */
+export function docxToMarkdown(src: DocxSource): DocxMarkdown {
+  const styles = readStyles(src.styles);
+  const numbering = readNumbering(src.numbering);
+  const rels = readRels(src.rels);
+  const doc = parseXml(src.document);
+  const body = kid(doc, 'body');
+  let imageBytes = 0;
+  let droppedImages = 0;
+  const imageCache = new Map<string, string | null>();
+
+  const picture = (drawing: XmlElement): string => {
+    const docPr = descendants(drawing, 'docPr')[0];
+    const alt = (attr(docPr, 'descr') || attr(docPr, 'title') || '').replace(/\s+/g, ' ').trim();
+    const blip = descendants(drawing, 'blip')[0];
+    const id = attr(blip, 'embed');
+    const rel = id ? rels.get(id) : undefined;
+    let url: string | null = null;
+    if (rel && !rel.external) {
+      const path = partPath(rel.target);
+      if (imageCache.has(path)) url = imageCache.get(path)!;
+      else {
+        const data = src.media?.get(path);
+        const type = /\.(png|jpe?g|gif)$/i.exec(path)?.[1]?.toLowerCase();
+        if (data && type && imageBytes + data.length <= IMAGE_BUDGET) {
+          imageBytes += data.length;
+          url = `data:image/${type === 'jpg' ? 'jpeg' : type};base64,${base64(data)}`;
+        }
+        imageCache.set(path, url);
+      }
+    }
+    if (url) return `![${escapeMarkdown(alt).replace(/\n/g, ' ')}](${url})`;
+    droppedImages++;
+    return alt ? `[${escapeMarkdown(alt)}]` : '';
+  };
+
+  /** A paragraph's runs (and links, insertions, fields) as segments. */
+  const segments = (p: XmlElement, baseBold: boolean, baseItalic: boolean, baseMono: boolean): Seg[] => {
+    const out: Seg[] = [];
+    // Complex fields: their instructions are skipped, and a HYPERLINK's shown text links.
+    let field: 'instr' | 'shown' | null = null;
+    let fieldInstr = '';
+    let fieldHref: string | null = null;
+    const walk = (el: XmlElement, href: string | null) => {
+      for (const c of kids(el)) {
+        const name = local(c.name);
+        if (name === 'r') run(c, href ?? fieldHref);
+        else if (name === 'hyperlink') {
+          const rel = rels.get(attr(c, 'id') ?? '');
+          const target = rel?.external && SAFE_LINK.test(rel.target.trim()) ? rel.target.trim() : null;
+          walk(c, target);
+        } else if (name === 'fldSimple') {
+          const m = /HYPERLINK\s+"([^"]+)"/.exec(attr(c, 'instr') ?? '');
+          walk(c, m && SAFE_LINK.test(m[1]!) ? m[1]! : href);
+        } else if (name === 'ins' || name === 'smartTag' || name === 'customXml' || name === 'sdtContent' || name === 'sdt' || name === 'moveTo') walk(c, href);
+        // del, moveFrom, bookmarks, comments and proofing marks are left out.
+      }
+    };
+    const run = (r: XmlElement, href: string | null) => {
+      const rPr = kid(r, 'rPr');
+      const rc = chain(styles, attr(kid(rPr, 'rStyle'), 'val'));
+      const font = attr(kid(rPr, 'rFonts'), 'ascii') ?? attr(kid(rPr, 'rFonts'), 'hAnsi');
+      const seg = (text: string, raw = false): Seg => ({
+        text,
+        raw,
+        bold: toggle(kid(rPr, 'b')) ?? inherit(rc, 'bold') ?? baseBold,
+        italic: toggle(kid(rPr, 'i')) ?? inherit(rc, 'italic') ?? baseItalic,
+        strike: !!(toggle(kid(rPr, 'strike')) || toggle(kid(rPr, 'dstrike'))),
+        code: font ? MONO.test(font) : (inherit(rc, 'mono') ?? baseMono),
+        href,
+      });
+      for (const c of kids(r)) {
+        const name = local(c.name);
+        if (name === 'fldChar') {
+          const type = attr(c, 'fldCharType');
+          if (type === 'begin') {
+            field = 'instr';
+            fieldInstr = '';
+          } else if (type === 'separate') {
+            field = 'shown';
+            const m = /HYPERLINK\s+"([^"]+)"/.exec(fieldInstr);
+            fieldHref = m && SAFE_LINK.test(m[1]!) ? m[1]! : null;
+            href = href ?? fieldHref;
+          } else if (type === 'end') {
+            field = null;
+            fieldHref = null;
+          }
+        } else if (name === 'instrText') {
+          if (field === 'instr') fieldInstr += textOf(c);
+        } else if (field === 'instr') {
+          // Nothing shows while a field's instructions are being read.
+        } else if (name === 't') out.push(seg(textOf(c)));
+        else if (name === 'tab' || name === 'ptab') out.push(seg(' '));
+        else if (name === 'br' || name === 'cr') {
+          if (attr(c, 'type') !== 'page' && attr(c, 'type') !== 'column') out.push(seg('\\\n', true));
+        } else if (name === 'noBreakHyphen') out.push(seg('-'));
+        else if (name === 'softHyphen') continue;
+        else if (name === 'drawing' || name === 'pict' || name === 'object') {
+          const md = name === 'drawing' ? picture(c) : '';
+          if (md) out.push(seg(md, true));
+        }
+      }
+    };
+    walk(p, null);
+    return out;
+  };
+
+  // A paragraph style's own bold or italic (a heading's, a quote's) is the style, not emphasis.
+  const paragraphSegs = (p: XmlElement, c: Style[]): Seg[] => segments(p, false, false, !!inherit(c, 'mono'));
+  const segsText = (segs: Seg[]): string =>
+    writeSegs(segs)
+      .replace(/(?:\\\n)+$/, '')
+      .replace(/^(?:\\\n)+/, '');
+
+  /** Numbering counters, per list and level: a level restarts when a shallower item comes. */
+  const counters = new Map<string, number[]>();
+
+  const blocks: Block[] = [];
+  const paragraph = (p: XmlElement) => {
+    const pPr = kid(p, 'pPr');
+    const c = chain(styles, attr(kid(pPr, 'pStyle'), 'val'));
+    const names = c.map((s) => s.name.toLowerCase());
+    const numPr = kid(pPr, 'numPr');
+    const numId = attr(kid(numPr, 'numId'), 'val') ?? inherit(c, 'numId');
+    // "List Bullet 2" and the like are a level deeper, when nothing says otherwise.
+    const styleLevel = names.map((n) => Number(/^list (?:bullet|number|continue|paragraph)\s*(\d)$/.exec(n)?.[1] ?? 0)).find((n) => n > 1);
+    const ilvl = Math.min(8, Math.max(0, Number(attr(kid(numPr, 'ilvl'), 'val') ?? inherit(c, 'ilvl') ?? (styleLevel ? styleLevel - 1 : 0)) || 0));
+    const outlineRaw = attr(kid(pPr, 'outlineLvl'), 'val');
+    const outline = outlineRaw !== undefined ? Number(outlineRaw) : inherit(c, 'outline');
+    const headingName = names.map((n) => (n === 'title' ? 1 : Number(/^heading\s*(\d)$/.exec(n)?.[1] ?? 0))).find((n) => n > 0);
+    const level = headingName ?? (outline !== undefined && outline >= 0 && outline < 6 ? outline + 1 : 0);
+    const segs = paragraphSegs(p, c);
+    const text = segsText(segs);
+    const border = kid(kid(pPr, 'pBdr'), 'bottom');
+
+    if (!text.trim()) {
+      if (border && attr(border, 'val') !== 'none' && attr(border, 'val') !== 'nil') blocks.push({ kind: 'hr' });
+      return;
+    }
+    if (level) return void blocks.push({ kind: 'h', level: Math.min(6, level), text: text.replace(/\\\n/g, ' ') });
+    const levels = numId && numId !== '0' ? numbering.get(numId) : undefined;
+    if (levels) {
+      const lv = levels[ilvl] ?? { ordered: false, start: 1 };
+      const count = counters.get(numId!) ?? [];
+      count.length = ilvl + 1;
+      count[ilvl] = count[ilvl] === undefined ? lv.start : count[ilvl]! + 1;
+      counters.set(numId!, count);
+      return void blocks.push({ kind: 'li', level: ilvl, ordered: lv.ordered, number: count[ilvl]!, list: numId!, text });
+    }
+    if (names.some((n) => /quot/.test(n))) return void blocks.push({ kind: 'quote', text });
+    const allMono = segs.some((s) => s.code && s.text.trim()) && segs.every((s) => s.code || s.text === '\\\n' || !s.text.trim());
+    if (names.some((n) => /^(?:code|source code|html preformatted|plain text|preformatted)/.test(n)) || allMono) {
+      return void blocks.push({ kind: 'code', text: segs.map((s) => (s.raw ? (s.text === '\\\n' ? '\n' : '') : s.text)).join('') });
+    }
+    blocks.push({ kind: 'p', text });
+  };
+
+  const tableRows = (tbl: XmlElement): string[][] =>
+    kids(tbl, 'tr').map((tr, ri) => {
+      const cells: string[] = [];
+      for (const tc of kids(tr, 'tc')) {
+        const tcPr = kid(tc, 'tcPr');
+        const merged = kid(tcPr, 'vMerge');
+        const continued = merged && attr(merged, 'val') !== 'restart';
+        const text = continued
+          ? ''
+          : descendants(tc, 'p')
+              .map((p) => segsText(paragraphSegs(p, chain(styles, attr(kid(kid(p, 'pPr'), 'pStyle'), 'val')))))
+              .filter((t) => t.trim())
+              .join(' ')
+              .replace(/\\\n/g, ' ')
+              .replace(/\|/g, '\\|');
+        // A header row is bold anyway: bold over a whole header cell is dropped.
+        cells.push(ri === 0 && /^\*\*[^*]+\*\*$/.test(text) ? text.slice(2, -2) : text);
+        const span = Number(attr(kid(tcPr, 'gridSpan'), 'val') ?? 1);
+        for (let k = 1; k < Math.min(span, 64); k++) cells.push('');
+      }
+      return cells;
+    });
+
+  const walkBody = (el: XmlElement | undefined) => {
+    for (const c of kids(el)) {
+      const name = local(c.name);
+      if (name === 'p') paragraph(c);
+      else if (name === 'tbl') blocks.push({ kind: 'table', rows: tableRows(c) });
+      else if (name === 'sdt') walkBody(kid(c, 'sdtContent'));
+      else if (name === 'customXml' || name === 'ins') walkBody(c);
+    }
+  };
+  walkBody(body);
+
+  const core = src.core ? parseXml(src.core) : null;
+  const title = (kids(core, 'title')[0] ? textOf(kids(core, 'title')[0]!) : '').replace(/\s+/g, ' ').trim();
+  return { markdown: writeBlocks(blocks), title, droppedImages };
+}
+
+/** Blocks as Markdown: list items on neighbouring lines, everything else a blank line apart. */
+function writeBlocks(all: Block[]): string {
+  // Neighbouring code paragraphs are one block.
+  const blocks: Block[] = [];
+  for (const b of all) {
+    const last = blocks[blocks.length - 1];
+    if (b.kind === 'code' && last?.kind === 'code') last.text += `\n${b.text}`;
+    else blocks.push(b.kind === 'code' ? { ...b } : b);
+  }
+  const out: string[] = [];
+  // The width of each open list level's marker, so a nested item lines up under its parent's text.
+  let widths: number[] = [];
+  let prev: Block['kind'] | null = null;
+  // The list the last top-level item belonged to: a different list starts after a blank line,
+  // so a list that doesn't start at 1 isn't read as more of the item before it.
+  let topList: { list: string; ordered: boolean } | null = null;
+  for (const b of blocks) {
+    if (b.kind !== 'li') {
+      widths = [];
+      topList = null;
+    }
+    const sameList = b.kind === 'li' && prev === 'li' && !(b.level === 0 && topList && (topList.list !== b.list || topList.ordered !== b.ordered));
+    if (b.kind === 'li' && b.level === 0) topList = { list: b.list, ordered: b.ordered };
+    const sep = out.length === 0 ? '' : sameList ? '\n' : '\n\n';
+    let text: string;
+    switch (b.kind) {
+      case 'h':
+        text = `${'#'.repeat(b.level)} ${b.text.trim()}`;
+        break;
+      case 'p':
+        text = startSafe(b.text);
+        break;
+      case 'quote':
+        text = startSafe(b.text)
+          .split('\n')
+          .map((l) => `> ${l}`)
+          .join('\n');
+        break;
+      case 'hr':
+        text = '---';
+        break;
+      case 'code': {
+        const f = fenceFor(b.text);
+        text = `${f}\n${b.text}\n${f}`;
+        break;
+      }
+      case 'li': {
+        const indent = widths.slice(0, b.level).reduce((x, w) => x + w, 0) + Math.max(0, b.level - widths.length) * 2;
+        const marker = b.ordered ? `${b.number}.` : '-';
+        widths = widths.slice(0, b.level);
+        widths[b.level] = marker.length + 1;
+        const pad = ' '.repeat(indent);
+        // A box at the start (as the Word export writes a task) is a task again.
+        const lines = startSafe(b.text.replace(/^\u2611 /, '[x] ').replace(/^\u2610 /, '[ ] ')).split('\n');
+        text = `${pad}${marker} ${lines[0]}${lines
+          .slice(1)
+          .map((l) => `\n${pad}${' '.repeat(marker.length + 1)}${l}`)
+          .join('')}`;
+        break;
+      }
+      case 'table': {
+        const cols = Math.max(1, ...b.rows.map((r) => r.length));
+        const row = (r: string[]) => `| ${Array.from({ length: cols }, (_, k) => r[k] || ' ').join(' | ')} |`;
+        const [head = [], ...rest] = b.rows;
+        text = [row(head), `|${' --- |'.repeat(cols)}`, ...rest.map(row)].join('\n');
+        break;
+      }
+    }
+    out.push(sep + text);
+    prev = b.kind;
+  }
+  return out.join('') + (out.length ? '\n' : '');
+}
+
+/** A paragraph that would read as Markdown syntax at a line start (`# `, `- `, `1. `, `> `) kept as text. */
+function startSafe(text: string): string {
+  return text
+    .split('\n')
+    .map((l) => (/^(?:#{1,6}(?:\s|$)|[-+](?:\s|$)|\d{1,9}[.)](?:\s|$)|>|={3,}\s*$|-{3,}\s*$)/.test(l) ? `\\${l}` : l))
+    .join('\n');
+}
+
+function fenceFor(code: string): string {
+  const longest = Math.max(0, ...[...code.matchAll(/^ {0,3}(`{3,})/gm)].map((m) => m[1]!.length));
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+/** The text inside an element (its text nodes, joined). */
+function textOf(el: XmlElement): string {
+  return el.children.map((c) => (typeof c === 'string' ? c : textOf(c))).join('');
+}
+
+/** A relationship target as a path in the zip: relative to `word/`, or from the root with a leading `/`. */
+function partPath(target: string): string {
+  const parts: string[] = [];
+  for (const seg of (target.startsWith('/') ? target : `word/${target}`).split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg && seg !== '.') parts.push(seg);
+  }
+  return parts.join('/');
+}
+
+function base64(data: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** What to make from a Word file: a document's title and Markdown. Throws when it isn't one, or is too large. */
+export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Array): Promise<{ title: string; content: string; droppedImages: number }> {
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(data);
+  } catch {
+    throw new Error('That file isn’t a Word document this can read.');
+  }
+  const read = (name: string) => zip.file(name)?.async('string');
+  const document = await read('word/document.xml');
+  if (!document) throw new Error('That file isn’t a Word document this can read.');
+  const media = new Map<string, Uint8Array>();
+  for (const f of Object.values(zip.files)) {
+    if (!f.dir && /^word\/media\/[^/]+\.(?:png|jpe?g|gif)$/i.test(f.name)) media.set(f.name, await f.async('uint8array'));
+  }
+  const src: DocxSource = {
+    document,
+    styles: await read('word/styles.xml'),
+    numbering: await read('word/numbering.xml'),
+    rels: await read('word/_rels/document.xml.rels'),
+    core: await read('docProps/core.xml'),
+    media,
+  };
+  let result = docxToMarkdown(src);
+  // Too large with its pictures: try again with them as alt text.
+  if (result.markdown.length > MAX_CONTENT) {
+    const without = docxToMarkdown({ ...src, media: new Map() });
+    result = { ...without, droppedImages: without.droppedImages };
+  }
+  if (result.markdown.length > MAX_CONTENT) throw new Error('That file is too large to open as a document here.');
+  const named = fileName.replace(/\.[^.]+$/, '').trim();
+  const title = (result.title || firstHeading(result.markdown) || named || 'Imported document').slice(0, 200);
+  return { title, content: result.markdown, droppedImages: result.droppedImages };
+}

@@ -84,6 +84,9 @@ on it runs on your own device, even offline. Your chats never leave it.
   lists, links, tables, code) or as plain Markdown, switching any time. Each saves as you type.
   Export one as Markdown, Word (`.docx`, with its headings, lists, tables, links and pictures
   as real Word styles), a standalone web page, or a PDF through the print dialog.
+  **Open a file** on the Artifacts screen opens a Word file (`.docx`) as a document: headings,
+  bold and italic, links, lists, quotes, code, tables and pictures (PNG, JPEG and GIF, up to
+  3 MB in all) come along; fonts, colours and page layout don't.
   Documents are in the backup file with your chats and notes. If two tabs edit the same document,
   neither version is lost: the later save becomes a "conflict copy".
 - **Slides**: write a deck in [Marp](https://marp.app) Markdown (`---` between slides, comments
