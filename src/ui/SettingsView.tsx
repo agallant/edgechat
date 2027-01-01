@@ -1,10 +1,11 @@
-import { useState } from 'preact/hooks';
-import { exportArtifacts, importBackup } from '../artifacts/artifacts';
+import { useEffect, useState } from 'preact/hooks';
+import { artifacts, exportArtifacts, importBackup } from '../artifacts/artifacts';
+import { backupAge, backupDue, backupSettings, keepStorage, lastBackup, markBackedUp, restoredSettings, storageKept } from '../backup';
 import { reduced, resetBudget } from '../llm/budget';
 import { systemPromptFor, systemRoom } from '../chat/active-prompt';
-import { announceImport, budget, exportChats, loadConversations, removeAllConversations } from '../chat/session';
+import { announceImport, budget, conversations, exportChats, loadConversations, removeAllConversations } from '../chat/session';
 import { importConversations, parseExport } from '../chat/store';
-import { exportNotes, importNotes } from '../notes/notes';
+import { exportNotes, importNotes, notes as allNotes } from '../notes/notes';
 import { parseNotes } from '../notes/store';
 import type { ToolSettings } from '../onebox/router';
 import { DEFAULT_SYSTEM_PROMPT, settings, updateSettings, type Theme } from '../settings';
@@ -65,13 +66,27 @@ const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1)
 export function SettingsView() {
   const s = settings.value;
   const [note, setNote] = useState('');
+  const [last, setLast] = useState(lastBackup);
+  const [kept, setKept] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    void storageKept().then(setKept);
+  }, []);
+  const hasData = conversations.value.length > 0 || allNotes.value.length > 0 || artifacts.value.length > 0;
+
+  const askToKeep = async () => {
+    const ok = await keepStorage();
+    setKept(ok);
+    setNote(ok ? 'This browser will keep your data when space runs low.' : 'This browser didn’t agree to keep your data. Regular backups are the safe way.');
+  };
 
   const doExport = async () => {
     try {
       const [notes, docs] = await Promise.all([exportNotes(), exportArtifacts()]);
-      const file = { ...(await exportChats()), notes: notes ?? [], artifacts: docs ?? [] };
+      const file = { ...(await exportChats()), notes: notes ?? [], artifacts: docs ?? [], settings: backupSettings(settings.value) };
       download(`edgechat-${new Date().toISOString().slice(0, 10)}.json`, file);
-      const parts = ['chats', notes?.length ? 'notes' : '', docs?.length ? 'documents' : ''].filter(Boolean);
+      markBackedUp();
+      setLast(lastBackup());
+      const parts = ['chats', notes?.length ? 'notes' : '', docs?.length ? 'documents' : '', 'settings'].filter(Boolean);
       const missing = [notes === null ? 'notes' : '', docs === null ? 'documents' : ''].filter(Boolean);
       setNote(
         `Exported your ${list(parts)}.` +
@@ -109,6 +124,15 @@ export function SettingsView() {
         }
       } catch (err) {
         failed.push(err instanceof Error ? err.message : 'Your artifacts could not be imported.');
+      }
+      const restored = restoredSettings(settings.value, field('settings'));
+      if (
+        restored &&
+        JSON.stringify(restored) !== JSON.stringify(settings.value) &&
+        confirm('This backup has settings too: the system prompt, smart answers, reply length and theme. Replace your settings with them?')
+      ) {
+        settings.value = restored;
+        done.push('your settings');
       }
       setNote([`Imported ${list(done)}.`, ...failed].join(' '));
     } catch (err) {
@@ -248,8 +272,20 @@ export function SettingsView() {
         <h2 id="set-data">Your data</h2>
         <p>
           Chats, notes and documents are stored only in this browser. Safari can clear a site's data if you don't visit
-          for a while, so export anything you want to keep. The backup file holds all three.
+          for a while, so export anything you want to keep. The backup file holds all three, and your settings.
         </p>
+        <p class={backupDue(last, hasData) ? 'backup-due' : 'hint'}>
+          Last backup from this browser: {backupAge(last)}.
+          {backupDue(last, hasData) && ' Export one now so nothing is lost if this browser clears its data.'}
+        </p>
+        {kept === false && (
+          <p class="hint">
+            This browser may clear your data when the device runs low on space.{' '}
+            <button type="button" class="link-btn" onClick={askToKeep}>
+              Ask the browser to keep it
+            </button>
+          </p>
+        )}
         <div class="row">
           <button type="button" class="btn" onClick={doExport}>
             Export backup

@@ -236,3 +236,22 @@ Ideas that came after the first plan, in the order they're expected to land.
    this receipt", with the photo kept on the device. SmolVLM 256M (about 180 MB) is no bigger
    than the smallest chat model, so it's offered on every device; its worker leaves memory a
    minute after the last question, so it doesn't crowd out the chat model.
+
+## 8. Keeping and moving your work
+
+The next round, in the order it's expected to land.
+
+1. ~~**Backups that cover everything, and say when they're due**~~ (done): the backup file also holds
+   settings (not the model or GPU choice, which belong to the device), and restoring asks before
+   replacing them. Settings shows when the last backup was made and asks for one after two
+   weeks, and offers to ask the browser to keep this site's data when space runs low.
+2. **Word documents out**: export a document as `.docx`, beside Markdown, web page and PDF.
+3. **Word documents in**: open a `.docx` as a document, with headings, lists, tables and links.
+4. **Charts and more functions in sheets**: a chart from a range (bar, line, pie), and XLOOKUP,
+   FILTER, SORT, UNIQUE and date functions (TODAY, DATE, EDATE, DATEDIF, NETWORKDAYS).
+5. **Notebook controls**: sliders, dropdowns and text boxes in the marimo style (`mo.ui`), where
+   changing one re-runs only the cells that read it.
+6. **Search that says why**: chat search shows the matching words in context, and notes search
+   marks which passages matched by word and which by meaning.
+7. **A pass for small devices**: measure the first load and memory on a low-end phone profile,
+   and load less up front.

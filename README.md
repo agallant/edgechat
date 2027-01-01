@@ -179,6 +179,11 @@ Open the live app, then:
 Then download a model from the welcome screen or **Models**. The first download needs a
 connection, and after that it works offline.
 
+Your chats, notes, artifacts and settings live only in this browser. **Settings → Your data →
+Export backup** saves them all in one file, and **Import backup** brings them back (it asks
+before replacing your settings). Settings shows when you last backed up and reminds you after
+two weeks.
+
 ## Develop
 
 Requires Node 24 (see `.nvmrc`).
