@@ -181,6 +181,9 @@ export function escapeMarkdown(s: string, cell = false): string {
 
 /** Code text in backticks: a run longer than any inside it, padded when it starts or ends with one. */
 function codeSpan(s: string, cell = false): string {
+  // A backslash right before a pipe can't be written as code in a table cell that every GFM
+  // parser reads back the same (the editor's splits the cell there), so it's escaped text instead.
+  if (cell && /\\\|/.test(s)) return escapeMarkdown(s.replace(/\r?\n/g, ' '), true);
   // In a table cell a pipe ends the cell even inside code: GFM reads `\|` there as the pipe itself.
   // Backslashes stay single: GFM turns only `\|` back into `|`, and code shows every other one.
   if (cell) s = s.split('|').join('\\|');
@@ -196,7 +199,13 @@ function codeSpan(s: string, cell = false): string {
 
 /** An address as a Markdown link target: whitespace and pipes as UTF-8 escapes, parentheses too. */
 function linkTarget(href: string): string {
-  return href.replace(/[|\s]/gu, (c) => encodeURIComponent(c)).replace(/\(/g, '%28').replace(/\)/g, '%29');
+  // Backslashes and ampersands are escaped for Markdown, so an escape or a character reference
+  // in the address is read as written.
+  return href
+    .replace(/[\\&]/g, '\\$&')
+    .replace(/[|\s]/gu, (c) => encodeURIComponent(c))
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29');
 }
 
 /** Segments as Markdown: neighbours with the same formatting joined, marks kept off edge spaces. */
@@ -251,6 +260,8 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   const doc = parseXml(src.document);
   const body = kid(doc, 'body');
   let imageBytes = 0;
+  // The picture data written so far: each use of a picture writes it out again.
+  let imageChars = 0;
   let droppedImages = 0;
   const imageCache = new Map<string, string | null>();
 
@@ -275,7 +286,11 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
       }
     }
     // Pipes are escaped too: the picture may sit in a table cell, and `\|` reads as `|` anywhere.
-    if (url) return `![${escapeMarkdown(alt, true).replace(/\n/g, ' ')}](${url})`;
+    if (url) {
+      imageChars += url.length;
+      if (imageChars > MAX_CONTENT) throw new TooLong();
+      return `![${escapeMarkdown(alt, true).replace(/\n/g, ' ')}](${url})`;
+    }
     droppedImages++;
     return alt ? `[${escapeMarkdown(alt, true)}]` : '';
   };
@@ -464,18 +479,31 @@ function writeBlocks(all: Block[]): string {
   // The list the last top-level item belonged to: a different list starts after a blank line,
   // so a list that doesn't start at 1 isn't read as more of the item before it.
   let topList: { list: string; ordered: boolean } | null = null;
+  // A blank line doesn't end a list, so a list right after another one gets the other marker
+  // (`)` for `.`, `*` for `-`), which does.
+  let alt = false;
+  let prevLevel = -1;
+  let length = 0;
   for (const b of blocks) {
     if (b.kind !== 'li') {
       widths = [];
       topList = null;
+      alt = false;
     }
     const sameList = b.kind === 'li' && prev === 'li' && !(b.level === 0 && topList && (topList.list !== b.list || topList.ordered !== b.ordered));
-    if (b.kind === 'li' && b.level === 0) topList = { list: b.list, ordered: b.ordered };
-    const sep = out.length === 0 ? '' : sameList ? '\n' : '\n\n';
+    if (b.kind === 'li' && b.level === 0) {
+      // Only a list of the same kind needs it: a bulleted one ends a numbered one by itself.
+      alt = prev === 'li' && !sameList && topList?.ordered === b.ordered ? !alt : false;
+      topList = { list: b.list, ordered: b.ordered };
+    }
+    // A numbered list that doesn't start at 1 can only start after a blank line.
+    const startsDeeper = b.kind === 'li' && prev === 'li' && b.level > prevLevel && b.ordered && b.number !== 1;
+    const sep = out.length === 0 ? '' : sameList && !startsDeeper ? '\n' : '\n\n';
     let text: string;
     switch (b.kind) {
       case 'h':
-        text = `${'#'.repeat(b.level)} ${b.text.trim()}`;
+        // A run of #s at the end after a space would read as the heading's closing marks.
+        text = `${'#'.repeat(b.level)} ${b.text.trim().replace(/(^|[ \t])(#+)$/, '$1\\$2')}`;
         break;
       case 'p':
         text = startSafe(b.text);
@@ -497,7 +525,7 @@ function writeBlocks(all: Block[]): string {
       case 'li': {
         // A level with no item of its own above this one (a list that starts deeper) counts as 2.
         const indent = Array.from({ length: b.level }, (_, k) => widths[k] ?? 2).reduce((x, w) => x + w, 0);
-        const marker = b.ordered ? `${b.number}.` : '-';
+        const marker = b.ordered ? `${b.number}${alt && b.level === 0 ? ')' : '.'}` : alt && b.level === 0 ? '*' : '-';
         widths = widths.slice(0, b.level);
         widths[b.level] = marker.length + 1;
         const pad = ' '.repeat(indent);
@@ -511,6 +539,8 @@ function writeBlocks(all: Block[]): string {
       }
       case 'table': {
         const cols = Math.max(1, maxOf(b.rows.map((r) => r.length)));
+        // Every row is padded to the widest, so a sparse table can grow far past its file.
+        if (length + (b.rows.length + 1) * (cols * 3 + 2) > MAX_CONTENT) throw new TooLong();
         const row = (r: string[]) => `| ${Array.from({ length: cols }, (_, k) => r[k] || ' ').join(' | ')} |`;
         const [head = [], ...rest] = b.rows;
         text = [row(head), `|${' --- |'.repeat(cols)}`, ...rest.map(row)].join('\n');
@@ -518,7 +548,11 @@ function writeBlocks(all: Block[]): string {
       }
     }
     out.push(sep + text);
+    length += sep.length + text.length;
+    if (length > MAX_CONTENT) throw new TooLong();
     prev = b.kind;
+    if (b.kind === 'li') prevLevel = b.level;
+    else prevLevel = -1;
   }
   return out.join('') + (out.length ? '\n' : '');
 }
@@ -614,6 +648,9 @@ export function readCapped(f: JSZip.JSZipObject, limit: number): Promise<{ data:
 
 const TOO_LARGE = 'That file is too large to open as a document here.';
 
+/** Thrown once a conversion's Markdown would pass MAX_CONTENT, before the string is built. */
+export class TooLong extends Error {}
+
 /** What to make from a Word file: a document's title and Markdown. Throws when it isn't one, or is too large. */
 export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Array): Promise<{ title: string; content: string; droppedImages: number }> {
   let zip: JSZip;
@@ -657,13 +694,17 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
     core: await read('docProps/core.xml'),
     media,
   };
-  let result = docxToMarkdown(src);
+  const convert = (from: DocxSource) => {
+    try {
+      return docxToMarkdown(from);
+    } catch (e) {
+      if (e instanceof TooLong) return null;
+      throw e;
+    }
+  };
   // Too large with its pictures: try again with them as alt text.
-  if (result.markdown.length > MAX_CONTENT) {
-    const without = docxToMarkdown({ ...src, media: new Map() });
-    result = { ...without, droppedImages: without.droppedImages };
-  }
-  if (result.markdown.length > MAX_CONTENT) throw new Error(TOO_LARGE);
+  const result = convert(src) ?? convert({ ...src, media: new Map() });
+  if (!result) throw new Error(TOO_LARGE);
   const named = fileName.replace(/\.[^.]+$/, '').trim();
   const title = (result.title || result.heading || named || 'Imported document').slice(0, 200);
   return { title, content: result.markdown, droppedImages: result.droppedImages };

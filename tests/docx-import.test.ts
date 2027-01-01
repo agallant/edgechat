@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { docxImport, docxToMarkdown, escapeMarkdown, IMAGE_BUDGET, readCapped } from '../src/artifacts/docx-import';
+import { docxImport, docxToMarkdown, escapeMarkdown, IMAGE_BUDGET, readCapped, TooLong } from '../src/artifacts/docx-import';
+import type { Link, List, Paragraph, Root, Table } from 'mdast';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmFromMarkdown } from 'mdast-util-gfm';
+import { toString } from 'mdast-util-to-string';
+import { gfm } from 'micromark-extension-gfm';
+
+/** Markdown as the editor reads it: remark with GFM, as Milkdown's gfm preset sets up. */
+const gfmParse = (s: string): Root => fromMarkdown(s, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
 import { docxFiles } from '../src/artifacts/docx';
 import { MAX_CONTENT } from '../src/artifacts/store';
 
@@ -85,7 +93,15 @@ describe('opening a Word file', () => {
       styles: STYLES,
       numbering: NUMBERING,
     });
-    expect(out).toBe('- a\n  1. one\n  2. two\n- b\n\n5. five\n6. six\n\n1. x\n\nbetween\n\n- styled\n');
+    expect(out).toBe('- a\n  1. one\n  2. two\n- b\n\n5. five\n6. six\n\n1) x\n\nbetween\n\n- styled\n');
+    // The editor reads the restarted list as its own, from 1.
+    const lists = gfmParse(out).children.filter((n): n is List => n.type === 'list');
+    expect(lists.map((l) => [l.ordered, l.start ?? null, l.children.length])).toEqual([
+      [false, null, 2],
+      [true, 5, 2],
+      [true, 1, 1],
+      [false, null, 1],
+    ]);
   });
 
   it('turns boxes at an item’s start back into tasks', () => {
@@ -158,7 +174,13 @@ describe('opening a Word file', () => {
     );
     const html = new MarkdownIt().render(out);
     const cells = [...html.matchAll(/<td>(.*?)<\/td>/g)].map((m) => m[1]);
-    expect(cells).toEqual(['a\\|b \\', '<code>x | y</code>', '<code>a\\|b\\</code>', '<a href="https://a.test/x%7Cy">go</a>']);
+    // Code with a backslash before a pipe stays whole as text: no GFM parser reads it back as code.
+    expect(cells).toEqual(['a\\|b \\', '<code>x | y</code>', 'a\\|b\\', '<a href="https://a.test/x%7Cy">go</a>']);
+    // The editor's parser finds the same four cells.
+    const table = gfmParse(out).children[0] as Table;
+    const row = table.children[1]!;
+    expect(row.children.length).toBe(4);
+    expect(row.children.map((c) => toString(c))).toEqual(['a\\|b \\', 'x | y', 'a\\|b\\', 'go']);
   });
 
   it('embeds PNG, JPEG and GIF pictures within a budget, and describes the rest', () => {
@@ -372,5 +394,57 @@ describe('opening a Word file', () => {
     const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
     expect(got.droppedImages).toBe(4);
     expect(got.content).toContain('![s](data:image/png;base64,');
+  });
+
+  it('starts a nested numbered list that doesn’t start at 1 after a blank line', () => {
+    const numbering = `<w:numbering ${W}>
+      <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="5"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+    </w:numbering>`;
+    const out = md(li('parent', 1) + li('five', 1, 1), { numbering });
+    expect(out).toBe('- parent\n\n  5. five\n');
+    const top = gfmParse(out).children[0] as List;
+    const nested = top.children[0]!.children.find((n) => n.type === 'list') as List | undefined;
+    expect(nested?.start).toBe(5);
+    expect(toString(nested!)).toBe('five');
+  });
+
+  it('keeps a heading’s closing #s as text, and C# as it is', () => {
+    const out = md(p(r('Issue #'), '<w:outlineLvl w:val="0"/>') + p(r('C#'), '<w:outlineLvl w:val="0"/>'));
+    expect(out).toBe('# Issue \\#\n\n# C#\n');
+    expect(gfmParse(out).children.map((h) => toString(h))).toEqual(['Issue #', 'C#']);
+  });
+
+  it('keeps ampersands and backslashes in a link’s address as written', () => {
+    const rels = `<Relationships xmlns="x"><Relationship Id="l1" Target="https://a.test/?q=a&amp;copy;&amp;b=1\\_c" TargetMode="External"/></Relationships>`;
+    const out = md(p(`<w:hyperlink r:id="l1">${r('go')}</w:hyperlink>`), { rels });
+    const para = gfmParse(out).children[0] as Paragraph;
+    const link = para.children[0] as Link;
+    expect(link.url).toBe('https://a.test/?q=a&copy;&b=1\\_c');
+  });
+
+  it('writes a picture used many times as its description once the content would be too long', async () => {
+    const zip = new JSZip();
+    const rels = `<Relationships xmlns="x"><Relationship Id="i1" Target="media/p.png"/></Relationships>`;
+    const pic = `<w:r><w:drawing><wp:docPr xmlns:wp="wp" descr="pic"/><a:blip xmlns:a="a" r:embed="i1"/></w:drawing></w:r>`;
+    zip.file('word/media/p.png', new Uint8Array(IMAGE_BUDGET));
+    zip.file('word/document.xml', doc(p(pic.repeat(500))));
+    zip.file('word/_rels/document.xml.rels', rels);
+    const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+    expect(got.content).not.toContain('data:image');
+    expect(got.content.startsWith('[pic][pic]')).toBe(true);
+    expect(got.droppedImages).toBe(500);
+  });
+
+  it('turns down a sparse table that would grow past the content limit, before writing it', async () => {
+    const zip = new JSZip();
+    const tc = `<w:tc>${p(r('x'))}</w:tc>`;
+    const n = 3000;
+    const body = `<w:tbl><w:tr>${tc.repeat(n)}</w:tr>${`<w:tr>${tc}</w:tr>`.repeat(n)}</w:tbl>`;
+    // The conversion stops before writing the padded table out.
+    expect(() => docxToMarkdown({ document: doc(body) })).toThrow(TooLong);
+    zip.file('word/document.xml', doc(body));
+    const file = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+    await expect(docxImport('x.docx', file)).rejects.toThrow('too large');
   });
 });
