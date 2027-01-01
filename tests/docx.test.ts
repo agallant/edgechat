@@ -145,7 +145,10 @@ describe('Word export', () => {
     const { body } = docxParts('a\n\n<br />\n\nb\n\n| h |\n| - |\n| <br> |\n\n`<br />` and \\<br />');
     // The blank line and the empty cell have no text; inline code and the escaped tag keep theirs.
     expect(text(body)).toBe('abh&lt;br /&gt; and &lt;br /&gt;');
-    expect(body).toContain('<w:p></w:p>');
+    const paras = body.match(/<w:p>.*?<\/w:p>/g) ?? [];
+    expect(paras.slice(0, 3).map(text)).toEqual(['a', '', 'b']);
+    expect(paras[1]).toBe('<w:p></w:p>');
+    expect(body).toMatch(/<w:tc>(?:(?!<\/w:tc>).)*<w:p><\/w:p><\/w:tc>/);
   });
 
   it('packages the parts Word needs', async () => {
