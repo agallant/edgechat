@@ -82,7 +82,8 @@ on it runs on your own device, even offline. Your chats never leave it.
   searched by title).
 - **Documents**: write Markdown documents under Artifacts, in a formatted editor (bold, headings,
   lists, links, tables, code) or as plain Markdown, switching any time. Each saves as you type.
-  Export one as Markdown, as a standalone web page, or as a PDF through the print dialog.
+  Export one as Markdown, Word (`.docx`, with its headings, lists, tables, links and pictures
+  as real Word styles), a standalone web page, or a PDF through the print dialog.
   Documents are in the backup file with your chats and notes. If two tabs edit the same document,
   neither version is lost: the later save becomes a "conflict copy".
 - **Slides**: write a deck in [Marp](https://marp.app) Markdown (`---` between slides, comments

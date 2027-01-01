@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { createDoc } from '../artifacts/artifacts';
-import { downloadText, fileName, htmlPage, printHtml, safeHref } from '../artifacts/export';
+import { downloadBlob, downloadText, fileName, htmlPage, printHtml, safeHref } from '../artifacts/export';
 import { ArtifactBar } from './artifacts/ArtifactBar';
 import { useArtifact } from './artifacts/useArtifact';
 import { BackIcon } from './icons';
@@ -98,7 +98,7 @@ export function DocView({ id }: { id: string }) {
   }
 
   const current = () => latest.current ?? doc;
-  const exportAs = async (kind: 'md' | 'html' | 'pdf') => {
+  const exportAs = async (kind: 'md' | 'html' | 'pdf' | 'docx') => {
     try {
       editor.current?.flush();
     } catch {
@@ -106,6 +106,14 @@ export function DocView({ id }: { id: string }) {
     }
     const a = current();
     if (kind === 'md') return downloadText(fileName(a.title, 'md'), a.content, 'text/markdown;charset=utf-8');
+    if (kind === 'docx') {
+      try {
+        const { docxBlob } = await import('../artifacts/docx');
+        return downloadBlob(fileName(a.title, 'docx'), await docxBlob(a.title, a.content));
+      } catch {
+        return setMessage("Couldn't prepare the Word file. Try Markdown, which always works.");
+      }
+    }
     try {
       const { markdownToHtml } = await import('./artifacts/milkdown');
       const body = await markdownToHtml(a.content);
@@ -201,6 +209,9 @@ export function DocView({ id }: { id: string }) {
       >
         <button type="button" onClick={() => void exportAs('md')}>
           Markdown (.md)
+        </button>
+        <button type="button" onClick={() => void exportAs('docx')}>
+          Word (.docx)
         </button>
         <button type="button" onClick={() => void exportAs('html')}>
           Web page (.html)
