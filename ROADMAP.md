@@ -246,7 +246,7 @@ The next round, in the order it's expected to land.
    replacing them. Settings shows when the last backup was made and asks for one after two
    weeks, and offers to ask the browser to keep this site's data when space runs low.
 2. ~~**Word documents out**~~ (done): export a document as `.docx`, beside Markdown, web page and PDF.
-3. **Word documents in**: open a `.docx` as a document, with headings, lists, tables and links.
+3. ~~**Word documents in**~~ (done): open a `.docx` as a document, with headings, lists, tables and links.
 4. **Charts and more functions in sheets**: a chart from a range (bar, line, pie), and XLOOKUP,
    FILTER, SORT, UNIQUE and date functions (TODAY, DATE, EDATE, DATEDIF, NETWORKDAYS).
 5. **Notebook controls**: sliders, dropdowns and text boxes in the marimo style (`mo.ui`), where
