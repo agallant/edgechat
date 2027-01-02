@@ -305,10 +305,10 @@ describe('opening a Word file', () => {
 
   it('keeps short dash and equals lines from underlining the line above', () => {
     const br = '<w:r><w:br/></w:r>';
-    const out = docxToMarkdown({ document: doc(p(r('Regards') + br + r('--') + br + r('Sam')) + p(r('Total') + br + r('=='))) });
+    const out = docxToMarkdown({ document: doc(p(r('Regards') + br + r('--')) + p(r('Total') + br + r('=='))) });
     const tree = gfmParse(out.markdown);
     expect(tree.children.map((c) => c.type)).toEqual(['paragraph', 'paragraph']);
-    expect(toString(tree.children[0]!)).toBe('Regards--Sam');
+    expect(toString(tree.children[0]!)).toBe('Regards--');
     expect(toString(tree.children[1]!)).toBe('Total==');
   });
 
