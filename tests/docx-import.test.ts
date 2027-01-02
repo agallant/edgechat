@@ -243,11 +243,12 @@ describe('opening a Word file', () => {
     const out = docxToMarkdown({
       document: doc(
         p(r('a') + sym('Symbol', 'F0AE') + r('b ') + sym('Symbol', '0061') + sym('Symbol', 'F0A3') + r(' ') + sym('Wingdings', 'F0FC') + r(' ') + sym('Arial', '00E9')) +
-          p(r('x') + sym('Wingdings', 'F021') + r('y') + sym('Webdings', 'F061') + r('z')),
+          p(r('x') + sym('Wingdings', 'F021') + r('y') + sym('Webdings', 'F061') + r('z')) +
+          p(r('1') + sym('Symbol', 'F02B') + r('1') + sym('Symbol', '003D') + r('2 ') + sym('Symbol', 'F07E') + sym('Symbol', 'F060')),
       ),
     });
-    expect(out.markdown).toBe('a→b α≤ ✓ é\n\nx\\[symbol\\]y\\[symbol\\]z\n');
-    expect(out.droppedSymbols).toBe(2);
+    expect(out.markdown).toBe('a→b α≤ ✓ é\n\nx\\[symbol\\]y\\[symbol\\]z\n\n1+1=2 ∼\\[symbol\\]\n');
+    expect(out.droppedSymbols).toBe(3);
   });
 
   it('counts the footnotes and endnotes it leaves out', () => {

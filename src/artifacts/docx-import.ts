@@ -744,7 +744,7 @@ function pushReversed(stack: XmlElement[], children: XmlElement[]): void {
 const SYMBOL_GREEK = 'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ';
 const SYMBOL_GREEK_LOWER = 'αβχδεφγηιϕκλμνοπθρστυϖωξψζ';
 const SYMBOL_OTHER: Record<number, string> = {
-  0x22: '∀', 0x24: '∃', 0x27: '∋', 0x2a: '∗', 0x2d: '−', 0x40: '≅', 0x5c: '∴', 0x5e: '⊥',
+  0x22: '∀', 0x24: '∃', 0x27: '∋', 0x2a: '∗', 0x2d: '−', 0x40: '≅', 0x5c: '∴', 0x5e: '⊥', 0x7e: '∼',
   0xa2: '′', 0xa3: '≤', 0xa5: '∞', 0xab: '↔', 0xac: '←', 0xad: '↑', 0xae: '→', 0xaf: '↓',
   0xb0: '°', 0xb1: '±', 0xb2: '″', 0xb3: '≥', 0xb4: '×', 0xb5: '∝', 0xb6: '∂', 0xb7: '•',
   0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xbc: '…', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪',
@@ -767,7 +767,9 @@ function symbolChar(font: string | null | undefined, hex: string | null | undefi
     if (code >= 0x41 && code <= 0x5a) return SYMBOL_GREEK[code - 0x41]!;
     if (code >= 0x61 && code <= 0x7a) return SYMBOL_GREEK_LOWER[code - 0x61]!;
     if (SYMBOL_OTHER[code]) return SYMBOL_OTHER[code]!;
-    return code >= 0x20 && code < 0x7f && !/[A-Za-z]/.test(String.fromCharCode(code)) ? String.fromCharCode(code) : null;
+    // Only the codes the Symbol encoding shares with ASCII (the others differ, such as 60, a radical extender).
+    const ch = code < 0x80 ? String.fromCharCode(code) : '';
+    return ch && /^[ !#%&()+,./0-9:;<=>?[\]_{|}]$/.test(ch) ? ch : null;
   }
   if (f.startsWith('wingdings')) return f === 'wingdings' ? (WINGDINGS[code] ?? null) : null;
   // Any other font: the code is the character itself, unless it's in the private-use range.
