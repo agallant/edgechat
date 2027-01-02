@@ -338,22 +338,32 @@ describe('opening a Word file', () => {
   it('unpacks only the pictures the document uses', async () => {
     const unused = Math.ceil(MEDIA_LIMIT / IMAGE_BUDGET);
     const rel = (id: string, target: string) => `<Relationship Id="${id}" Target="${target}"/>`;
-    const zip = new JSZip();
-    const rels = [];
-    for (let i = 0; i < unused; i++) {
-      rels.push(rel(`u${i}`, `media/unused${i}.png`));
-      zip.file(`word/media/unused${i}.png`, new Uint8Array(IMAGE_BUDGET));
-    }
-    rels.push(rel('used', 'media/small.png'));
-    zip.file('word/media/small.png', Uint8Array.from([1, 2, 3]));
-    zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="x">${rels.join('')}</Relationships>`);
-    // Half the big pictures are only in a tracked deletion; the one kept is quoted with apostrophes.
+    // The one kept is quoted with apostrophes.
     const picOf = (id: string, q = '"') => `<w:r><w:drawing><wp:inline xmlns:wp="wp"><wp:docPr id="1" name="p" descr="kept"/><a:blip xmlns:a="a" r:embed=${q}${id}${q}/></wp:inline></w:drawing></w:r>`;
-    const deleted = Array.from({ length: unused }, (_, i) => (i % 2 ? picOf(`u${i}`) : '')).join('');
-    zip.file('word/document.xml', doc(p(`<w:del w:id="1" w:author="a">${deleted}</w:del>` + picOf('used', "'"))));
-    const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array' }));
-    expect(got.content).toBe('![kept](data:image/png;base64,AQID)\n');
-    expect(got.droppedImages).toBe(0);
+    const big = Array.from({ length: unused }, (_, i) => picOf(`u${i}`)).join('');
+    const kept = p(picOf('used', "'"));
+    const table = (row: string) => `<w:tbl><w:tr><w:tc>${p(r('H'))}</w:tc></w:tr>${row}</w:tbl>`;
+    // The big pictures are referenced nowhere, only in deleted runs, or only in a deleted row.
+    const bodies = [
+      kept,
+      p(`<w:del w:id="1" w:author="a">${big}</w:del>`) + kept,
+      kept + table(`<w:tr><w:trPr><w:del w:id="2" w:author="a"/></w:trPr><w:tc>${p(big)}</w:tc></w:tr>`),
+    ];
+    for (const body of bodies) {
+      const zip = new JSZip();
+      const rels = [];
+      for (let i = 0; i < unused; i++) {
+        rels.push(rel(`u${i}`, `media/unused${i}.png`));
+        zip.file(`word/media/unused${i}.png`, new Uint8Array(IMAGE_BUDGET));
+      }
+      rels.push(rel('used', 'media/small.png'));
+      zip.file('word/media/small.png', Uint8Array.from([1, 2, 3]));
+      zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="x">${rels.join('')}</Relationships>`);
+      zip.file('word/document.xml', doc(body));
+      const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array' }));
+      expect(got.content.startsWith('![kept](data:image/png;base64,AQID)\n')).toBe(true);
+      expect(got.droppedImages).toBe(0);
+    }
   });
 
   it('takes the title from the file’s properties, else the first heading, else the file name', async () => {

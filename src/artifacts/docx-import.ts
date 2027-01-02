@@ -691,14 +691,14 @@ function chosen(alt: XmlElement): XmlElement | undefined {
   return kids(alt, 'Choice').find((ch) => kid(ch, 'drawing')) ?? kid(alt, 'Fallback');
 }
 
-/** The relationship ids of the pictures a document shows, leaving out tracked deletions. */
+/** The relationship ids of the pictures a document shows, leaving out tracked deletions (deleted rows too). */
 function usedPictures(root: XmlElement | null): Set<string> {
   const out = new Set<string>();
   const stack: XmlElement[] = root ? [root] : [];
   while (stack.length) {
     const e = stack.pop()!;
     const n = local(e.name);
-    if (n === 'del' || n === 'moveFrom') continue;
+    if (n === 'del' || n === 'moveFrom' || (n === 'tr' && kid(kid(e, 'trPr'), 'del'))) continue;
     if (n === 'blip') {
       const id = attr(e, 'embed');
       if (id) out.add(id);
