@@ -93,7 +93,7 @@ function ArtifactList() {
       if (/\.docx$/i.test(file.name) || file.type === DOCX_TYPE) {
         if (file.size > MAX_CONTENT * 4) throw new Error('That file is too large to open as a document here.');
         const { docxImport } = await import('../artifacts/docx-import');
-        const { title, content, droppedImages, droppedEquations } = await docxImport(file.name, await file.arrayBuffer());
+        const { title, content, droppedImages, droppedEquations, droppedSymbols, droppedNotes } = await docxImport(file.name, await file.arrayBuffer());
         const a = await createDoc(title, content, 'doc');
         const notes: string[] = [];
         if (droppedImages) {
@@ -103,6 +103,14 @@ function ArtifactList() {
         if (droppedEquations) {
           const one = droppedEquations === 1;
           notes.push(`${one ? 'one equation' : `${droppedEquations} equations`} with fractions, scripts or other layout ${one ? 'shows' : 'show'} as [equation]`);
+        }
+        if (droppedSymbols) {
+          const one = droppedSymbols === 1;
+          notes.push(`${one ? 'one symbol' : `${droppedSymbols} symbols`} from a symbol font ${one ? 'shows' : 'show'} as [symbol]`);
+        }
+        if (droppedNotes) {
+          const one = droppedNotes === 1;
+          notes.push(`${one ? 'one footnote or endnote was' : `${droppedNotes} footnotes and endnotes were`} left out`);
         }
         if (notes.length) importNote.value = `In “${a.title}”, ${notes.join('; and ')}.`;
         else if (here()) openArtifact(a.id);

@@ -238,6 +238,27 @@ describe('opening a Word file', () => {
     expect(out.droppedImages).toBe(1);
   });
 
+  it("writes symbol-font characters as Unicode, and marks the ones it can't match", () => {
+    const sym = (font: string, char: string) => `<w:r><w:sym w:font="${font}" w:char="${char}"/></w:r>`;
+    const out = docxToMarkdown({
+      document: doc(
+        p(r('a') + sym('Symbol', 'F0AE') + r('b ') + sym('Symbol', '0061') + sym('Symbol', 'F0A3') + r(' ') + sym('Wingdings', 'F0FC') + r(' ') + sym('Arial', '00E9')) +
+          p(r('x') + sym('Wingdings', 'F021') + r('y') + sym('Webdings', 'F061') + r('z')),
+      ),
+    });
+    expect(out.markdown).toBe('a→b α≤ ✓ é\n\nx\\[symbol\\]y\\[symbol\\]z\n');
+    expect(out.droppedSymbols).toBe(2);
+  });
+
+  it('counts the footnotes and endnotes it leaves out', () => {
+    const out = docxToMarkdown({
+      document: doc(p(r('Cited') + '<w:r><w:footnoteReference w:id="1"/></w:r>' + r(' twice') + '<w:r><w:endnoteReference w:id="2"/></w:r>') + p(r('plain'))),
+    });
+    expect(out.markdown).toBe('Cited twice\n\nplain\n');
+    expect(out.droppedNotes).toBe(2);
+    expect(docxToMarkdown({ document: doc(p(r('none'))) }).droppedNotes).toBe(0);
+  });
+
   it('keeps plain equations as code and marks structured ones', () => {
     const math = (inner: string) => `<m:oMath xmlns:m="m">${inner}</m:oMath>`;
     const mr = (t: string) => `<m:r><m:t>${t}</m:t></m:r>`;

@@ -30,6 +30,10 @@ export interface DocxMarkdown {
   droppedImages: number;
   /** Equations with structure (fractions, scripts, roots…) written as an [equation] placeholder. */
   droppedEquations: number;
+  /** Symbol-font characters with no known Unicode match, written as a [symbol] placeholder. */
+  droppedSymbols: number;
+  /** Footnote and endnote references: the notes themselves aren't brought in. */
+  droppedNotes: number;
 }
 
 /** Math elements that give an equation structure plain text can't show. */
@@ -270,6 +274,8 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   let imageChars = 0;
   let droppedImages = 0;
   let droppedEquations = 0;
+  let droppedSymbols = 0;
+  let droppedNotes = 0;
   /** Text boxes met in the paragraph being read: their content follows it as blocks. */
   let pendingBoxes: XmlElement[] = [];
   const imageCache = new Map<string, string | null>();
@@ -405,6 +411,14 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         else if (name === 'br' || name === 'cr') {
           if (attr(c, 'type') !== 'page' && attr(c, 'type') !== 'column') out.push(seg('\\\n', true));
         } else if (name === 'noBreakHyphen') out.push(seg('-'));
+        else if (name === 'sym') {
+          const ch = symbolChar(attr(c, 'font'), attr(c, 'char'));
+          if (ch) out.push(seg(ch));
+          else {
+            droppedSymbols++;
+            out.push(seg('[symbol]'));
+          }
+        } else if (name === 'footnoteReference' || name === 'endnoteReference') droppedNotes++;
         else if (name === 'softHyphen') continue;
         else if (name === 'drawing' || name === 'pict' || name === 'object') {
           // A text box (or a shape with text) is text, not a picture: it follows the paragraph.
@@ -578,7 +592,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   // The first heading's text, at any level, as Word shows it.
   const head = blocks.find((b) => b.kind === 'h');
   const heading = head && head.kind === 'h' ? head.plain : '';
-  return { markdown: writeBlocks(blocks), title, heading, droppedImages, droppedEquations };
+  return { markdown: writeBlocks(blocks), title, heading, droppedImages, droppedEquations, droppedSymbols, droppedNotes };
 }
 
 /** Blocks as Markdown: list items on neighbouring lines, everything else a blank line apart. */
@@ -724,6 +738,40 @@ function runChildren(el: XmlElement | undefined): XmlElement[] {
  */
 function pushReversed(stack: XmlElement[], children: XmlElement[]): void {
   for (let k = children.length - 1; k >= 0; k--) stack.push(children[k]!);
+}
+
+// Characters from Word's Symbol font, by code: ASCII letters stand for Greek ones.
+const SYMBOL_GREEK = 'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ';
+const SYMBOL_GREEK_LOWER = 'αβχδεφγηιϕκλμνοπθρστυϖωξψζ';
+const SYMBOL_OTHER: Record<number, string> = {
+  0x22: '∀', 0x24: '∃', 0x27: '∋', 0x2a: '∗', 0x2d: '−', 0x40: '≅', 0x5c: '∴', 0x5e: '⊥',
+  0xa2: '′', 0xa3: '≤', 0xa5: '∞', 0xab: '↔', 0xac: '←', 0xad: '↑', 0xae: '→', 0xaf: '↓',
+  0xb0: '°', 0xb1: '±', 0xb2: '″', 0xb3: '≥', 0xb4: '×', 0xb5: '∝', 0xb6: '∂', 0xb7: '•',
+  0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xbc: '…', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪',
+  0xc9: '⊃', 0xcc: '⊂', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd5: '∏', 0xd6: '√',
+  0xd7: '⋅', 0xd8: '¬', 0xd9: '∧', 0xda: '∨', 0xdb: '⇔', 0xdc: '⇐', 0xde: '⇒', 0xe5: '∑', 0xf2: '∫',
+};
+const WINGDINGS: Record<number, string> = {
+  0x4a: '☺', 0x4c: '☹', 0x6c: '●', 0x6e: '■', 0x71: '❑', 0x75: '◆', 0xa7: '▪', 0xa8: '◻', 0xd8: '➢',
+  0xe7: '←', 0xe8: '→', 0xe9: '↑', 0xea: '↓', 0xfb: '✗', 0xfc: '✓', 0xfd: '☒', 0xfe: '☑',
+};
+
+/** The Unicode character a `w:sym` shows, or null when its font's code has no known match. */
+function symbolChar(font: string | null | undefined, hex: string | null | undefined): string | null {
+  const raw = hex && /^[0-9a-f]{1,4}$/i.test(hex) ? parseInt(hex, 16) : NaN;
+  if (!Number.isFinite(raw)) return null;
+  // Symbol fonts put their characters in the private-use range F000–F0FF.
+  const code = raw >= 0xf000 && raw <= 0xf0ff ? raw - 0xf000 : raw;
+  const f = (font ?? '').trim().toLowerCase();
+  if (f === 'symbol') {
+    if (code >= 0x41 && code <= 0x5a) return SYMBOL_GREEK[code - 0x41]!;
+    if (code >= 0x61 && code <= 0x7a) return SYMBOL_GREEK_LOWER[code - 0x61]!;
+    if (SYMBOL_OTHER[code]) return SYMBOL_OTHER[code]!;
+    return code >= 0x20 && code < 0x7f && !/[A-Za-z]/.test(String.fromCharCode(code)) ? String.fromCharCode(code) : null;
+  }
+  if (f.startsWith('wingdings')) return f === 'wingdings' ? (WINGDINGS[code] ?? null) : null;
+  // Any other font: the code is the character itself, unless it's in the private-use range.
+  return raw >= 0x20 && !(raw >= 0xe000 && raw <= 0xf8ff) ? String.fromCodePoint(raw) : null;
 }
 
 /** A HYPERLINK field's address, with the fragment its `\\l` switch names; null when it isn't a safe link. */
@@ -881,7 +929,7 @@ const TOO_DEEP = 'That file nests its content too deeply to open as a document h
 export class TooLong extends Error {}
 
 /** What to make from a Word file: a document's title and Markdown. Throws when it isn't one, or is too large. */
-export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Array): Promise<{ title: string; content: string; droppedImages: number; droppedEquations: number }> {
+export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Array): Promise<{ title: string; content: string; droppedImages: number; droppedEquations: number; droppedSymbols: number; droppedNotes: number }> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(data);
@@ -951,5 +999,6 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   if (!result) throw new Error(TOO_LARGE);
   const named = fileName.replace(/\.[^.]+$/, '').trim();
   const title = (result.title || result.heading || named || 'Imported document').slice(0, 200);
-  return { title, content: result.markdown, droppedImages: result.droppedImages, droppedEquations: result.droppedEquations };
+  const { markdown, droppedImages, droppedEquations, droppedSymbols, droppedNotes } = result;
+  return { title, content: markdown, droppedImages, droppedEquations, droppedSymbols, droppedNotes };
 }
