@@ -328,21 +328,26 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
           // A plain run of math keeps its text, as code; one with structure gets a placeholder.
           // Tracked deletions aren't part of the equation: skip them for both text and structure.
           let plain = true;
+          let deleted = false;
           let text = '';
           const stack: XmlElement[] = [];
           pushReversed(stack, kids(c));
           while (stack.length) {
             const e = stack.pop()!;
             const n = local(e.name);
-            if (n === 'del' || n === 'moveFrom') continue;
+            if (n === 'del' || n === 'moveFrom') {
+              deleted = true;
+              continue;
+            }
             if (MATH_STRUCTURE.has(n)) plain = false;
             if (n === 't') text += textOf(e);
             else pushReversed(stack, kids(e));
           }
           const base = { raw: false, bold: baseBold, italic: false, strike: false, href: href ?? fieldHref };
           // An equation whose every part was deleted is gone, like any other deleted text, even if
-          // its (now empty) structure is still there.
-          if (!text.trim()) continue;
+          // its (now empty) structure is still there. A live structure with no text (an integral
+          // sign with empty slots) still gets the placeholder.
+          if (!text.trim() && (deleted || plain)) continue;
           if (plain) out.push({ ...base, text, code: true });
           else {
             droppedEquations++;

@@ -289,6 +289,13 @@ describe('opening a Word file', () => {
     expect(out.droppedEquations).toBe(0);
   });
 
+  it('marks a live equation that has structure but no text', () => {
+    const nary = `<m:oMath xmlns:m="m"><m:nary><m:naryPr><m:chr m:val="∫"/></m:naryPr><m:sub/><m:sup/><m:e/></m:nary></m:oMath>`;
+    const out = docxToMarkdown({ document: doc(p(r('See ') + nary + r('.'))) });
+    expect(out.markdown).toBe('See \\[equation\\].\n');
+    expect(out.droppedEquations).toBe(1);
+  });
+
   it('leaves deleted rows out of a table in a cell', () => {
     const row = (t: string, deleted = false) => `<w:tr>${deleted ? '<w:trPr><w:del w:id="1" w:author="a"/></w:trPr>' : ''}<w:tc>${p(r(t))}</w:tc></w:tr>`;
     const inner = `<w:tbl>${row('KEPT')}${row('DELETED', true)}</w:tbl>`;
