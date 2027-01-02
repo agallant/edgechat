@@ -109,7 +109,7 @@ function headingText(line: string): string {
 }
 
 /** The text of the first `# Heading` outside code blocks, with simple inline marks taken off. */
-function firstHeading(body: string): string {
+export function firstHeading(body: string): string {
   let fence = '';
   for (const line of body.split('\n')) {
     const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
