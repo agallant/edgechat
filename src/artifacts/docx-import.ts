@@ -305,14 +305,13 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
     return alt ? `[${escapeMarkdown(alt, true)}]` : '';
   };
 
-  /** A paragraph's runs (and links, insertions, fields) as segments. */
-  const segments = (p: XmlElement, baseBold: boolean, baseItalic: boolean, baseMono: boolean): Seg[] => {
+  /**
+   * A paragraph's runs (and links, insertions, fields) as segments. `open` is the complex fields
+   * left open by the story's earlier paragraphs: a link's shown text can run on into the next one.
+   */
+  const segments = (p: XmlElement, baseBold: boolean, baseItalic: boolean, baseMono: boolean, open: OpenFields = newFields()): Seg[] => {
     const out: Seg[] = [];
-    // Complex fields: their instructions are skipped, and a HYPERLINK's shown text links. Fields
-    // nest (a PAGE inside an IF's instructions or a link's text), so each open one is a frame: its
-    // instructions, and the link its shown text carries (its own, or the enclosing field's).
-    const fields: { instr: string; reading: boolean; href: string | null }[] = [];
-    let reading = 0; // open fields still reading their instructions: nothing shows meanwhile
+    const fields = open.frames;
     const fieldHref = () => fields[fields.length - 1]?.href ?? null;
     const walk = (el: XmlElement, href: string | null) => {
       for (const c of kids(el)) {
@@ -329,7 +328,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         else if (name === 'oMathPara') walk(c, href);
         else if (name === 'oMath') {
           // Like a run, an equation inside a field's instructions doesn't show.
-          if (reading) continue;
+          if (open.reading) continue;
           // A plain run of math keeps its text, as code; one with structure gets a placeholder.
           // Tracked deletions aren't part of the equation: skip them for both text and structure.
           let plain = true;
@@ -382,21 +381,21 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
           const top = fields[fields.length - 1];
           if (type === 'begin') {
             fields.push({ instr: '', reading: true, href: fieldHref() });
-            reading++;
+            open.reading++;
           } else if (type === 'separate' && top?.reading) {
             top.reading = false;
-            reading--;
+            open.reading--;
             const m = /HYPERLINK\s+"([^"]+)"/.exec(top.instr);
             if (m && SAFE_LINK.test(m[1]!)) top.href = m[1]!;
             href = href ?? fieldHref();
           } else if (type === 'end' && top) {
             fields.pop();
-            if (top.reading) reading--;
+            if (top.reading) open.reading--;
           }
         } else if (name === 'instrText') {
           const top = fields[fields.length - 1];
           if (top?.reading) top.instr += textOf(c);
-        } else if (reading) {
+        } else if (open.reading) {
           // Nothing shows while a field's instructions are being read.
         } else if (name === 't') out.push(seg(textOf(c)));
         else if (name === 'tab' || name === 'ptab') out.push(seg(' '));
@@ -414,11 +413,20 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
       }
     };
     walk(p, null);
+    // Instructions don't run on past their paragraph: a field whose instructions never ended
+    // (with any field inside it) is dropped, so it can't hide the text after it.
+    const stuck = fields.findIndex((f) => f.reading);
+    if (stuck >= 0) {
+      fields.length = stuck;
+      open.reading = 0;
+    }
     return out;
   };
 
   // A paragraph style's own bold or italic (a heading's, a quote's) is the style, not emphasis.
-  const paragraphSegs = (p: XmlElement, c: Style[]): Seg[] => segments(p, false, false, !!inherit(c, 'mono'));
+  const paragraphSegs = (p: XmlElement, c: Style[], open?: OpenFields): Seg[] => segments(p, false, false, !!inherit(c, 'mono'), open);
+  /** The fields left open in the story being read (the body, or a text box). A table cell's paragraphs don't share it. */
+  let story = newFields();
   const segsText = (segs: Seg[], cell = false): string =>
     writeSegs(segs, cell)
       .replace(/(?:\\\n)+$/, '')
@@ -436,7 +444,12 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
     // A box in a box in a box… is read a few levels down, not until the stack runs out.
     if (boxDepth >= 4) return;
     boxDepth++;
-    for (const box of boxes) walkBody(box);
+    const outer = story;
+    for (const box of boxes) {
+      story = newFields();
+      walkBody(box);
+    }
+    story = outer;
     boxDepth--;
   };
   const paragraphBlock = (p: XmlElement) => {
@@ -452,7 +465,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
     const outline = outlineRaw !== undefined ? Number(outlineRaw) : inherit(c, 'outline');
     const headingName = names.map((n) => (n === 'title' ? 1 : Number(/^heading\s*(\d)$/.exec(n)?.[1] ?? 0))).find((n) => n > 0);
     const level = headingName ?? (outline !== undefined && outline >= 0 && outline < 6 ? outline + 1 : 0);
-    const segs = paragraphSegs(p, c);
+    const segs = paragraphSegs(p, c, story);
     const text = segsText(segs);
     const border = kid(kid(pPr, 'pBdr'), 'bottom');
 
@@ -704,6 +717,10 @@ function pushReversed(stack: XmlElement[], children: XmlElement[]): void {
   for (let k = children.length - 1; k >= 0; k--) stack.push(children[k]!);
 }
 
+/** Complex fields open at a point in a story, innermost last, and how many still read their instructions. */
+type OpenFields = { frames: { instr: string; reading: boolean; href: string | null }[]; reading: number };
+const newFields = (): OpenFields => ({ frames: [], reading: 0 });
+
 /** The one copy of alternate content that's read: a choice with a picture, else the fallback. */
 function chosen(alt: XmlElement): XmlElement | undefined {
   return kids(alt, 'Choice').find((ch) => kid(ch, 'drawing')) ?? kid(alt, 'Fallback');
@@ -717,6 +734,12 @@ function usedPictures(root: XmlElement | null): Set<string> {
     const e = stack.pop()!;
     const n = local(e.name);
     if (n === 'del' || n === 'moveFrom') continue;
+    if (n === 'AlternateContent') {
+      // Only the copy the converter reads (see chosen).
+      const ch = chosen(e);
+      if (ch) stack.push(ch);
+      continue;
+    }
     if ((n === 'tr' && kid(kid(e, 'trPr'), 'del')) || (n === 'tc' && kid(kid(e, 'tcPr'), 'cellDel'))) continue;
     if (n === 'blip') {
       const id = attr(e, 'embed');
@@ -833,13 +856,14 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   } catch {
     throw new Error('That file isn’t a Word document this can read.');
   }
-  const text = new TextDecoder();
   const read = async (name: string): Promise<string | undefined> => {
     const f = zip.file(name);
     if (!f) return undefined;
     const { data: bytes } = await readCapped(f, PART_LIMIT);
     if (!bytes) throw new Error(TOO_LARGE);
-    return text.decode(bytes);
+    // A part may be UTF-16, which its byte-order mark says (the decoder drops the mark).
+    const bom = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+    return new TextDecoder(bom).decode(bytes);
   };
   const document = await read('word/document.xml');
   if (!document) throw new Error('That file isn’t a Word document this can read.');
@@ -854,7 +878,10 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   // can't spend the budget.
   let used: Set<string>;
   try {
-    used = usedPictures(parseXml(document));
+    const root = parseXml(document);
+    // Without a body it isn't a document (or not one this reads): say so, not an empty document.
+    if (!kid(root, 'body')) throw new Error('That file isn’t a Word document this can read.');
+    used = usedPictures(root);
   } catch (e) {
     if (e instanceof RangeError) throw new Error(TOO_DEEP, { cause: e });
     throw e;

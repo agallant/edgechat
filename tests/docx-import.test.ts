@@ -324,6 +324,27 @@ describe('opening a Word file', () => {
     expect(out).toBe('yes\n\n[Page 3 end](https://example.test) after\n');
   });
 
+  it('keeps a link field linked when its text runs into the next paragraph', () => {
+    const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+    const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;
+    const out = md(
+      p(fc('begin') + instr(' HYPERLINK "https://example.test" ') + fc('separate') + r('first')) +
+        p(r('second') + fc('end') + r(' after')) +
+        // Instructions that never end don't hide the paragraphs after theirs.
+        p(fc('begin') + instr('PAGE')) +
+        p(r('still here')),
+    );
+    expect(out).toBe('[first](https://example.test)\n\n[second](https://example.test) after\n\nstill here\n');
+  });
+
+  it('keeps a text box apart from a link field open around it', () => {
+    const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+    const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;
+    const box = `<w:r><w:pict><v:shape xmlns:v="v"><v:textbox><w:txbxContent>${p(r('boxed'))}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+    const out = md(p(fc('begin') + instr(' HYPERLINK "https://example.test" ') + fc('separate') + r('link') + box) + p(r('more') + fc('end')));
+    expect(out).toBe('[link](https://example.test)\n\nboxed\n\n[more](https://example.test)\n');
+  });
+
   it("leaves out an equation inside a field's instructions", () => {
     const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
     const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;
@@ -407,12 +428,15 @@ describe('opening a Word file', () => {
     const big = Array.from({ length: unused }, (_, i) => picOf(`u${i}`)).join('');
     const kept = p(picOf('used', "'"));
     const table = (row: string) => `<w:tbl><w:tr><w:tc>${p(r('H'))}</w:tc></w:tr>${row}</w:tbl>`;
-    // The big pictures are referenced nowhere, or only in deleted runs, a deleted row or a deleted cell.
+    // The big pictures are referenced nowhere, or only in deleted runs, a deleted row, a deleted
+    // cell or an alternate copy that isn't read.
     const bodies = [
       kept,
       p(`<w:del w:id="1" w:author="a">${big}</w:del>`) + kept,
       kept + table(`<w:tr><w:trPr><w:del w:id="2" w:author="a"/></w:trPr><w:tc>${p(big)}</w:tc></w:tr>`),
       kept + table(`<w:tr><w:tc>${p(r('B'))}</w:tc><w:tc><w:tcPr><w:cellDel w:id="3" w:author="a"/></w:tcPr>${p(big)}</w:tc></w:tr>`),
+      // Alternate content: the choice with the picture is read, so its fallback's pictures aren't used.
+      p(`<w:r><mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="wps">${picOf('used', "'").slice(5, -6)}</mc:Choice><mc:Fallback>${big}</mc:Fallback></mc:AlternateContent></w:r>`),
     ];
     for (const body of bodies) {
       const zip = new JSZip();
@@ -444,11 +468,33 @@ describe('opening a Word file', () => {
     expect((await docxImport('My notes.docx', await build({ 'word/document.xml': doc(p(r('x'))) }))).title).toBe('My notes');
   });
 
+  it('reads parts written as UTF-16, as their byte-order mark says', async () => {
+    const utf16 = (text: string, bigEndian: boolean) => {
+      const out = new Uint8Array(2 + text.length * 2);
+      out.set(bigEndian ? [0xfe, 0xff] : [0xff, 0xfe]);
+      for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        out[2 + i * 2 + (bigEndian ? 1 : 0)] = c & 0xff;
+        out[2 + i * 2 + (bigEndian ? 0 : 1)] = c >> 8;
+      }
+      return out;
+    };
+    for (const bigEndian of [false, true]) {
+      const zip = new JSZip();
+      zip.file('word/document.xml', utf16(`<?xml version="1.0" encoding="UTF-16"?>${doc(p(r('Grüße')))}`, bigEndian));
+      const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array' }));
+      expect(got.content).toBe('Grüße\n');
+    }
+  });
+
   it('refuses what isn’t a Word document, or is too large', async () => {
     await expect(docxImport('x.docx', new TextEncoder().encode('not a zip'))).rejects.toThrow(/isn’t a Word document/);
     const zip = new JSZip();
     zip.file('other.xml', '<a/>');
     await expect(docxImport('x.docx', await zip.generateAsync({ type: 'uint8array' }))).rejects.toThrow(/isn’t a Word document/);
+    const bodiless = new JSZip();
+    bodiless.file('word/document.xml', `<w:document ${W}/>`);
+    await expect(docxImport('x.docx', await bodiless.generateAsync({ type: 'uint8array' }))).rejects.toThrow(/isn’t a Word document/);
     const big = new JSZip();
     big.file('word/document.xml', doc(p(r('x'.repeat(MAX_CONTENT + 10)))));
     await expect(docxImport('x.docx', await big.generateAsync({ type: 'uint8array' }))).rejects.toThrow(/too large/);
