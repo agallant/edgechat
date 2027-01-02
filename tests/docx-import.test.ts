@@ -337,6 +337,17 @@ describe('opening a Word file', () => {
     expect(out).toBe('[first](https://example.test)\n\n[second](https://example.test) after\n\nstill here\n');
   });
 
+  it('keeps a link field linked across the paragraphs of a table cell', () => {
+    const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+    const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;
+    const open = fc('begin') + instr(' HYPERLINK "https://example.test" ') + fc('separate');
+    // A nested table's cell is a story of its own: it isn't linked, and the link goes on after it.
+    const nested = `<w:tbl><w:tr><w:tc>${p(r('inner'))}</w:tc></w:tr></w:tbl>`;
+    const cell = `<w:tc>${p(open + r('first'))}${nested}${p(r('second') + fc('end'))}</w:tc>`;
+    const out = md(`<w:tbl><w:tr><w:tc>${p(r('H'))}</w:tc></w:tr><w:tr>${cell}</w:tr></w:tbl>`);
+    expect(out).toBe('| H |\n| --- |\n| [first](https://example.test) inner [second](https://example.test) |\n');
+  });
+
   it('keeps a text box apart from a link field open around it', () => {
     const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
     const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;

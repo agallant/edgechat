@@ -512,22 +512,34 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
    */
   const cellTexts = (el: XmlElement | undefined): string[] => {
     const out: string[] = [];
-    const stack = kids(el).reverse();
+    // Each element goes with the fields open in its story: the cell's, a nested table cell's own,
+    // or a text box's own, so a link's text can run on from one of its paragraphs to the next.
+    const stack: XmlElement[] = [];
+    const stories: OpenFields[] = [];
+    const push = (children: XmlElement[], story: OpenFields) => {
+      for (let k = children.length - 1; k >= 0; k--) {
+        stack.push(children[k]!);
+        stories.push(story);
+      }
+    };
+    push(kids(el), newFields());
     while (stack.length) {
       const c = stack.pop()!;
+      const story = stories.pop()!;
       const name = local(c.name);
-      if (name === 'AlternateContent') pushReversed(stack, kids(chosen(c)));
+      if (name === 'AlternateContent') push(kids(chosen(c)), story);
       // A nested table's deleted rows are gone too, as in a top-level table.
       else if (name === 'tr' && kid(kid(c, 'trPr'), 'del')) continue;
       else if (name === 'tc' && kid(kid(c, 'tcPr'), 'cellDel')) continue;
+      else if (name === 'tc') push(kids(c), newFields());
       else if (name === 'p') {
         const outer = pendingBoxes;
         pendingBoxes = [];
-        out.push(segsText(paragraphSegs(c, chain(styles, attr(kid(kid(c, 'pPr'), 'pStyle'), 'val'))), true));
-        // The paragraph's text boxes come next, in order.
-        for (let k = pendingBoxes.length - 1; k >= 0; k--) pushReversed(stack, kids(pendingBoxes[k]!));
+        out.push(segsText(paragraphSegs(c, chain(styles, attr(kid(kid(c, 'pPr'), 'pStyle'), 'val')), story), true));
+        // The paragraph's text boxes come next, in order, each its own story.
+        for (let k = pendingBoxes.length - 1; k >= 0; k--) push(kids(pendingBoxes[k]!), newFields());
         pendingBoxes = outer;
-      } else pushReversed(stack, kids(c));
+      } else push(kids(c), story);
     }
     return out;
   };
