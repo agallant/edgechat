@@ -239,7 +239,8 @@ function formatSeg(s: Seg, cell: boolean): string {
   if (s.raw) return s.text;
   if (s.code) return s.text.trim() ? codeSpan(s.text, cell) : s.text;
   const lead = /^\s*/.exec(s.text)![0];
-  const trail = /\s*$/.exec(s.text.slice(lead.length))![0];
+  const rest = s.text.slice(lead.length);
+  const trail = rest.slice(rest.trimEnd().length); // a /\s*$/ search would be quadratic
   const core = s.text.slice(lead.length, s.text.length - trail.length);
   if (!core) return s.text;
   let t = escapeMarkdown(core, cell);
@@ -307,14 +308,16 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   /** A paragraph's runs (and links, insertions, fields) as segments. */
   const segments = (p: XmlElement, baseBold: boolean, baseItalic: boolean, baseMono: boolean): Seg[] => {
     const out: Seg[] = [];
-    // Complex fields: their instructions are skipped, and a HYPERLINK's shown text links.
-    let field: 'instr' | 'shown' | null = null;
-    let fieldInstr = '';
-    let fieldHref: string | null = null;
+    // Complex fields: their instructions are skipped, and a HYPERLINK's shown text links. Fields
+    // nest (a PAGE inside an IF's instructions or a link's text), so each open one is a frame: its
+    // instructions, and the link its shown text carries (its own, or the enclosing field's).
+    const fields: { instr: string; reading: boolean; href: string | null }[] = [];
+    let reading = 0; // open fields still reading their instructions: nothing shows meanwhile
+    const fieldHref = () => fields[fields.length - 1]?.href ?? null;
     const walk = (el: XmlElement, href: string | null) => {
       for (const c of kids(el)) {
         const name = local(c.name);
-        if (name === 'r') run(c, href ?? fieldHref);
+        if (name === 'r') run(c, href ?? fieldHref());
         else if (name === 'hyperlink') {
           const rel = rels.get(attr(c, 'id') ?? '');
           const target = rel?.external && SAFE_LINK.test(rel.target.trim()) ? rel.target.trim() : null;
@@ -343,7 +346,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
             if (n === 't') text += textOf(e);
             else pushReversed(stack, kids(e));
           }
-          const base = { raw: false, bold: baseBold, italic: false, strike: false, href: href ?? fieldHref };
+          const base = { raw: false, bold: baseBold, italic: false, strike: false, href: href ?? fieldHref() };
           // An equation whose every part was deleted is gone, like any other deleted text, even if
           // its (now empty) structure is still there. A live structure with no text (an integral
           // sign with empty slots) still gets the placeholder.
@@ -374,21 +377,24 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         const name = local(c.name);
         if (name === 'fldChar') {
           const type = attr(c, 'fldCharType');
+          const top = fields[fields.length - 1];
           if (type === 'begin') {
-            field = 'instr';
-            fieldInstr = '';
-          } else if (type === 'separate') {
-            field = 'shown';
-            const m = /HYPERLINK\s+"([^"]+)"/.exec(fieldInstr);
-            fieldHref = m && SAFE_LINK.test(m[1]!) ? m[1]! : null;
-            href = href ?? fieldHref;
-          } else if (type === 'end') {
-            field = null;
-            fieldHref = null;
+            fields.push({ instr: '', reading: true, href: fieldHref() });
+            reading++;
+          } else if (type === 'separate' && top?.reading) {
+            top.reading = false;
+            reading--;
+            const m = /HYPERLINK\s+"([^"]+)"/.exec(top.instr);
+            if (m && SAFE_LINK.test(m[1]!)) top.href = m[1]!;
+            href = href ?? fieldHref();
+          } else if (type === 'end' && top) {
+            fields.pop();
+            if (top.reading) reading--;
           }
         } else if (name === 'instrText') {
-          if (field === 'instr') fieldInstr += textOf(c);
-        } else if (field === 'instr') {
+          const top = fields[fields.length - 1];
+          if (top?.reading) top.instr += textOf(c);
+        } else if (reading) {
           // Nothing shows while a field's instructions are being read.
         } else if (name === 't') out.push(seg(textOf(c)));
         else if (name === 'tab' || name === 'ptab') out.push(seg(' '));
@@ -498,6 +504,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
       if (name === 'AlternateContent') pushReversed(stack, kids(chosen(c)));
       // A nested table's deleted rows are gone too, as in a top-level table.
       else if (name === 'tr' && kid(kid(c, 'trPr'), 'del')) continue;
+      else if (name === 'tc' && kid(kid(c, 'tcPr'), 'cellDel')) continue;
       else if (name === 'p') {
         const outer = pendingBoxes;
         pendingBoxes = [];
@@ -518,6 +525,8 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
       const cells: string[] = [];
       for (const tc of unwrap(tr, 'tc')) {
         const tcPr = kid(tc, 'tcPr');
+        // So is a cell deleted with tracked changes (a deleted column marks each of its cells).
+        if (kid(tcPr, 'cellDel')) continue;
         const merged = kid(tcPr, 'vMerge');
         const continued = merged && attr(merged, 'val') !== 'restart';
         const text = continued ? '' : cellTexts(tc).filter((t) => t.trim()).join(' ').replace(/\\\n/g, ' ');
@@ -655,7 +664,9 @@ function startSafe(text: string): string {
       const l = line.replace(/^[ \t]+/, '');
       const num = /^(\d{1,9})([.)])(?=\s|$)/.exec(l);
       if (num) return `${num[1]}\\${l.slice(num[1]!.length)}`;
-      return /^(?:#{1,6}(?:\s|$)|[-+](?:\s|$)|>|=+\s*$|-+\s*$)/.test(l) ? `\\${l}` : l;
+      if (/^(?:#{1,6}(?:\s|$)|[-+](?:\s|$)|>|=+\s*$|-+\s*$)/.test(l)) return `\\${l}`;
+      // A line like `:--- | ---:` would make the line above a table header.
+      return /^[\s|:-]+$/.test(l) && l.includes('-') ? `\\${l}` : l;
     })
     .join('\n');
 }
@@ -703,7 +714,8 @@ function usedPictures(root: XmlElement | null): Set<string> {
   while (stack.length) {
     const e = stack.pop()!;
     const n = local(e.name);
-    if (n === 'del' || n === 'moveFrom' || (n === 'tr' && kid(kid(e, 'trPr'), 'del'))) continue;
+    if (n === 'del' || n === 'moveFrom') continue;
+    if ((n === 'tr' && kid(kid(e, 'trPr'), 'del')) || (n === 'tc' && kid(kid(e, 'tcPr'), 'cellDel'))) continue;
     if (n === 'blip') {
       const id = attr(e, 'embed');
       if (id) out.add(id);

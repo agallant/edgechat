@@ -312,6 +312,44 @@ describe('opening a Word file', () => {
     expect(toString(tree.children[1]!)).toBe('Total==');
   });
 
+  it('keeps each field of nested complex fields apart', () => {
+    const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+    const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;
+    const page = fc('begin') + instr('PAGE') + fc('separate') + r('3') + fc('end');
+    const out = md(
+      // A PAGE inside an IF's instructions, then a PAGE inside a link's shown text.
+      p(fc('begin') + instr('IF ') + page + instr(' = 3 "yes" "no"') + fc('separate') + r('yes') + fc('end')) +
+        p(fc('begin') + instr(' HYPERLINK "https://example.test" ') + fc('separate') + r('Page ') + page + r(' end') + fc('end') + r(' after')),
+    );
+    expect(out).toBe('yes\n\n[Page 3 end](https://example.test) after\n');
+  });
+
+  it('leaves out table cells deleted with tracked changes', () => {
+    const cell = (t: string, del = false) => `<w:tc>${del ? '<w:tcPr><w:cellDel w:id="1" w:author="a"/></w:tcPr>' : ''}${p(r(t))}</w:tc>`;
+    const row = (...cells: string[]) => `<w:tr>${cells.join('')}</w:tr>`;
+    // The middle column is deleted; a nested table in the last cell loses its deleted cell too.
+    const nested = `<w:tbl>${row(cell('in'), cell('gone inside', true))}</w:tbl>`;
+    const out = md(`<w:tbl>${row(cell('A'), cell('B', true), cell('C'))}${row(cell('1'), cell('2', true), `<w:tc>${nested}</w:tc>`)}</w:tbl>`);
+    expect(out).toBe('| A | C |\n| --- | --- |\n| 1 | in |\n');
+  });
+
+  it('keeps a delimiter-shaped line after a break from making a table', () => {
+    const br = '<w:r><w:br/></w:r>';
+    const out = md(p(r('A | B') + br + r(':--- | ---:')) + p(r('x') + br + r('| --- |')));
+    const tree = gfmParse(out);
+    expect(tree.children.map((c) => c.type)).toEqual(['paragraph', 'paragraph']);
+    expect(toString(tree.children[0]!)).toBe('A | B:--- | ---:');
+    expect(toString(tree.children[1]!)).toBe('x| --- |');
+    expect(tree.children[0]!.type === 'paragraph' && tree.children[0].children.some((n) => n.type === 'break')).toBe(true);
+  });
+
+  it('finds trailing spaces in linear time', () => {
+    const started = performance.now();
+    const out = md(p(r(`a${' '.repeat(100_000)}b`)));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(out).toBe(`a${' '.repeat(100_000)}b\n`);
+  });
+
   it('keeps text in bidirectional wrappers', () => {
     const out = docxToMarkdown({ document: doc(p(r('A ') + `<w:dir w:val="rtl">${r('שלום')}</w:dir>` + r(' B ') + `<w:bdo w:val="rtl">${r('عالم')}</w:bdo>`)) });
     expect(out.markdown).toBe('A שלום B عالم\n');
@@ -359,11 +397,12 @@ describe('opening a Word file', () => {
     const big = Array.from({ length: unused }, (_, i) => picOf(`u${i}`)).join('');
     const kept = p(picOf('used', "'"));
     const table = (row: string) => `<w:tbl><w:tr><w:tc>${p(r('H'))}</w:tc></w:tr>${row}</w:tbl>`;
-    // The big pictures are referenced nowhere, only in deleted runs, or only in a deleted row.
+    // The big pictures are referenced nowhere, or only in deleted runs, a deleted row or a deleted cell.
     const bodies = [
       kept,
       p(`<w:del w:id="1" w:author="a">${big}</w:del>`) + kept,
       kept + table(`<w:tr><w:trPr><w:del w:id="2" w:author="a"/></w:trPr><w:tc>${p(big)}</w:tc></w:tr>`),
+      kept + table(`<w:tr><w:tc>${p(r('B'))}</w:tc><w:tc><w:tcPr><w:cellDel w:id="3" w:author="a"/></w:tcPr>${p(big)}</w:tc></w:tr>`),
     ];
     for (const body of bodies) {
       const zip = new JSZip();
