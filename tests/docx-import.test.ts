@@ -324,6 +324,16 @@ describe('opening a Word file', () => {
     expect(out).toBe('yes\n\n[Page 3 end](https://example.test) after\n');
   });
 
+  it("leaves out an equation inside a field's instructions", () => {
+    const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+    const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;
+    const eq = (t: string) => `<m:oMath><m:r><m:t>${t}</m:t></m:r></m:oMath>`;
+    const frac = '<m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>';
+    const got = docxToMarkdown({ document: doc(p(fc('begin') + instr('IF ') + eq('x=3') + frac + instr(' = 3 "yes" "no"') + fc('separate') + r('yes') + fc('end') + r(' then ') + eq('y'))) });
+    expect(got.markdown).toBe('yes then `y`\n');
+    expect(got.droppedEquations).toBe(0);
+  });
+
   it('leaves out table cells deleted with tracked changes', () => {
     const cell = (t: string, del = false) => `<w:tc>${del ? '<w:tcPr><w:cellDel w:id="1" w:author="a"/></w:tcPr>' : ''}${p(r(t))}</w:tc>`;
     const row = (...cells: string[]) => `<w:tr>${cells.join('')}</w:tr>`;

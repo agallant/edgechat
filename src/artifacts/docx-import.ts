@@ -328,6 +328,8 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         } else if (name === 'ins' || name === 'smartTag' || name === 'customXml' || name === 'sdtContent' || name === 'sdt' || name === 'moveTo' || name === 'dir' || name === 'bdo') walk(c, href);
         else if (name === 'oMathPara') walk(c, href);
         else if (name === 'oMath') {
+          // Like a run, an equation inside a field's instructions doesn't show.
+          if (reading) continue;
           // A plain run of math keeps its text, as code; one with structure gets a placeholder.
           // Tracked deletions aren't part of the equation: skip them for both text and structure.
           let plain = true;
