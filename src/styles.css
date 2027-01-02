@@ -2912,3 +2912,10 @@ table.sheet {
   min-height: 44px;
   font-size: 0.85rem;
 }
+
+.panel p.backup-due {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}

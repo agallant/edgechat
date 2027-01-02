@@ -82,7 +82,14 @@ on it runs on your own device, even offline. Your chats never leave it.
   searched by title).
 - **Documents**: write Markdown documents under Artifacts, in a formatted editor (bold, headings,
   lists, links, tables, code) or as plain Markdown, switching any time. Each saves as you type.
-  Export one as Markdown, as a standalone web page, or as a PDF through the print dialog.
+  Export one as Markdown, Word (`.docx`, with its headings, lists, tables, links and pictures
+  as real Word styles), a standalone web page, or a PDF through the print dialog.
+  **Open a file** on the Artifacts screen opens a Word file (`.docx`) as a document: headings,
+  bold and italic, links, lists, quotes, code, tables, text boxes and pictures (PNG, JPEG and
+  GIF, up to 3 MB in all) come along; fonts, colours and page layout don't. A plain equation
+  keeps its text; one with fractions, scripts or other layout shows as [equation]. Common
+  Symbol and Wingdings characters become their Unicode ones, and any other shows as [symbol].
+  Footnotes and endnotes aren't brought in; the note after opening says how many were left out.
   Documents are in the backup file with your chats and notes. If two tabs edit the same document,
   neither version is lost: the later save becomes a "conflict copy".
 - **Slides**: write a deck in [Marp](https://marp.app) Markdown (`---` between slides, comments
@@ -181,6 +188,11 @@ Open the live app, then:
 
 Then download a model from the welcome screen or **Models**. The first download needs a
 connection, and after that it works offline.
+
+Your chats, notes, artifacts and settings live only in this browser. **Settings → Your data →
+Export backup** saves them all in one file, and **Import backup** brings them back (it asks
+before replacing your settings). Settings shows when you last backed up and reminds you after
+two weeks.
 
 ## Develop
 
