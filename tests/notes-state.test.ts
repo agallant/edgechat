@@ -43,9 +43,15 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // Let any indexing finish so it can't leak into the next test.
-  while (embedCalls.length) embedCalls.shift()?.release();
-  await tick();
+  // Let indexing run to the end so it can't leak into the next test. One tick isn't enough on a
+  // slow machine: after a release the run still stores vectors, then may ask for the next note.
+  let idle = false;
+  void m.indexPending().then(() => (idle = true));
+  for (let i = 0; !idle && i < 1000; i++) {
+    while (embedCalls.length) embedCalls.shift()?.release();
+    await tick();
+  }
+  expect(idle).toBe(true);
 });
 
 describe('notes state', () => {
