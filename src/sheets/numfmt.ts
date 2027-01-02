@@ -1,9 +1,10 @@
 /**
  * Number formats: how a cell shows its number (1234.5 as "1,234.50", "12%" or "$1,234.50") without
- * changing the number itself. Formats are kept as Excel format codes, so they go to and from
+ * changing the number itself, dates included (a date is a number of days, see dates.ts). Formats are kept as Excel format codes, so they go to and from
  * `.xlsx` as they are; only the codes offered here are understood, and any other shows the number
  * as it would be without a format.
  */
+import { canonicalDateFormat, formatDate, parseDateFormat } from './dates';
 import { MAX_COLS, MAX_ROWS, parseRef, refName } from './grid';
 
 /** Cell name ("B2") → format code. */
@@ -21,7 +22,20 @@ export const FORMAT_CHOICES: { code: string; label: string }[] = [
   { code: '€#,##0.00', label: '€1,234.56' },
   { code: '£#,##0.00', label: '£1,234.56' },
   { code: '¥#,##0', label: '¥1,235' },
+  { code: 'yyyy-mm-dd', label: '2027-01-31' },
+  { code: 'd mmm yyyy', label: '31 Jan 2027' },
+  { code: 'mmm d, yyyy', label: 'Jan 31, 2027' },
+  { code: 'm/d/yyyy', label: '1/31/2027' },
+  { code: 'd/m/yyyy', label: '31/1/2027' },
+  { code: 'h:mm', label: '13:30' },
+  { code: 'h:mm AM/PM', label: '1:30 PM' },
+  { code: 'yyyy-mm-dd h:mm', label: '2027-01-31 13:30' },
 ];
+
+/** Whether a code is one this app shows: a number format or a date one. */
+export function knownFormat(code: string): boolean {
+  return parseFormat(code) !== null || parseDateFormat(code) !== null;
+}
 
 interface Parsed {
   prefix: string;
@@ -47,6 +61,7 @@ export function parseFormat(code: string): Parsed | null {
  */
 export function formatNumberAs(v: number, code: string | undefined): string | null {
   const f = code ? parseFormat(code) : null;
+  if (!f && code) return formatDate(v, code);
   if (!f || !Number.isFinite(v)) return null;
   const n = f.percent ? v * 100 : v;
   // en-US grouping and decimal point, as format codes write them; rounding half away from zero, as Excel does.
@@ -91,7 +106,7 @@ export function cleanFormats(v: unknown): Formats | undefined {
   let n = 0;
   for (const [ref, code] of Object.entries(v as Record<string, unknown>)) {
     if (n >= MAX_FORMATS) break;
-    if (typeof code !== 'string' || code.length > 40 || !parseFormat(code)) continue;
+    if (typeof code !== 'string' || code.length > 40 || !knownFormat(code)) continue;
     const at = parseRef(ref);
     if (!at || at.c >= MAX_COLS || at.r >= MAX_ROWS) continue;
     // The name the grid looks cells up by: "a01" and "$A$1" are both A1.
@@ -119,12 +134,29 @@ export function withFormats(formats: Formats | undefined, refs: string[], code: 
 /** A code this app understands, written the way the menu writes it (`"€"#,##0.00` → `€#,##0.00`), or null. */
 export function canonicalFormat(code: string): string | null {
   const f = parseFormat(code);
-  if (!f) return null;
+  if (!f) return canonicalDateFormat(code);
   return `${f.prefix}${f.grouping ? '#,##0' : '0'}${f.decimals ? `.${'0'.repeat(f.decimals)}` : ''}${f.percent ? '%' : ''}`;
 }
 
 /** Excel's own number formats, by id, for the codes here: a file may name one by id alone. */
-export const BUILTIN_FORMATS: Record<number, string> = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%' };
+export const BUILTIN_FORMATS: Record<number, string> = {
+  1: '0',
+  2: '0.00',
+  3: '#,##0',
+  4: '#,##0.00',
+  9: '0%',
+  10: '0.00%',
+  // The dates and times (14 and 22 follow the reader's locale in Excel; these are its US forms).
+  14: 'm/d/yyyy',
+  15: 'd-mmm-yy',
+  16: 'd-mmm',
+  17: 'mmm-yy',
+  18: 'h:mm AM/PM',
+  19: 'h:mm:ss AM/PM',
+  20: 'h:mm',
+  21: 'h:mm:ss',
+  22: 'm/d/yyyy h:mm',
+};
 
 /** A code as written into an `.xlsx` file: a currency sign other than `$` in quotes, as Excel expects. */
 export function xlsxFormatCode(code: string): string {

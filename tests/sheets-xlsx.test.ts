@@ -282,7 +282,7 @@ describe('Excel files', () => {
     });
     const back = await fromXlsx(bytes, { rows: 10, cols: 10 });
     expect(back.grid).toEqual([['1', '2', '45000', '0.5', '9', '9', '9']]);
-    expect(back.formats).toEqual({ A1: '#,##0.00', B1: '£#,##0.00', D1: '0.00%', E1: '$#,##0' });
+    expect(back.formats).toEqual({ A1: '#,##0.00', B1: '£#,##0.00', C1: 'yyyy-mm-dd', D1: '0.00%', E1: '$#,##0' });
   });
 
   const withStyles = (styles: string) =>

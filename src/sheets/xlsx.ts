@@ -3,8 +3,9 @@
  * years out of date and carries known advisories, and newer builds come only from its own server.
  * An .xlsx is a zip of XML parts; one sheet of values and formulas needs only a few of them.
  */
-import { CellError, display, evaluateBook, evaluateGrid, isErrorCode, literal, renameSheetRefs, type Value } from './formula';
+import { autoFormat, CellError, display, evaluateBook, evaluateGrid, isErrorCode, literal, renameSheetRefs, type Value } from './formula';
 import { parseRef, refName, shiftFormula, trimGrid, type Grid } from './grid';
+import { dateFields, formatDate, parseDateFormat } from './dates';
 import { BUILTIN_FORMATS, canonicalFormat, xlsxFormatCode, type Formats } from './numfmt';
 
 // ---- Zip ----
@@ -167,17 +168,50 @@ const xml = (s: string) =>
     // Control characters XML 1.0 can't hold (all below a space but tab, line feed and return).
     .replace(/[^\t\n\r\x20-\uffff]/gu, (ch) => (ch.codePointAt(0)! > 0xffff ? ch : ''));
 
-/** A formula as files store it: commas between arguments, whatever was typed. */
-function storedFormula(raw: string): string {
+/**
+ * Functions newer than the file format, which files name with a prefix (`_xlfn.XLOOKUP`): without
+ * it Excel reads the name as unknown and shows #NAME?.
+ */
+const NEWER_FUNCTIONS: Record<string, string> = {
+  CONCAT: '_xlfn.CONCAT',
+  DAYS: '_xlfn.DAYS',
+  FILTER: '_xlfn._xlws.FILTER',
+  SEQUENCE: '_xlfn.SEQUENCE',
+  SORT: '_xlfn._xlws.SORT',
+  SORTBY: '_xlfn.SORTBY',
+  UNIQUE: '_xlfn.UNIQUE',
+  XLOOKUP: '_xlfn.XLOOKUP',
+};
+const NEWER_CALL = new RegExp(`(^|[^A-Za-z0-9_.$])(${Object.keys(NEWER_FUNCTIONS).join('|')})(?=\\s*\\()`, 'gi');
+
+/** A formula's text outside "text" and 'sheet names', changed by `f`; what's quoted is kept as it is. */
+function outsideQuotes(src: string, f: (part: string) => string): string {
   let out = '';
-  // Inside "text" or a 'sheet name', a ; is kept as it is.
+  let part = '';
   let quote: '"' | "'" | null = null;
-  for (const ch of raw.slice(1)) {
-    if (ch === quote) quote = null;
-    else if (!quote && (ch === '"' || ch === "'")) quote = ch;
-    out += !quote && ch === ';' ? ',' : ch;
+  for (const ch of src) {
+    if (quote) {
+      out += ch;
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      out += f(part) + ch;
+      part = '';
+      quote = ch;
+    } else part += ch;
   }
-  return out;
+  return out + f(part);
+}
+
+/** A formula as files store it: commas between arguments, whatever was typed, and newer functions prefixed. */
+function storedFormula(raw: string): string {
+  return outsideQuotes(raw.slice(1), (part) =>
+    part.replace(/;/g, ',').replace(NEWER_CALL, (_, before: string, name: string) => `${before}${NEWER_FUNCTIONS[name.toUpperCase()]}`),
+  );
+}
+
+/** A formula as a file stores it, as the sheet reads it: without the prefixes on newer functions. */
+function readFormula(src: string): string {
+  return outsideQuotes(src, (part) => part.replace(/(^|[^A-Za-z0-9_.$])_xlfn\.(?:_xlws\.)?(?=[A-Za-z][A-Za-z0-9_.]*\s*\()/gi, '$1'));
 }
 
 function cellXml(ref: string, raw: string, v: Value, style = 0): string {
@@ -257,9 +291,9 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
   });
   const follow = (raw: string) => (renames.size && raw.startsWith('=') && raw.includes('!') ? renameSheetRefs(raw, (n) => renames.get(n.toLocaleLowerCase())) : raw);
   const book = pages.map((p, i) => ({ ...p, g: trimGrid(p.grid).map((row) => row.map(follow)), values: all[i]! }));
-  const used = [
-    ...new Set(book.flatMap(({ g, formats }) => g.flatMap((row, r) => row.flatMap((raw, c) => (raw !== '' && formats?.[refName(c, r)] ? [formats[refName(c, r)]!] : []))))),
-  ].sort();
+  // A cell's own format, else a date's when it holds one (see autoFormat), so Excel shows it as a date too.
+  const formatOf = (formats: Formats | undefined, raw: string, c: number, r: number) => (raw === '' ? undefined : formats?.[refName(c, r)] || autoFormat(raw));
+  const used = [...new Set(book.flatMap(({ g, formats }) => g.flatMap((row, r) => row.flatMap((raw, c) => formatOf(formats, raw, c, r) ?? []))))].sort();
   const styles = used.length ? stylesXml(used) : null;
   const sheetXml = ({ g, values, formats }: (typeof book)[number]) =>
     g
@@ -268,7 +302,7 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
           .map((raw, c) => {
             if (raw === '') return '';
             const ref = refName(c, r);
-            const code = formats?.[ref];
+            const code = formatOf(formats, raw, c, r);
             return cellXml(ref, raw, values[r]![c]!, code ? (styles?.index.get(code) ?? 0) : 0);
           })
           .join('');
@@ -317,12 +351,26 @@ export function toXlsxBook(pages: { name: string; grid: Grid; formats?: Formats 
  * ("=…", "+…", "-…", "@…") gets a leading apostrophe, as spreadsheets mark text, so opening the
  * file never runs anything.
  */
-export function valuesGrid(grid: Grid, worked?: Value[][]): Grid {
+export function valuesGrid(grid: Grid, worked?: Value[][], formats?: Formats): Grid {
   const g = trimGrid(grid);
   // Values worked out with the other sheets (for formulas that read them) line up with the grid's
   // cells; trimming only drops empty rows and columns at the ends.
   const values = worked ? g.map((row, r) => row.map((_, c) => worked[r]?.[c] ?? null)) : evaluateGrid(g);
-  return values.map((row) => row.map((v) => (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : display(v))));
+  return values.map((row, r) =>
+    row.map((v, c) => {
+      if (typeof v === 'string' && /^[=+\-@\t\r]/.test(v)) return `'${v}`;
+      // A date is written year first (2027-01-31), which other programs read back as a date; other numbers as they are.
+      const code = typeof v === 'number' ? formats?.[refName(c, r)] || autoFormat(g[r]![c]!) : undefined;
+      const date = code && parseDateFormat(code) ? formatDate(v as number, fileDateFormat(code)) : null;
+      return date ?? display(v);
+    }),
+  );
+}
+
+/** The year-first form of a date or time format, as a file of values writes it. */
+function fileDateFormat(code: string): string {
+  const f = dateFields(code);
+  return [f?.date ? 'yyyy-mm-dd' : '', f?.time ? 'hh:mm:ss' : ''].filter(Boolean).join(' ') || 'yyyy-mm-dd';
 }
 
 // ---- Reading ----
@@ -484,6 +532,8 @@ export async function fromXlsxBook(
   const stylesPath = partPath((stylesRel && attr(stylesRel, 'Target')) ?? 'styles.xml');
   await load([...wanted.map((w) => w.path), stringsPath, stylesPath]);
   const cellFormats = styleFormats(text(stylesPath));
+  // A workbook can count its dates from 1904 (Excel for Mac once did); the sheet counts from 1900.
+  const from1904 = /<(?:[\w.-]+:)?workbookPr\b[^>]*\bdate1904\s*=\s*["'](?:1|true)["']/i.test(withoutComments(book));
   // An empty item may be written <si/>; it still takes its place in the list.
   const siRe = new RegExp(`${el('si')}\\b[^>]*?(?:/>|>([\\s\\S]*?)${close('si')})`, 'g');
   const shared = [...(text(stringsPath) ?? '').matchAll(siRe)].map((m) => runs(m[1] ?? ''));
@@ -495,7 +545,7 @@ export async function fromXlsxBook(
       unread++;
       continue;
     }
-    const read = readCells(part, shared, cellFormats, limits);
+    const read = readCells(part, shared, cellFormats, limits, from1904);
     cut ||= read.cut;
     sheets.push(read.formats ? { name: w.name, grid: read.grid, formats: read.formats } : { name: w.name, grid: read.grid });
   }
@@ -509,6 +559,7 @@ function readCells(
   shared: string[],
   cellFormats: (string | null)[],
   limits: { rows: number; cols: number },
+  from1904 = false,
 ): { grid: Grid; cut: boolean; formats?: Formats } {
   const formats: Formats = {};
   /** Shared formulas by their `si`: the first cell's formula and where that cell is. */
@@ -525,7 +576,7 @@ function readCells(
     if (!p) continue;
     const type = attr(attrs, 't');
     const fm = fRe.exec(body);
-    let formula = fm?.[2] !== undefined ? unxml(fm[2]) : undefined;
+    let formula = fm?.[2] !== undefined ? readFormula(unxml(fm[2])) : undefined;
     if (fm && attr(fm[1]!, 't') === 'shared') {
       const si = attr(fm[1]!, 'si') ?? '';
       const def = sharedFormulas.get(si);
@@ -549,9 +600,13 @@ function readCells(
       cut = true;
       continue;
     }
+    const format = cellFormats[Number(attr(attrs, 's') ?? 0)];
+    // A date counted from 1904 is 1462 days later counted from 1900; a time alone stays as it is.
+    if (from1904 && format && !formula && (type === null || type === undefined || type === 'n') && raw !== '' && Number.isFinite(Number(raw)) && dateFields(format)?.date) {
+      raw = String(Number(raw) + 1462);
+    }
     while (grid.length <= p.r) grid.push([]);
     grid[p.r]![p.c] = raw;
-    const format = cellFormats[Number(attr(attrs, 's') ?? 0)];
     if (format) formats[refName(p.c, p.r)] = format;
   }
   const out = { grid: grid.map((row) => Array.from({ length: row.length }, (_, c) => row[c] ?? '')), cut };

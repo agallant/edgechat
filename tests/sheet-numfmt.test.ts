@@ -7,7 +7,21 @@ import { getArtifact, parseArtifacts, toExport, newDoc } from '../src/artifacts/
 describe('sheet number formats', () => {
   it('shows a number through each format offered', () => {
     const n = 1234.567;
-    expect(FORMAT_CHOICES.map((f) => formatNumberAs(n, f.code))).toEqual([null, '1235', '1,235', '1,234.57', '123457%', '123456.7%', '$1,234.57', '€1,234.57', '£1,234.57', '¥1,235']);
+    expect(FORMAT_CHOICES.filter((f) => !/[ymdh]/.test(f.code)).map((f) => formatNumberAs(n, f.code))).toEqual([
+      null,
+      '1235',
+      '1,235',
+      '1,234.57',
+      '123457%',
+      '123456.7%',
+      '$1,234.57',
+      '€1,234.57',
+      '£1,234.57',
+      '¥1,235',
+    ]);
+    // 31 January 2027 at 13:30 through each date format offered, which each label shows.
+    const when = 46418 + 13.5 / 24;
+    for (const f of FORMAT_CHOICES.filter((f) => /[ymdh]/.test(f.code))) expect(formatNumberAs(when, f.code)).toBe(f.label);
     expect(formatNumberAs(0.125, '0%')).toBe('13%');
     expect(formatNumberAs(0.1234, '0.0%')).toBe('12.3%');
   });
@@ -34,11 +48,13 @@ describe('sheet number formats', () => {
     expect(parseFormat('"£"#,##0')).toMatchObject({ prefix: '£', decimals: 0 });
     expect(parseFormat('yyyy-mm-dd')).toBeNull();
     expect(parseFormat('#,##0.00;[Red]-#,##0.00')).toBeNull();
-    expect(formatNumberAs(5, 'yyyy-mm-dd')).toBeNull();
+    // Date codes are for the date formats: 5 is 5 January 1900.
+    expect(formatNumberAs(5, 'yyyy-mm-dd')).toBe('1900-01-05');
+    expect(formatNumberAs(-1, 'yyyy-mm-dd')).toBeNull();
   });
 
   it('keeps only valid cells and codes, and sets or clears one', () => {
-    expect(cleanFormats({ b2: '0%', $C$3: '#,##0', ZZZZ1: '0', A1: 'mm/dd', A2: 5 })).toEqual({ B2: '0%', C3: '#,##0' });
+    expect(cleanFormats({ b2: '0%', $C$3: '#,##0', ZZZZ1: '0', A1: 'mm/dd', A2: 5, A3: '[Red]d' })).toEqual({ B2: '0%', C3: '#,##0', A1: 'mm/dd' });
     expect(cleanFormats({ A1: 'nope' })).toBeUndefined();
     expect(cleanFormats(['0'])).toBeUndefined();
     expect(withFormat(undefined, 'A1', '0%')).toEqual({ A1: '0%' });

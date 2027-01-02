@@ -4,6 +4,7 @@
  * Excel's: comparison, then `&`, then `+ -`, then `* /`, then `^`, then a leading minus, then `%`
  * (so `-2^2` is 4, as in Excel).
  */
+import { dateFromText, daysInMonth, MAX_SERIAL, nowSerial, partsOf, serialOf, timeFromText, weekdayOf } from './dates';
 import { parseRef, refName, type Grid } from './grid';
 
 export class CellError {
@@ -26,7 +27,9 @@ type Node =
   | { t: 'neg'; x: Node }
   | { t: 'pct'; x: Node }
   | { t: 'bin'; op: string; a: Node; b: Node }
-  | { t: 'call'; name: string; args: Node[] };
+  | { t: 'call'; name: string; args: Node[] }
+  /** An argument left out between commas, `XLOOKUP(x,A:A,B:B,,1)`: read as an empty cell. */
+  | { t: 'miss' };
 
 type Token = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'id'; v: string; s?: string } | { k: 'op'; v: string } | { k: 'err'; v: CellError['code'] };
 
@@ -236,7 +239,7 @@ export function parseFormula(src: string): Node {
         const args: Node[] = [];
         if (!isOp(')')) {
           for (;;) {
-            args.push(binary(0));
+            args.push(isOp(',') || isOp(';') || isOp(')') ? { t: 'miss' } : binary(0));
             if (isOp(',') || isOp(';')) p++;
             else break;
           }
@@ -285,7 +288,54 @@ function asValue(raw: string): Value {
   }
   const up = s.toUpperCase();
   if (up === 'TRUE' || up === 'FALSE') return up === 'TRUE';
+  // A date typed as year-month-day is its serial number, so dates add, subtract and sort.
+  if (/^\d{4}[-/]/.test(s)) {
+    const d = dateFromText(s);
+    if (d) return d.serial;
+  }
+  // A time of day typed as hours and minutes is the fraction of a day it is.
+  if (/^\d{1,2}:/.test(s)) {
+    const t = timeFromText(s);
+    if (t) return t.serial;
+  }
   return raw;
+}
+
+const DATE_FUNCTIONS = new Set(['DATE', 'TODAY', 'EDATE', 'EOMONTH', 'WORKDAY', 'DATEVALUE']);
+const autoFormats = new Map<string, string | undefined>();
+
+/**
+ * The format a cell shows with when it has none of its own: a typed date, or a formula whose
+ * result is a date (`=TODAY()`, `=EDATE(A2,3)`, `=DATE(2027,1,31)+7`), shows as one, as in Excel.
+ */
+export function autoFormat(raw: string): string | undefined {
+  if (!raw.startsWith('=')) {
+    const d = /^\s*\d{4}[-/]/.test(raw) ? dateFromText(raw) : null;
+    if (d) return d.time ? 'yyyy-mm-dd h:mm' : 'yyyy-mm-dd';
+    const t = /^\s*\d{1,2}:/.test(raw) ? timeFromText(raw) : null;
+    return t ? (t.seconds ? 'h:mm:ss' : 'h:mm') : undefined;
+  }
+  if (autoFormats.has(raw)) return autoFormats.get(raw);
+  let node: Node | null;
+  try {
+    node = parseFormula(raw.slice(1));
+  } catch {
+    node = null;
+  }
+  const code = node ? dateFormatOf(node) : undefined;
+  if (autoFormats.size > 2000) autoFormats.clear();
+  autoFormats.set(raw, code);
+  return code;
+}
+
+/** The date format a formula's result shows with: a date, or a date plus or minus days; a date minus a date is a count of days. */
+function dateFormatOf(node: Node): string | undefined {
+  if (node.t === 'call') return node.name === 'NOW' ? 'yyyy-mm-dd h:mm' : DATE_FUNCTIONS.has(node.name) ? 'yyyy-mm-dd' : undefined;
+  if (node.t !== 'bin' || (node.op !== '+' && node.op !== '-')) return undefined;
+  const a = dateFormatOf(node.a);
+  const b = dateFormatOf(node.b);
+  if (a && b) return undefined;
+  return a ?? (node.op === '+' ? b : undefined);
 }
 
 const isErr = (v: unknown): v is CellError => v instanceof CellError;
@@ -469,6 +519,267 @@ const roundTo = (x: number, d: number, mode: 'round' | 'up' | 'down') => {
   return (Math.sign(x) * r) / f;
 };
 
+// ---- Dates (serial numbers of days; see dates.ts) and lookups ----
+
+/** A date argument as a whole serial: a number, or text that reads as one (`2027-01-31`). */
+function dateArg(a: Arg | undefined): number | CellError {
+  if (Array.isArray(a)) return new CellError('#VALUE!');
+  const n = toNumber(a ?? null);
+  if (isErr(n)) return n;
+  return n < 0 || n >= MAX_SERIAL + 1 ? new CellError('#NUM!') : Math.floor(n);
+}
+
+/** A whole-number argument (Excel drops the fraction). */
+function intArg(a: Arg | undefined, fallback?: number): number | CellError {
+  // Left out, or left empty between commas.
+  if ((a === undefined || a === null) && fallback !== undefined) return fallback;
+  if (Array.isArray(a)) return new CellError('#VALUE!');
+  const n = toNumber(a ?? null);
+  return isErr(n) ? n : Math.trunc(n);
+}
+
+const dateFn =
+  (f: (...n: number[]) => Value, kinds: ('date' | 'int')[]) =>
+  (args: Arg[]): Value => {
+    const n: number[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const v = kinds[i] === 'date' ? dateArg(args[i]) : intArg(args[i]);
+      if (isErr(v)) return v;
+      n.push(v);
+    }
+    return f(...n);
+  };
+
+const orNum = (v: number | null): Value => (v === null ? new CellError('#NUM!') : v);
+
+/** A serial's date, known to be one (dateArg checked it). */
+const dateParts = (s: number) => partsOf(s)!;
+
+function edate(start: number, months: number): Value {
+  const p = dateParts(start);
+  const total = p.y * 12 + (p.m - 1) + months;
+  const y = Math.floor(total / 12);
+  const m = (total % 12) + 1;
+  if (y < 1900 || y > 9999) return new CellError('#NUM!');
+  return orNum(serialOf(y, m, Math.min(p.d, daysInMonth(y, m))));
+}
+
+function eomonth(start: number, months: number): Value {
+  const p = dateParts(start);
+  const total = p.y * 12 + (p.m - 1) + months;
+  const y = Math.floor(total / 12);
+  const m = (total % 12) + 1;
+  if (y < 1900 || y > 9999) return new CellError('#NUM!');
+  return orNum(serialOf(y, m, daysInMonth(y, m)));
+}
+
+/** DATEDIF(start, end, unit): whole years, months or days between two dates, as Excel counts them. */
+function datedif(args: Arg[]): Value {
+  const s = dateArg(args[0]);
+  const e = dateArg(args[1]);
+  if (isErr(s)) return s;
+  if (isErr(e)) return e;
+  if (Array.isArray(args[2])) return new CellError('#VALUE!');
+  const unit = toText(args[2] ?? null);
+  if (isErr(unit)) return unit;
+  if (s > e) return new CellError('#NUM!');
+  const a = dateParts(s);
+  const b = dateParts(e);
+  const months = (b.y - a.y) * 12 + (b.m - a.m) - (b.d < a.d ? 1 : 0);
+  switch (unit.toUpperCase()) {
+    case 'D':
+      return e - s;
+    case 'M':
+      return months;
+    case 'Y':
+      return Math.floor(months / 12);
+    case 'YM':
+      return months % 12;
+    case 'MD': {
+      if (b.d >= a.d) return b.d - a.d;
+      // Days from the start's day in the month before the end's.
+      const py = b.m === 1 ? b.y - 1 : b.y;
+      const pm = b.m === 1 ? 12 : b.m - 1;
+      return Math.max(0, daysInMonth(py, pm) - a.d) + b.d;
+    }
+    case 'YD': {
+      // The start moved to the latest year that keeps it on or before the end.
+      const at = (y: number) => serialOf(y, a.m, Math.min(a.d, daysInMonth(y, a.m)))!;
+      let from = at(b.y);
+      if (from > e) from = at(b.y - 1);
+      return e - from;
+    }
+    default:
+      return new CellError('#NUM!');
+  }
+}
+
+/** The holidays given to NETWORKDAYS or WORKDAY, as whole serials. */
+function holidays(a: Arg | undefined): Set<number> | CellError {
+  const out = new Set<number>();
+  for (const v of a === undefined ? [] : Array.isArray(a) ? a : [a]) {
+    if (v === null || v === '') continue;
+    const d = dateArg(v);
+    if (isErr(d)) return d;
+    out.add(d);
+  }
+  return out;
+}
+
+const isWeekday = (s: number) => weekdayOf(s) < 5;
+
+/** Monday to Friday from the start of time up to and including `s`. */
+function weekdaysThrough(s: number): number {
+  // Serial 0 was a Saturday by Excel's count; count from the Monday after it.
+  const d = s - 2;
+  if (d < 0) return 0;
+  return Math.floor(d / 7) * 5 + Math.min((d % 7) + 1, 5);
+}
+
+/** NETWORKDAYS(start, end, [holidays]): weekdays from one date to another, both counted, holidays not. */
+function networkdays(args: Arg[]): Value {
+  const s = dateArg(args[0]);
+  const e = dateArg(args[1]);
+  if (isErr(s)) return s;
+  if (isErr(e)) return e;
+  const hol = holidays(args[2]);
+  if (isErr(hol)) return hol;
+  const [lo, hi] = s <= e ? [s, e] : [e, s];
+  let n = weekdaysThrough(hi) - weekdaysThrough(lo - 1);
+  for (const h of hol) if (h >= lo && h <= hi && isWeekday(h)) n--;
+  return s <= e ? n : -n;
+}
+
+/** WORKDAY(start, days, [holidays]): the date that many weekdays on (or back), holidays skipped. */
+function workday(args: Arg[]): Value {
+  const s = dateArg(args[0]);
+  const n = intArg(args[1]);
+  if (isErr(s)) return s;
+  if (isErr(n)) return n;
+  const hol = holidays(args[2]);
+  if (isErr(hol)) return hol;
+  if (Math.abs(n) > MAX_SERIAL) return new CellError('#NUM!');
+  const step = n < 0 ? -1 : 1;
+  // Whole weeks first, then day by day (holidays are checked one day at a time).
+  let d = s;
+  let left = Math.abs(n);
+  if (hol.size === 0 && left > 10) {
+    const weeks = Math.floor((left - 5) / 5);
+    d += step * weeks * 7;
+    left -= weeks * 5;
+  }
+  while (left > 0) {
+    d += step;
+    if (d < 0 || d > MAX_SERIAL) return new CellError('#NUM!');
+    if (isWeekday(d) && !hol.has(d)) left--;
+  }
+  return d;
+}
+
+/** A range's values and its shape; a lone value is a one-cell range. */
+function shaped(a: Arg | undefined): { vs: Value[]; width: number; rows: number } {
+  const vs = a === undefined ? [] : Array.isArray(a) ? a : [a];
+  const width = (Array.isArray(a) && (a as Value[] & { width?: number }).width) || 1;
+  return { vs, width, rows: Math.ceil(vs.length / width) };
+}
+
+/** What a lookup compares: text case-blind, with `*`, `?` and `~` as wildcards when asked for. */
+function matcher(needle: Value, wildcard: boolean, blank = false): (v: Value) => boolean {
+  if (blank && needle === null) return (v) => v === null || v === '';
+  if (wildcard && typeof needle === 'string' && /[*?~]/.test(needle)) {
+    const pattern = globPattern(needle);
+    return (v) => typeof v === 'string' && globMatch(pattern, v.toLowerCase());
+  }
+  return (v) => v !== null && (typeof v === 'number') === (typeof needle === 'number') && !isErr(v) && compare(v, needle) === 0;
+}
+
+const sameKind = (a: Value, b: Value) =>
+  (typeof a === 'number' && typeof b === 'number') || (typeof a === 'string' && typeof b === 'string') || (typeof a === 'boolean' && typeof b === 'boolean');
+
+/**
+ * Where `needle` is in a list, by XLOOKUP's rules: mode 0 exact, -1 exact or the next smaller,
+ * 1 exact or the next larger, 2 with wildcards; searched first to last, or last to first with a
+ * negative `search`. -1 when it isn't there.
+ */
+function lookupIndex(list: Value[], needle: Value, mode: number, search: number, blank = false): number {
+  const order = search < 0 ? list.map((_, i) => list.length - 1 - i) : list.map((_, i) => i);
+  const exact = matcher(needle, mode === 2, blank);
+  let best = -1;
+  for (const i of order) {
+    const v = list[i]!;
+    if (exact(v)) return i;
+    if ((mode === -1 || mode === 1) && sameKind(v, needle)) {
+      const d = compare(v, needle);
+      if ((mode === -1 && d < 0 && (best < 0 || compare(v, list[best]!) > 0)) || (mode === 1 && d > 0 && (best < 0 || compare(v, list[best]!) < 0))) best = i;
+    }
+  }
+  return best;
+}
+
+/** XLOOKUP(value, look in, return from, [if not found], [match mode], [search mode]). */
+function xlookup(args: Arg[]): Value {
+  const [needle, lookIn, returnFrom, notFound] = args;
+  if (Array.isArray(needle)) return new CellError('#VALUE!');
+  if (isErr(needle)) return needle;
+  const mode = intArg(args[4], 0);
+  const search = intArg(args[5], 1);
+  if (isErr(mode)) return mode;
+  if (isErr(search)) return search;
+  if (![0, -1, 1, 2].includes(mode) || ![1, -1, 2, -2].includes(search)) return new CellError('#VALUE!');
+  // A range that is itself an error (#REF!) is that error, not a list it isn't found in.
+  if (isErr(lookIn)) return lookIn;
+  if (isErr(returnFrom)) return returnFrom;
+  const look = shaped(lookIn);
+  const ret = shaped(returnFrom);
+  // The list searched is one row or one column; what comes back is the same cell of the other.
+  if (look.width !== 1 && look.rows !== 1) return new CellError('#VALUE!');
+  if (ret.vs.length !== look.vs.length || (look.width === 1 ? ret.width !== 1 : ret.rows !== 1)) return new CellError('#VALUE!');
+  // Left out, the value looked for is an empty cell, as in Excel.
+  const i = lookupIndex(look.vs, needle ?? null, mode, search, args[0] === null);
+  if (i < 0) return notFound === undefined || notFound === null ? new CellError('#N/A') : Array.isArray(notFound) ? new CellError('#VALUE!') : notFound;
+  return ret.vs[i] ?? null;
+}
+
+/** MATCH(value, list, [type]): the position of a value in one row or column. */
+function match(args: Arg[]): Value {
+  const [needle, list] = args;
+  if (Array.isArray(needle)) return new CellError('#VALUE!');
+  if (isErr(needle)) return needle;
+  const type = intArg(args[2], 1);
+  if (isErr(type)) return type;
+  if (isErr(list)) return list;
+  const l = shaped(list);
+  if (l.width !== 1 && l.rows !== 1) return new CellError('#N/A');
+  let hit = -1;
+  if (type === 0) hit = lookupIndex(l.vs, needle ?? null, 2, 1);
+  else {
+    // A sorted list, ascending for 1 (the last not above the value) or descending for -1 (the last not below).
+    for (let i = 0; i < l.vs.length; i++) {
+      const v = l.vs[i]!;
+      if (v === null || isErr(v) || !sameKind(v, needle ?? null)) continue;
+      const d = compare(v, needle ?? null) * (type > 0 ? 1 : -1);
+      if (d > 0) break;
+      hit = i;
+      if (d === 0 && type > 0) continue;
+    }
+  }
+  return hit < 0 ? new CellError('#N/A') : hit + 1;
+}
+
+/** INDEX(range, row, [column]): one cell of a range, counted from 1. */
+function index(args: Arg[]): Value {
+  const t = shaped(args[0]);
+  const r = intArg(args[1]);
+  const c = intArg(args[2], 1);
+  if (isErr(r)) return r;
+  if (isErr(c)) return c;
+  // A single row given only a number is read along the row.
+  const [row, col] = t.rows === 1 && (args[2] === undefined || args[2] === null) ? [1, r] : [r, c];
+  if (row < 1 || col < 1) return new CellError(row < 0 || col < 0 ? '#VALUE!' : '#REF!');
+  if (row > t.rows || col > t.width) return new CellError('#REF!');
+  return t.vs[(row - 1) * t.width + col - 1] ?? null;
+}
+
 const FUNCTIONS: Record<string, { min: number; max: number; fn: (args: Arg[]) => Value }> = {
   SUM: { min: 1, max: 255, fn: (a) => mapNums(a, (n) => n.reduce((x, y) => x + y, 0)) },
   PRODUCT: { min: 1, max: 255, fn: (a) => mapNums(a, (n) => n.reduce((x, y) => x * y, 1)) },
@@ -532,6 +843,50 @@ const FUNCTIONS: Record<string, { min: number; max: number; fn: (args: Arg[]) =>
   SUMIF: { min: 2, max: 3, fn: (a) => ifAggregate(a, 'sum') },
   COUNTIF: { min: 2, max: 2, fn: (a) => ifAggregate(a, 'count') },
   AVERAGEIF: { min: 2, max: 3, fn: (a) => ifAggregate(a, 'average') },
+  TODAY: { min: 0, max: 0, fn: () => nowSerial(false) },
+  NOW: { min: 0, max: 0, fn: () => nowSerial(true) },
+  DATE: { min: 3, max: 3, fn: dateFn((y, m, d) => orNum(serialOf(y!, m!, d!)), ['int', 'int', 'int']) },
+  TIME: {
+    min: 3,
+    max: 3,
+    fn: dateFn((h, m, s) => {
+      const secs = h! * 3600 + m! * 60 + s!;
+      return !Number.isFinite(secs) || secs < 0 ? new CellError('#NUM!') : (secs % 86_400) / 86_400;
+    }, ['int', 'int', 'int']),
+  },
+  DATEVALUE: {
+    min: 1,
+    max: 1,
+    fn: (a) => {
+      if (typeof a[0] !== 'string') return new CellError('#VALUE!');
+      const d = dateFromText(a[0]);
+      return d ? Math.floor(d.serial) : new CellError('#VALUE!');
+    },
+  },
+  YEAR: { min: 1, max: 1, fn: dateFn((s) => dateParts(s!).y, ['date']) },
+  MONTH: { min: 1, max: 1, fn: dateFn((s) => dateParts(s!).m, ['date']) },
+  DAY: { min: 1, max: 1, fn: dateFn((s) => dateParts(s!).d, ['date']) },
+  WEEKDAY: {
+    min: 1,
+    max: 2,
+    fn: (a) =>
+      dateFn(
+        (s, type = 1) => {
+          const w = weekdayOf(s!);
+          return type === 1 ? ((w + 1) % 7) + 1 : type === 2 ? w + 1 : type === 3 ? w : new CellError('#NUM!');
+        },
+        ['date', 'int'],
+      )(a),
+  },
+  DAYS: { min: 2, max: 2, fn: dateFn((e, s) => e! - s!, ['date', 'date']) },
+  EDATE: { min: 2, max: 2, fn: dateFn((s, m) => edate(s!, m!), ['date', 'int']) },
+  EOMONTH: { min: 2, max: 2, fn: dateFn((s, m) => eomonth(s!, m!), ['date', 'int']) },
+  DATEDIF: { min: 3, max: 3, fn: datedif },
+  NETWORKDAYS: { min: 2, max: 3, fn: networkdays },
+  WORKDAY: { min: 2, max: 3, fn: workday },
+  XLOOKUP: { min: 3, max: 6, fn: xlookup },
+  MATCH: { min: 2, max: 3, fn: match },
+  INDEX: { min: 2, max: 3, fn: index },
 };
 
 /** Arguments where a lone cell reference is taken as a range, as Excel's aggregates take it. */
@@ -547,6 +902,11 @@ const AS_RANGE: Record<string, 'all' | number[]> = {
   SUMIF: [0, 2],
   COUNTIF: [0],
   AVERAGEIF: [0, 2],
+  NETWORKDAYS: [2],
+  WORKDAY: [2],
+  XLOOKUP: [1, 2],
+  MATCH: [1],
+  INDEX: [0],
 };
 
 function mapNums(a: Arg[], f: (n: number[]) => Value): Value {
@@ -1024,6 +1384,8 @@ function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Va
         return n.v;
       case 'err':
         return new CellError(n.code);
+      case 'miss':
+        return null;
       case 'ref':
         return cell(n.c, n.r, n.s);
       case 'range': {
@@ -1090,8 +1452,10 @@ function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Va
           // Only the branch taken is worked out, as in Excel: the other may divide by zero.
           const c = toBool(scalar(ev(n.args[0]!)));
           if (isErr(c)) return c;
-          if (c) return scalar(ev(n.args[1]!));
-          return n.args[2] ? scalar(ev(n.args[2])) : false;
+          // A result left out (=IF(A1,,5)) is 0, as in Excel.
+          const taken = c ? n.args[1]! : n.args[2];
+          if (!taken) return false;
+          return taken.t === 'miss' ? 0 : scalar(ev(taken));
         }
         if (n.name === 'VLOOKUP') return vlookup(n.args.map(ev));
         const f = FUNCTIONS[n.name];
