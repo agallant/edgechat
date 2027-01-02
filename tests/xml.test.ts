@@ -41,6 +41,21 @@ describe('XML reader', () => {
     expect(performance.now() - started).toBeLessThan(2000);
   });
 
+  it('skips many stray end tags in linear time', () => {
+    const n = 40_000;
+    const started = performance.now();
+    const root = parseXml(`<r>${'<a>'.repeat(n)}${'</b>'.repeat(n)}<t>x</t></r>`)!;
+    expect(performance.now() - started).toBeLessThan(2000);
+    let depth = 0;
+    for (let e = kids(root, 'a')[0]; e; e = kids(e, 'a')[0]) depth++;
+    expect(depth).toBe(n);
+  });
+
+  it('closes the elements inside when an outer end tag comes first', () => {
+    const root = parseXml('<r><a><b>1</a><c>2</c></r>')!;
+    expect(kids(root).map((e) => e.name)).toEqual(['a', 'c']);
+  });
+
   it('reads a long malformed start tag in one pass', () => {
     const root = parseXml(`<a ${'x'.repeat(300_000)} b="1" c=2 d = 'three' e>t</a>`)!;
     expect(root.attrs).toEqual({ b: '1', d: 'three' });

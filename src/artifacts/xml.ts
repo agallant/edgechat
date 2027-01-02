@@ -59,6 +59,9 @@ function readAttrs(s: string, attrs: Record<string, string>): void {
 export function parseXml(xml: string): XmlElement | null {
   const root: XmlElement = { name: '#root', attrs: {}, children: [] };
   const stack: XmlElement[] = [root];
+  // How many of each name are open, so a stray end tag is skipped without scanning the stack
+  // (otherwise many of them after many open elements would take quadratic time).
+  const open = new Map<string, number>();
   let i = 0;
   const n = xml.length;
   while (i < n) {
@@ -83,11 +86,12 @@ export function parseXml(xml: string): XmlElement | null {
     } else if (xml[lt + 1] === '/') {
       const close = xml.indexOf('>', lt + 2);
       const name = xml.slice(lt + 2, close < 0 ? n : close).trim();
-      // Close up to the matching element; a stray end tag is ignored.
-      for (let k = stack.length - 1; k > 0; k--) {
-        if (stack[k]!.name === name) {
-          stack.length = k;
-          break;
+      // Close up to the matching element; a stray end tag is ignored. Each element is popped once.
+      if (open.get(name)) {
+        for (;;) {
+          const top = stack.pop()!;
+          open.set(top.name, open.get(top.name)! - 1);
+          if (top.name === name) break;
         }
       }
       i = close < 0 ? n : close + 1;
@@ -113,7 +117,10 @@ export function parseXml(xml: string): XmlElement | null {
       const el: XmlElement = { name, attrs, children: [] };
       if (name) {
         stack[stack.length - 1]!.children.push(el);
-        if (!selfClosing) stack.push(el);
+        if (!selfClosing) {
+          stack.push(el);
+          open.set(name, (open.get(name) ?? 0) + 1);
+        }
       }
       i = j + 1;
     }

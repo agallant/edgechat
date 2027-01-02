@@ -303,6 +303,15 @@ describe('opening a Word file', () => {
     expect(out.markdown).toBe('| H |\n| --- |\n| KEPT |\n');
   });
 
+  it('keeps short dash and equals lines from underlining the line above', () => {
+    const br = '<w:r><w:br/></w:r>';
+    const out = docxToMarkdown({ document: doc(p(r('Regards') + br + r('--') + br + r('Sam')) + p(r('Total') + br + r('=='))) });
+    const tree = gfmParse(out.markdown);
+    expect(tree.children.map((c) => c.type)).toEqual(['paragraph', 'paragraph']);
+    expect(toString(tree.children[0]!)).toBe('Regards--Sam');
+    expect(toString(tree.children[1]!)).toBe('Total==');
+  });
+
   it('keeps text in bidirectional wrappers', () => {
     const out = docxToMarkdown({ document: doc(p(r('A ') + `<w:dir w:val="rtl">${r('שלום')}</w:dir>` + r(' B ') + `<w:bdo w:val="rtl">${r('عالم')}</w:bdo>`)) });
     expect(out.markdown).toBe('A שלום B عالم\n');

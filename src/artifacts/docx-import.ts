@@ -655,7 +655,7 @@ function startSafe(text: string): string {
       const l = line.replace(/^[ \t]+/, '');
       const num = /^(\d{1,9})([.)])(?=\s|$)/.exec(l);
       if (num) return `${num[1]}\\${l.slice(num[1]!.length)}`;
-      return /^(?:#{1,6}(?:\s|$)|[-+](?:\s|$)|>|={3,}\s*$|-{3,}\s*$)/.test(l) ? `\\${l}` : l;
+      return /^(?:#{1,6}(?:\s|$)|[-+](?:\s|$)|>|=+\s*$|-+\s*$)/.test(l) ? `\\${l}` : l;
     })
     .join('\n');
 }
