@@ -691,6 +691,23 @@ function chosen(alt: XmlElement): XmlElement | undefined {
   return kids(alt, 'Choice').find((ch) => kid(ch, 'drawing')) ?? kid(alt, 'Fallback');
 }
 
+/** The relationship ids of the pictures a document shows, leaving out tracked deletions. */
+function usedPictures(root: XmlElement | null): Set<string> {
+  const out = new Set<string>();
+  const stack: XmlElement[] = root ? [root] : [];
+  while (stack.length) {
+    const e = stack.pop()!;
+    const n = local(e.name);
+    if (n === 'del' || n === 'moveFrom') continue;
+    if (n === 'blip') {
+      const id = attr(e, 'embed');
+      if (id) out.add(id);
+    }
+    pushReversed(stack, kids(e));
+  }
+  return out;
+}
+
 /** Descendants named `name` that aren't inside an element named `skip` (or another match). */
 function outside(el: XmlElement, name: string, skip: string): XmlElement[] {
   const out: XmlElement[] = [];
@@ -814,8 +831,15 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   const media = new Map<string, Uint8Array>();
   const tried = new Set<string>();
   let unpacked = 0;
-  // A relationship no picture uses is skipped, so it can't spend the budget.
-  const used = new Set([...document.matchAll(/:embed="([^"]*)"/g)].map((m) => m[1]));
+  // A relationship no live picture uses (none at all, or only a deleted one) is skipped, so it
+  // can't spend the budget.
+  let used: Set<string>;
+  try {
+    used = usedPictures(parseXml(document));
+  } catch (e) {
+    if (e instanceof RangeError) throw new Error(TOO_DEEP, { cause: e });
+    throw e;
+  }
   for (const [id, { target, external }] of readRels(rels)) {
     if (external || !used.has(id) || unpacked >= MEDIA_LIMIT) continue;
     const path = partPath(target);
