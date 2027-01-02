@@ -369,6 +369,43 @@ describe('opening a Word file', () => {
     expect(out).toBe('x\n\n'.repeat(n) + 'y\n\n'.repeat(n - 1) + 'y\n');
   });
 
+  it('keeps the fragment Word stores apart from a link', () => {
+    const rels = `<Relationships xmlns="x"><Relationship Id="l1" Target="https://example.test/guide" TargetMode="External"/><Relationship Id="l2" Target="https://example.test/a#kept" TargetMode="External"/></Relationships>`;
+    const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+    const out = md(
+      p(`<w:hyperlink r:id="l1" w:anchor="install">${r('one')}</w:hyperlink>${r(' ')}<w:hyperlink r:id="l2" w:anchor="other">${r('two')}</w:hyperlink>`) +
+        p(`<w:fldSimple w:instr=' HYPERLINK "https://example.test/s" \\l "part" '>${r('three')}</w:fldSimple>`) +
+        p(`${fc('begin')}<w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.test/c" \\l "end" </w:instrText></w:r>${fc('separate')}${r('four')}${fc('end')}`),
+      { rels },
+    );
+    expect(out).toBe(
+      '[one](https://example.test/guide#install) [two](https://example.test/a#kept)\n\n[three](https://example.test/s#part)\n\n[four](https://example.test/c#end)\n',
+    );
+  });
+
+  it('reads paragraphs and tables moved with tracked changes at their new place', () => {
+    const out = md(`<w:moveFrom w:id="1" w:author="a">${p(r('old place'))}</w:moveFrom>${p(r('before'))}<w:moveTo w:id="2" w:author="a">${p(r('moved'))}<w:tbl><w:tr><w:tc>${p(r('T'))}</w:tc></w:tr></w:tbl></w:moveTo>`);
+    expect(out).toBe('before\n\nmoved\n\n| T |\n| --- |\n');
+  });
+
+  it('drops many line breaks before text in linear time', () => {
+    const br = '<w:r><w:br/></w:r>';
+    const started = performance.now();
+    const out = md(p(br.repeat(80_000) + r('text') + br.repeat(80_000)));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(out).toBe('text\n');
+  });
+
+  it("takes a picture's description from its own drawing, not a text box inside it", () => {
+    // The box holds a text-box shape of its own, with its own description and no picture.
+    const inner = `<w:r><w:drawing><wp:anchor xmlns:wp="wp"><wp:docPr descr="inner"/><wps:txbx xmlns:wps="wps"><w:txbxContent>${p(r('deep'))}</w:txbxContent></wps:txbx></wp:anchor></w:drawing></w:r>`;
+    const out = docxToMarkdown({
+      document: doc(p(`<w:r><w:drawing><wp:anchor xmlns:wp="wp"><a:blip xmlns:a="a" r:embed="none"/><wps:txbx xmlns:wps="wps"><w:txbxContent>${p(r('box') + inner)}</w:txbxContent></wps:txbx></wp:anchor></w:drawing></w:r>`)),
+    });
+    expect(out.markdown).toBe('box\n\ndeep\n');
+    expect(out.droppedImages).toBe(1);
+  });
+
   it('keeps a text box apart from a link field open around it', () => {
     const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
     const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;

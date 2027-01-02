@@ -8,7 +8,7 @@
  */
 import JSZip from 'jszip';
 import { MAX_CONTENT } from './store';
-import { attr, descendants, kid, kids, local, parseXml, type XmlElement } from './xml';
+import { attr, kid, kids, local, parseXml, type XmlElement } from './xml';
 
 /** A Word file's parts, as text, and its pictures by path inside the zip. */
 export interface DocxSource {
@@ -275,7 +275,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   const imageCache = new Map<string, string | null>();
 
   const picture = (drawing: XmlElement): string => {
-    const docPr = descendants(drawing, 'docPr')[0];
+    const docPr = outside(drawing, 'docPr', 'txbxContent')[0];
     const alt = (attr(docPr, 'descr') || attr(docPr, 'title') || '').replace(/\s+/g, ' ').trim();
     // A picture inside a text box is the box's, read with its content, not this drawing's.
     const blip = outside(drawing, 'blip', 'txbxContent')[0];
@@ -319,11 +319,13 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         if (name === 'r') run(c, href);
         else if (name === 'hyperlink') {
           const rel = rels.get(attr(c, 'id') ?? '');
-          const target = rel?.external && SAFE_LINK.test(rel.target.trim()) ? rel.target.trim() : null;
+          // Word may keep the part after `#` apart, as the link's anchor.
+          const anchor = attr(c, 'anchor');
+          const full = rel?.external ? rel.target.trim() + (anchor && !rel.target.includes('#') ? `#${anchor}` : '') : '';
+          const target = full && SAFE_LINK.test(full) ? full : null;
           walk(c, target);
         } else if (name === 'fldSimple') {
-          const m = /HYPERLINK\s+"([^"]+)"/.exec(attr(c, 'instr') ?? '');
-          walk(c, m && SAFE_LINK.test(m[1]!) ? m[1]! : href);
+          walk(c, fieldLink(attr(c, 'instr') ?? '') ?? href);
         } else if (name === 'ins' || name === 'smartTag' || name === 'customXml' || name === 'sdtContent' || name === 'sdt' || name === 'moveTo' || name === 'dir' || name === 'bdo') walk(c, href);
         else if (name === 'oMathPara') walk(c, href);
         else if (name === 'oMath') {
@@ -387,8 +389,8 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
           } else if (type === 'separate' && top?.reading) {
             top.reading = false;
             open.reading--;
-            const m = /HYPERLINK\s+"([^"]+)"/.exec(top.instr);
-            if (m && SAFE_LINK.test(m[1]!)) top.href = m[1]!;
+            const link = fieldLink(top.instr);
+            if (link) top.href = link;
           } else if (type === 'end' && top) {
             fields.pop();
             if (top.reading) open.reading--;
@@ -425,10 +427,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
   const paragraphSegs = (p: XmlElement, c: Style[], open?: OpenFields): Seg[] => segments(p, false, false, !!inherit(c, 'mono'), open);
   /** The fields left open in the story being read (the body, or a text box). A table cell's paragraphs don't share it. */
   let story = newFields();
-  const segsText = (segs: Seg[], cell = false): string =>
-    writeSegs(segs, cell)
-      .replace(/(?:\\\n)+$/, '')
-      .replace(/^(?:\\\n)+/, '');
+  const segsText = (segs: Seg[], cell = false): string => trimBreaks(writeSegs(segs, cell));
 
   /** Numbering counters, per list and level: a level restarts when a shallower item comes. */
   const counters = new Map<string, number[]>();
@@ -569,7 +568,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
       if (name === 'p') paragraph(c);
       else if (name === 'tbl') blocks.push({ kind: 'table', rows: tableRows(c) });
       else if (name === 'sdt') walkBody(kid(c, 'sdtContent'));
-      else if (name === 'customXml' || name === 'ins') walkBody(c);
+      else if (name === 'customXml' || name === 'ins' || name === 'moveTo') walkBody(c);
     }
   };
   walkBody(body);
@@ -725,6 +724,24 @@ function runChildren(el: XmlElement | undefined): XmlElement[] {
  */
 function pushReversed(stack: XmlElement[], children: XmlElement[]): void {
   for (let k = children.length - 1; k >= 0; k--) stack.push(children[k]!);
+}
+
+/** A HYPERLINK field's address, with the fragment its `\\l` switch names; null when it isn't a safe link. */
+function fieldLink(instr: string): string | null {
+  const m = /HYPERLINK\s+"([^"]+)"/.exec(instr);
+  if (!m) return null;
+  const fragment = /\\l\s+"([^"]+)"/.exec(instr)?.[1];
+  const url = m[1]! + (fragment && !m[1]!.includes('#') ? `#${fragment}` : '');
+  return SAFE_LINK.test(url) ? url : null;
+}
+
+/** Text without the line breaks (`\\` and a newline) at its start and end, in one pass each way. */
+function trimBreaks(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start + 1 < end && s[start] === '\\' && s[start + 1] === '\n') start += 2;
+  while (end - 2 >= start && s[end - 2] === '\\' && s[end - 1] === '\n') end -= 2;
+  return s.slice(start, end);
 }
 
 /** Complex fields open at a point in a story, innermost last, and how many still read their instructions. */
