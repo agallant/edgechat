@@ -348,6 +348,27 @@ describe('opening a Word file', () => {
     expect(out).toBe('| H |\n| --- |\n| [first](https://example.test) inner [second](https://example.test) |\n');
   });
 
+  it("stops a field's link at its end marker, even inside a run", () => {
+    const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+    const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;
+    const out = md(
+      p(fc('begin') + instr(' HYPERLINK "https://example.test" ') + fc('separate') + r('first')) +
+        p(`${r('second')}<w:r><w:fldChar w:fldCharType="end"/><w:t xml:space="preserve"> after</w:t></w:r>`),
+    );
+    expect(out).toBe('[first](https://example.test)\n\n[second](https://example.test) after\n');
+  });
+
+  it('leaves many fields open without slowing down each paragraph', () => {
+    const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+    const n = 40_000;
+    const opened = p(fc('begin') + '<w:r><w:instrText>PAGE</w:instrText></w:r>' + fc('separate') + r('x'));
+    const body = opened.repeat(n) + p(r('y')).repeat(n);
+    const started = performance.now();
+    const out = md(body);
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(out).toBe('x\n\n'.repeat(n) + 'y\n\n'.repeat(n - 1) + 'y\n');
+  });
+
   it('keeps a text box apart from a link field open around it', () => {
     const fc = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
     const instr = (t: string) => `<w:r><w:instrText xml:space="preserve">${t}</w:instrText></w:r>`;
@@ -429,6 +450,19 @@ describe('opening a Word file', () => {
     const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array' }));
     expect(got.title).toBe('Round trip');
     expect(got.content).toBe(source);
+  });
+
+  it('unpacks the picture a drawing shows when its alternate copies differ', async () => {
+    const zip = new JSZip();
+    const rels = `<Relationships xmlns="x"><Relationship Id="a" Target="media/a.png"/><Relationship Id="b" Target="media/b.png"/></Relationships>`;
+    zip.file('word/media/a.png', Uint8Array.from([1, 2, 3]));
+    zip.file('word/media/b.png', Uint8Array.from([4, 5, 6]));
+    const blip = (id: string) => `<wp:inline xmlns:wp="wp"><wp:docPr id="1" name="p" descr="${id}"/><a:blip xmlns:a="a" r:embed="${id}"/></wp:inline>`;
+    zip.file('word/document.xml', doc(p(`<w:r><w:drawing><mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="x">${blip('a')}</mc:Choice><mc:Fallback>${blip('b')}</mc:Fallback></mc:AlternateContent></w:drawing></w:r>`)));
+    zip.file('word/_rels/document.xml.rels', rels);
+    const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array' }));
+    expect(got.content).toBe('![a](data:image/png;base64,AQID)\n');
+    expect(got.droppedImages).toBe(0);
   });
 
   it('unpacks only the pictures the document uses', async () => {

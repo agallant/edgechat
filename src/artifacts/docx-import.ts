@@ -316,7 +316,7 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
     const walk = (el: XmlElement, href: string | null) => {
       for (const c of kids(el)) {
         const name = local(c.name);
-        if (name === 'r') run(c, href ?? fieldHref());
+        if (name === 'r') run(c, href);
         else if (name === 'hyperlink') {
           const rel = rels.get(attr(c, 'id') ?? '');
           const target = rel?.external && SAFE_LINK.test(rel.target.trim()) ? rel.target.trim() : null;
@@ -372,7 +372,9 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
         italic: toggle(kid(rPr, 'i')) ?? inherit(rc, 'italic') ?? baseItalic,
         strike: !!(toggle(kid(rPr, 'strike')) || toggle(kid(rPr, 'dstrike'))),
         code: font ? MONO.test(font) : (inherit(rc, 'mono') ?? baseMono),
-        href,
+        // The field's link is looked up as each piece is made: an end marker can share a run with
+        // the text after it.
+        href: href ?? fieldHref(),
       });
       for (const c of runChildren(r)) {
         const name = local(c.name);
@@ -387,7 +389,6 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
             open.reading--;
             const m = /HYPERLINK\s+"([^"]+)"/.exec(top.instr);
             if (m && SAFE_LINK.test(m[1]!)) top.href = m[1]!;
-            href = href ?? fieldHref();
           } else if (type === 'end' && top) {
             fields.pop();
             if (top.reading) open.reading--;
@@ -415,11 +416,8 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
     walk(p, null);
     // Instructions don't run on past their paragraph: a field whose instructions never ended
     // (with any field inside it) is dropped, so it can't hide the text after it.
-    const stuck = fields.findIndex((f) => f.reading);
-    if (stuck >= 0) {
-      fields.length = stuck;
-      open.reading = 0;
-    }
+    // Only those frames are popped: the finished ones below them aren't looked at again.
+    while (open.reading) if (fields.pop()!.reading) open.reading--;
     return out;
   };
 
@@ -753,9 +751,14 @@ function usedPictures(root: XmlElement | null): Set<string> {
       continue;
     }
     if ((n === 'tr' && kid(kid(e, 'trPr'), 'del')) || (n === 'tc' && kid(kid(e, 'tcPr'), 'cellDel'))) continue;
-    if (n === 'blip') {
-      const id = attr(e, 'embed');
+    if (n === 'drawing' || n === 'pict' || n === 'object') {
+      // The converter shows a drawing's first picture outside its text boxes (see picture), and
+      // no picture for the others; their text boxes are read as text, pictures and all.
+      const blip = n === 'drawing' ? outside(e, 'blip', 'txbxContent')[0] : undefined;
+      const id = blip && attr(blip, 'embed');
       if (id) out.add(id);
+      pushReversed(stack, outermost(e, 'txbxContent'));
+      continue;
     }
     pushReversed(stack, kids(e));
   }
