@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { canonicalDateFormat, dateFromText, formatDate, parseDateFormat, partsOf, serialOf, weekdayOf } from '../src/sheets/dates';
+import { canonicalDateFormat, dateFromText, formatDate, parseDateFormat, partsOf, serialOf, timeFromText, weekdayOf } from '../src/sheets/dates';
 import { autoFormat, display, evaluateGrid } from '../src/sheets/formula';
 import { padGrid, parseRef, type Grid } from '../src/sheets/grid';
 import { canonicalFormat } from '../src/sheets/numfmt';
-import { fromXlsx, toXlsx, unzip, valuesGrid } from '../src/sheets/xlsx';
+import { fromXlsx, toXlsx, unzip, valuesGrid, zip } from '../src/sheets/xlsx';
 
 /** Each cell's shown value, for cells given as { A1: '…' }. */
 function calc(cells: Record<string, string>): (ref: string) => string {
@@ -73,6 +73,55 @@ describe('dates as serial numbers', () => {
     expect(parseDateFormat('AM/PM')).toBeNull();
     expect(canonicalDateFormat('YYYY-MM-DD')).toBe('yyyy-mm-dd');
     expect(canonicalFormat('[$-409]d "de" mmmm')).toBe('d "de" mmmm');
+  });
+});
+
+describe('the edges of dates', () => {
+  it('keeps Excel’s 29 February 1900 as serial 60 both ways', () => {
+    expect(serialOf(1900, 2, 29)).toBe(60);
+    expect(serialOf(1900, 3, 0)).toBe(60);
+    expect(serialOf(1900, 2, 30)).toBe(61);
+    expect(dateFromText('1900-02-29')?.serial).toBe(60);
+    expect(one('=EDATE(60,0)')).toBe('60');
+    expect(one('=EOMONTH(40,0)')).toBe('60');
+    expect(one('=DATE(1900,2,29)')).toBe('60');
+  });
+
+  it('shows the day a serial is in, and its weekday, at the precision the format shows', () => {
+    const late = 46418 + 86399.6 / 86400;
+    expect(formatDate(late, 'yyyy-mm-dd')).toBe('2027-01-31');
+    expect(formatDate(late, 'dddd yyyy-mm-dd')).toBe('Sunday 2027-01-31');
+    expect(formatDate(late, 'dddd yyyy-mm-dd h:mm:ss')).toBe('Monday 2027-02-01 0:00:00');
+    expect(formatDate(late, 'dddd h:mm')).toBe('Monday 0:00');
+  });
+
+  it('counts a date minus a date as days, and a date plus days as a date', () => {
+    expect(autoFormat('=DATE(2027,1,1)-DATE(2026,1,1)')).toBeUndefined();
+    expect(autoFormat('=TODAY()-A1+7')).toBe('yyyy-mm-dd');
+    expect(autoFormat('=TODAY()-A1-DATE(2026,1,1)')).toBeUndefined();
+    expect(autoFormat('=(DATE(2027,1,1)-TODAY())*2')).toBeUndefined();
+    expect(autoFormat('=DATE(2027,1,1)-7')).toBe('yyyy-mm-dd');
+    expect(autoFormat('=7+DATE(2027,1,1)')).toBe('yyyy-mm-dd');
+    expect(autoFormat('=7-DATE(2027,1,1)')).toBeUndefined();
+  });
+
+  it('reads times typed as hours and minutes, and gives them back from a file of values', () => {
+    expect(timeFromText('14:30')).toEqual({ serial: 14.5 / 24, seconds: false });
+    expect(timeFromText('9:05:30')?.seconds).toBe(true);
+    expect(timeFromText('24:00')).toBeNull();
+    expect(one('=A1*24', { A1: '12:00' })).toBe('12');
+    expect(autoFormat('12:00:30')).toBe('h:mm:ss');
+    const csv = valuesGrid([['0.5']], undefined, { A1: 'h:mm' });
+    expect(csv).toEqual([['12:00:00']]);
+    expect(one('=A1+0', { A1: csv[0]![0]! })).toBe('0.5');
+  });
+
+  it('writes the fields a format shows, not letters escaped in it, to a file of values', () => {
+    expect(valuesGrid([['46418.5', '0.5']], undefined, { A1: 'yyyy-mm-dd \\h', B1: 'h:mm \\d' })).toEqual([['2027-01-31', '12:00:00']]);
+  });
+
+  it('gives TIME too large to count #NUM!', () => {
+    expect(one('=TIME(1E+308,0,0)')).toBe('#NUM!');
   });
 });
 
@@ -205,6 +254,62 @@ describe('lookups', () => {
     expect(one('=INDEX(A1:B5,6,1)', table)).toBe('#REF!');
     expect(one('=INDEX(A1:B5,MATCH("cherry",A1:A5,0),2)', table)).toBe('4');
     expect(one('=INDEX(A1,1,1)', table)).toBe('apple');
+  });
+
+  it('passes on an error in place of a range, and finds a blank cell for a value left out', () => {
+    expect(one('=XLOOKUP(1,#REF!,B1,"none")', table)).toBe('#REF!');
+    expect(one('=XLOOKUP(1,A1,#REF!,"none")', table)).toBe('#REF!');
+    expect(one('=MATCH(1,#REF!,0)', table)).toBe('#REF!');
+    expect(one('=XLOOKUP("kiwi",A1:A5,B1:B5,"none")', table)).toBe('none');
+    expect(one('=XLOOKUP(,A1:A3,B1:B3)', { A1: 'one', A3: 'three', B1: 'x', B2: 'blank', B3: 'z' })).toBe('blank');
+  });
+
+  it('finds TRUE and FALSE in a sorted list', () => {
+    expect(one('=MATCH(TRUE,A1:A2)', { A1: 'FALSE', A2: 'TRUE' })).toBe('2');
+    expect(one('=MATCH(FALSE,A1:A2)', { A1: 'FALSE', A2: 'TRUE' })).toBe('1');
+  });
+
+  it('takes a result IF leaves out as 0', () => {
+    expect(one('=IF(TRUE,,5)')).toBe('0');
+    expect(one('=IF(FALSE,5,)')).toBe('0');
+    expect(one('=COUNT(IF(TRUE,,5))')).toBe('1');
+    expect(one('=IF(FALSE,5)')).toBe('FALSE');
+  });
+
+  it('names nested newer functions in Excel files, and keeps a sheet that starts like a prefix', async () => {
+    const grid = [['=CONCAT(CONCAT("a","b"),"c")', '=XLOOKUP(1,A2:A3,XLOOKUP(2,B2:B3,C2:C3))']];
+    const bytes = toXlsx(grid);
+    const sheet = new TextDecoder().decode((await unzip(bytes)).get('xl/worksheets/sheet1.xml'));
+    expect(sheet).toContain('<f>_xlfn.CONCAT(_xlfn.CONCAT(&quot;a&quot;,&quot;b&quot;),&quot;c&quot;)</f>');
+    expect(sheet).toContain('<f>_xlfn.XLOOKUP(1,A2:A3,_xlfn.XLOOKUP(2,B2:B3,C2:C3))</f>');
+    expect((await fromXlsx(bytes, { rows: 10, cols: 10 })).grid[0]).toEqual(grid[0]);
+    const enc = new TextEncoder();
+    const book = zip(
+      Object.entries({
+        'xl/workbook.xml': '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1"><f>_xlfn.Data!A1+_xlfn.DAYS(1,2)</f></c></row></sheetData></worksheet>',
+      }).map(([name, s]) => ({ name, data: enc.encode(s) })),
+    );
+    expect((await fromXlsx(book, { rows: 10, cols: 10 })).grid[0]).toEqual(['=_xlfn.Data!A1+DAYS(1,2)']);
+  });
+
+  it('moves dates from a workbook that counts from 1904 onto the 1900 count, times alone as they are', async () => {
+    const enc = new TextEncoder();
+    const bookOf = (pr: string) =>
+      zip(
+        Object.entries({
+          'xl/workbook.xml': `<workbook>${pr}<sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+          'xl/_rels/workbook.xml.rels':
+            '<Relationships><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://x/relationships/styles" Target="styles.xml"/></Relationships>',
+          'xl/styles.xml':
+            '<styleSheet><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/><numFmt numFmtId="165" formatCode="h:mm"/></numFmts><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+          'xl/worksheets/sheet1.xml':
+            '<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>44956</v></c><c r="B1" s="2"><v>0.5</v></c><c r="C1"><v>44956</v></c><c r="D1" s="1"><f>A1+1</f><v>44957</v></c></row></sheetData></worksheet>',
+        }).map(([name, s]) => ({ name, data: enc.encode(s) })),
+      );
+    expect((await fromXlsx(bookOf('<workbookPr date1904="1"/>'), { rows: 10, cols: 10 })).grid[0]).toEqual(['46418', '0.5', '44956', '=A1+1']);
+    expect((await fromXlsx(bookOf('<workbookPr date1904="false"/>'), { rows: 10, cols: 10 })).grid[0]).toEqual(['44956', '0.5', '44956', '=A1+1']);
   });
 
   it('names newer functions in Excel files the way Excel needs, and reads them back plain', async () => {

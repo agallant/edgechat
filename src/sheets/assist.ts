@@ -6,9 +6,10 @@
  */
 import type { ChatTurn } from '../llm/protocol';
 import { cleanExplanation } from '../notebook/assist';
-import { display, evaluateCells, evaluateSheet, formulaParts, functionNames, literal, type NamedGrid, type Value } from './formula';
+import { autoFormat, display, evaluateCells, evaluateSheet, formulaParts, functionNames, literal, type NamedGrid, type Value } from './formula';
 import { fillDown } from './fill';
 import { colName, MAX_COLS, MAX_ROWS, refName, trimGrid, type Grid } from './grid';
+import { formatNumberAs } from './numfmt';
 
 export interface SheetRequest {
   turns: ChatTurn[];
@@ -22,6 +23,8 @@ export interface SheetContext {
   active: number;
   c: number;
   r: number;
+  /** The cell's own number format, if it has one. */
+  format?: string;
 }
 
 /** A cell's text cut for a prompt: long text doesn't help the model read a table. */
@@ -124,7 +127,9 @@ export function explainRequest(ctx: SheetContext, promptChars: number, system = 
   const formula = (grid[ctx.r]?.[ctx.c] ?? '').trim();
   if (!formula.startsWith('=') || formula.length > room / 2) return null;
   const table = tableText(grid, ctx.c, ctx.r, Math.min(1500, room - formula.length), 4);
-  const value = display(evaluateSheet(ctx.pages, ctx.active)[ctx.r]?.[ctx.c] ?? null);
+  // What the grid shows: a date as a date, a number through its format.
+  const v = evaluateSheet(ctx.pages, ctx.active)[ctx.r]?.[ctx.c] ?? null;
+  const value = (typeof v === 'number' && formatNumberAs(v, ctx.format || autoFormat(formula))) || display(v);
   const user =
     (table ? `The sheet around the cell:\n<<<\n${table}\n>>>\n\n` : '') +
     `Cell ${refName(ctx.c, ctx.r)} has the formula:\n<<<\n${formula}\n>>>\n` +

@@ -5,7 +5,7 @@
  */
 import { autoFormat, CellError, display, evaluateBook, evaluateGrid, isErrorCode, literal, renameSheetRefs, type Value } from './formula';
 import { parseRef, refName, shiftFormula, trimGrid, type Grid } from './grid';
-import { formatDate, parseDateFormat } from './dates';
+import { dateFields, formatDate, parseDateFormat } from './dates';
 import { BUILTIN_FORMATS, canonicalFormat, xlsxFormatCode, type Formats } from './numfmt';
 
 // ---- Zip ----
@@ -182,7 +182,7 @@ const NEWER_FUNCTIONS: Record<string, string> = {
   UNIQUE: '_xlfn.UNIQUE',
   XLOOKUP: '_xlfn.XLOOKUP',
 };
-const NEWER_CALL = new RegExp(`(^|[^A-Za-z0-9_.$])(${Object.keys(NEWER_FUNCTIONS).join('|')})(\\s*\\()`, 'gi');
+const NEWER_CALL = new RegExp(`(^|[^A-Za-z0-9_.$])(${Object.keys(NEWER_FUNCTIONS).join('|')})(?=\\s*\\()`, 'gi');
 
 /** A formula's text outside "text" and 'sheet names', changed by `f`; what's quoted is kept as it is. */
 function outsideQuotes(src: string, f: (part: string) => string): string {
@@ -205,13 +205,13 @@ function outsideQuotes(src: string, f: (part: string) => string): string {
 /** A formula as files store it: commas between arguments, whatever was typed, and newer functions prefixed. */
 function storedFormula(raw: string): string {
   return outsideQuotes(raw.slice(1), (part) =>
-    part.replace(/;/g, ',').replace(NEWER_CALL, (_, before: string, name: string, paren: string) => `${before}${NEWER_FUNCTIONS[name.toUpperCase()]}${paren}`),
+    part.replace(/;/g, ',').replace(NEWER_CALL, (_, before: string, name: string) => `${before}${NEWER_FUNCTIONS[name.toUpperCase()]}`),
   );
 }
 
 /** A formula as a file stores it, as the sheet reads it: without the prefixes on newer functions. */
 function readFormula(src: string): string {
-  return outsideQuotes(src, (part) => part.replace(/(^|[^A-Za-z0-9_.$])_xlfn\.(?:_xlws\.)?(?=[A-Za-z])/gi, '$1'));
+  return outsideQuotes(src, (part) => part.replace(/(^|[^A-Za-z0-9_.$])_xlfn\.(?:_xlws\.)?(?=[A-Za-z][A-Za-z0-9_.]*\s*\()/gi, '$1'));
 }
 
 function cellXml(ref: string, raw: string, v: Value, style = 0): string {
@@ -369,9 +369,8 @@ export function valuesGrid(grid: Grid, worked?: Value[][], formats?: Formats): G
 
 /** The year-first form of a date or time format, as a file of values writes it. */
 function fileDateFormat(code: string): string {
-  const time = /[hs]/i.test(code.replace(/"[^"]*"/g, ''));
-  const day = /[yd]/i.test(code.replace(/"[^"]*"/g, ''));
-  return [day ? 'yyyy-mm-dd' : '', time ? 'hh:mm:ss' : ''].filter(Boolean).join(' ') || 'yyyy-mm-dd';
+  const f = dateFields(code);
+  return [f?.date ? 'yyyy-mm-dd' : '', f?.time ? 'hh:mm:ss' : ''].filter(Boolean).join(' ') || 'yyyy-mm-dd';
 }
 
 // ---- Reading ----
@@ -533,6 +532,8 @@ export async function fromXlsxBook(
   const stylesPath = partPath((stylesRel && attr(stylesRel, 'Target')) ?? 'styles.xml');
   await load([...wanted.map((w) => w.path), stringsPath, stylesPath]);
   const cellFormats = styleFormats(text(stylesPath));
+  // A workbook can count its dates from 1904 (Excel for Mac once did); the sheet counts from 1900.
+  const from1904 = /<(?:[\w.-]+:)?workbookPr\b[^>]*\bdate1904\s*=\s*["'](?:1|true)["']/i.test(withoutComments(book));
   // An empty item may be written <si/>; it still takes its place in the list.
   const siRe = new RegExp(`${el('si')}\\b[^>]*?(?:/>|>([\\s\\S]*?)${close('si')})`, 'g');
   const shared = [...(text(stringsPath) ?? '').matchAll(siRe)].map((m) => runs(m[1] ?? ''));
@@ -544,7 +545,7 @@ export async function fromXlsxBook(
       unread++;
       continue;
     }
-    const read = readCells(part, shared, cellFormats, limits);
+    const read = readCells(part, shared, cellFormats, limits, from1904);
     cut ||= read.cut;
     sheets.push(read.formats ? { name: w.name, grid: read.grid, formats: read.formats } : { name: w.name, grid: read.grid });
   }
@@ -558,6 +559,7 @@ function readCells(
   shared: string[],
   cellFormats: (string | null)[],
   limits: { rows: number; cols: number },
+  from1904 = false,
 ): { grid: Grid; cut: boolean; formats?: Formats } {
   const formats: Formats = {};
   /** Shared formulas by their `si`: the first cell's formula and where that cell is. */
@@ -598,9 +600,13 @@ function readCells(
       cut = true;
       continue;
     }
+    const format = cellFormats[Number(attr(attrs, 's') ?? 0)];
+    // A date counted from 1904 is 1462 days later counted from 1900; a time alone stays as it is.
+    if (from1904 && format && !formula && (type === null || type === undefined || type === 'n') && raw !== '' && Number.isFinite(Number(raw)) && dateFields(format)?.date) {
+      raw = String(Number(raw) + 1462);
+    }
     while (grid.length <= p.r) grid.push([]);
     grid[p.r]![p.c] = raw;
-    const format = cellFormats[Number(attr(attrs, 's') ?? 0)];
     if (format) formats[refName(p.c, p.r)] = format;
   }
   const out = { grid: grid.map((row) => Array.from({ length: row.length }, (_, c) => row[c] ?? '')), cut };

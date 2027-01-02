@@ -58,6 +58,14 @@ describe('formula requests', () => {
     expect(req.turns[1]!.content).toContain('=B2*C2');
     expect(req.turns[1]!.content).toContain('It shows 10.');
   });
+
+  it('says what the cell shows through its format: a date as a date', () => {
+    const grid = [['=DATE(2027,1,31)', '=0.25']];
+    const date = explainRequest({ pages: [{ name: 'Sheet1', grid }], active: 0, c: 0, r: 0 }, 4000)!;
+    expect(date.turns[1]!.content).toContain('It shows 2027-01-31.');
+    const share = explainRequest({ pages: [{ name: 'Sheet1', grid }], active: 0, c: 1, r: 0, format: '0%' }, 4000)!;
+    expect(share.turns[1]!.content).toContain('It shows 25%.');
+  });
 });
 
 describe('reading a formula out of a reply', () => {

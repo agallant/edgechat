@@ -401,7 +401,7 @@ export function SheetView({ id }: { id: string }) {
       )}
       {draft === null && (
         <SheetHelp
-          context={() => ({ pages: pages.current.map((p, i) => (i === active ? { ...p, grid } : p)), active, c: at.c, r: at.r })}
+          context={() => ({ pages: pages.current.map((p, i) => (i === active ? { ...p, grid } : p)), active, c: at.c, r: at.r, format: formats?.[pickedRef] })}
           raw={raw}
           onAccept={(formula) => setCell(at.c, at.r, formula)}
         />

@@ -23,12 +23,16 @@ export function serialOf(y: number, m: number, d: number): number | null {
   // Years 0 to 1899 are taken as 1900 to 3799, as Excel does.
   const year = y < 1900 ? y + 1900 : y;
   if (year < 1900 || year > 9999) return null;
+  // The first of the month (months out of range rolled into years), then the days counted on from
+  // it in Excel's serials, so a day past February 1900's 28th is its 29 February, serial 60.
+  const months = year * 12 + (m - 1);
   const t = new Date(0);
-  t.setUTCFullYear(year, m - 1, d);
+  t.setUTCFullYear(Math.floor(months / 12), ((months % 12) + 12) % 12, 1);
   t.setUTCHours(0, 0, 0, 0);
-  let serial = Math.round((t.getTime() - EPOCH) / DAY);
+  let first = Math.round((t.getTime() - EPOCH) / DAY);
   // Before March 1900 Excel counts one day fewer (its 29 February 1900 doesn't exist here).
-  if (serial < 61) serial -= 1;
+  if (first < 61) first -= 1;
+  const serial = first + d - 1;
   return serial >= 0 && serial <= MAX_SERIAL ? serial : null;
 }
 
@@ -87,6 +91,17 @@ export function dateFromText(s: string): { serial: number; time: boolean } | nul
   return { serial: day + (h * 3600 + mi * 60 + sec) / 86_400, time: true };
 }
 
+const TIME_TEXT = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+
+/** Text that reads as a time of day (`14:05`, `9:30:15`), as the fraction of a day it is; null for anything else. */
+export function timeFromText(s: string): { serial: number; seconds: boolean } | null {
+  const m = TIME_TEXT.exec(s.trim());
+  if (!m) return null;
+  const [h, mi, sec] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+  if (h > 23 || mi > 59 || sec > 59) return null;
+  return { serial: (h * 3600 + mi * 60 + sec) / 86_400, seconds: m[3] !== undefined };
+}
+
 // ---- Date formats ----
 
 type Token = { t: 'y' | 'm' | 'd' | 'h' | 'min' | 's'; n: number } | { t: 'ampm'; lower: boolean; short: boolean } | { t: 'lit'; s: string };
@@ -142,6 +157,13 @@ export function parseDateFormat(code: string): Token[] | null {
   return fields.some(({ t }) => t.t !== 'ampm') ? out : null;
 }
 
+/** Whether a date format shows a calendar day (year, month or day) and whether it shows a time; null when it isn't one. */
+export function dateFields(code: string): { date: boolean; time: boolean } | null {
+  const tokens = parseDateFormat(code);
+  if (!tokens) return null;
+  return { date: tokens.some((t) => t.t === 'y' || t.t === 'm' || t.t === 'd'), time: tokens.some((t) => t.t === 'h' || t.t === 'min' || t.t === 's') };
+}
+
 const pad = (n: number, w: number) => String(n).padStart(w, '0');
 
 /** A serial through a date format code, or null when the number isn't a date or the code isn't a date format. */
@@ -152,7 +174,9 @@ export function formatDate(serial: number, code: string): string | null {
   // Seconds are rounded where they show, else minutes are (so 11:59:59.9 shows as 12:00 when seconds don't).
   const showsSeconds = tokens.some((t) => t.t === 's');
   const showsTime = tokens.some((t) => t.t === 'h' || t.t === 'min' || t.t === 's');
-  const rounded = showsTime && !showsSeconds ? Math.round(serial * 1440) / 1440 : serial;
+  // The serial at the precision shown, once, so the day, the weekday and the time all agree: a date
+  // alone never rounds a late hour into the next day.
+  const rounded = !Number.isFinite(serial) ? serial : !showsTime ? Math.floor(serial) : showsSeconds ? Math.round(serial * 86_400) / 86_400 : Math.round(serial * 1440) / 1440;
   const p = partsOf(rounded);
   if (!p) return null;
   const hours = Math.floor(p.secs / 3600);

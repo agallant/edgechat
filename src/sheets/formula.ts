@@ -4,7 +4,7 @@
  * Excel's: comparison, then `&`, then `+ -`, then `* /`, then `^`, then a leading minus, then `%`
  * (so `-2^2` is 4, as in Excel).
  */
-import { dateFromText, daysInMonth, MAX_SERIAL, nowSerial, partsOf, serialOf, weekdayOf } from './dates';
+import { dateFromText, daysInMonth, MAX_SERIAL, nowSerial, partsOf, serialOf, timeFromText, weekdayOf } from './dates';
 import { parseRef, refName, type Grid } from './grid';
 
 export class CellError {
@@ -293,6 +293,11 @@ function asValue(raw: string): Value {
     const d = dateFromText(s);
     if (d) return d.serial;
   }
+  // A time of day typed as hours and minutes is the fraction of a day it is.
+  if (/^\d{1,2}:/.test(s)) {
+    const t = timeFromText(s);
+    if (t) return t.serial;
+  }
   return raw;
 }
 
@@ -306,7 +311,9 @@ const autoFormats = new Map<string, string | undefined>();
 export function autoFormat(raw: string): string | undefined {
   if (!raw.startsWith('=')) {
     const d = /^\s*\d{4}[-/]/.test(raw) ? dateFromText(raw) : null;
-    return d ? (d.time ? 'yyyy-mm-dd h:mm' : 'yyyy-mm-dd') : undefined;
+    if (d) return d.time ? 'yyyy-mm-dd h:mm' : 'yyyy-mm-dd';
+    const t = /^\s*\d{1,2}:/.test(raw) ? timeFromText(raw) : null;
+    return t ? (t.seconds ? 'h:mm:ss' : 'h:mm') : undefined;
   }
   if (autoFormats.has(raw)) return autoFormats.get(raw);
   let node: Node | null;
@@ -315,12 +322,20 @@ export function autoFormat(raw: string): string | undefined {
   } catch {
     node = null;
   }
-  // A date plus or minus days is still a date.
-  while (node?.t === 'bin' && (node.op === '+' || node.op === '-')) node = node.a;
-  const code = node?.t !== 'call' ? undefined : node.name === 'NOW' ? 'yyyy-mm-dd h:mm' : DATE_FUNCTIONS.has(node.name) ? 'yyyy-mm-dd' : undefined;
+  const code = node ? dateFormatOf(node) : undefined;
   if (autoFormats.size > 2000) autoFormats.clear();
   autoFormats.set(raw, code);
   return code;
+}
+
+/** The date format a formula's result shows with: a date, or a date plus or minus days; a date minus a date is a count of days. */
+function dateFormatOf(node: Node): string | undefined {
+  if (node.t === 'call') return node.name === 'NOW' ? 'yyyy-mm-dd h:mm' : DATE_FUNCTIONS.has(node.name) ? 'yyyy-mm-dd' : undefined;
+  if (node.t !== 'bin' || (node.op !== '+' && node.op !== '-')) return undefined;
+  const a = dateFormatOf(node.a);
+  const b = dateFormatOf(node.b);
+  if (a && b) return undefined;
+  return a ?? (node.op === '+' ? b : undefined);
 }
 
 const isErr = (v: unknown): v is CellError => v instanceof CellError;
@@ -669,7 +684,8 @@ function shaped(a: Arg | undefined): { vs: Value[]; width: number; rows: number 
 }
 
 /** What a lookup compares: text case-blind, with `*`, `?` and `~` as wildcards when asked for. */
-function matcher(needle: Value, wildcard: boolean): (v: Value) => boolean {
+function matcher(needle: Value, wildcard: boolean, blank = false): (v: Value) => boolean {
+  if (blank && needle === null) return (v) => v === null || v === '';
   if (wildcard && typeof needle === 'string' && /[*?~]/.test(needle)) {
     const pattern = globPattern(needle);
     return (v) => typeof v === 'string' && globMatch(pattern, v.toLowerCase());
@@ -677,16 +693,17 @@ function matcher(needle: Value, wildcard: boolean): (v: Value) => boolean {
   return (v) => v !== null && (typeof v === 'number') === (typeof needle === 'number') && !isErr(v) && compare(v, needle) === 0;
 }
 
-const sameKind = (a: Value, b: Value) => (typeof a === 'number' && typeof b === 'number') || (typeof a === 'string' && typeof b === 'string');
+const sameKind = (a: Value, b: Value) =>
+  (typeof a === 'number' && typeof b === 'number') || (typeof a === 'string' && typeof b === 'string') || (typeof a === 'boolean' && typeof b === 'boolean');
 
 /**
  * Where `needle` is in a list, by XLOOKUP's rules: mode 0 exact, -1 exact or the next smaller,
  * 1 exact or the next larger, 2 with wildcards; searched first to last, or last to first with a
  * negative `search`. -1 when it isn't there.
  */
-function lookupIndex(list: Value[], needle: Value, mode: number, search: number): number {
+function lookupIndex(list: Value[], needle: Value, mode: number, search: number, blank = false): number {
   const order = search < 0 ? list.map((_, i) => list.length - 1 - i) : list.map((_, i) => i);
-  const exact = matcher(needle, mode === 2);
+  const exact = matcher(needle, mode === 2, blank);
   let best = -1;
   for (const i of order) {
     const v = list[i]!;
@@ -709,12 +726,16 @@ function xlookup(args: Arg[]): Value {
   if (isErr(mode)) return mode;
   if (isErr(search)) return search;
   if (![0, -1, 1, 2].includes(mode) || ![1, -1, 2, -2].includes(search)) return new CellError('#VALUE!');
+  // A range that is itself an error (#REF!) is that error, not a list it isn't found in.
+  if (isErr(lookIn)) return lookIn;
+  if (isErr(returnFrom)) return returnFrom;
   const look = shaped(lookIn);
   const ret = shaped(returnFrom);
   // The list searched is one row or one column; what comes back is the same cell of the other.
   if (look.width !== 1 && look.rows !== 1) return new CellError('#VALUE!');
   if (ret.vs.length !== look.vs.length || (look.width === 1 ? ret.width !== 1 : ret.rows !== 1)) return new CellError('#VALUE!');
-  const i = lookupIndex(look.vs, needle ?? null, mode, search);
+  // Left out, the value looked for is an empty cell, as in Excel.
+  const i = lookupIndex(look.vs, needle ?? null, mode, search, args[0] === null);
   if (i < 0) return notFound === undefined || notFound === null ? new CellError('#N/A') : Array.isArray(notFound) ? new CellError('#VALUE!') : notFound;
   return ret.vs[i] ?? null;
 }
@@ -726,6 +747,7 @@ function match(args: Arg[]): Value {
   if (isErr(needle)) return needle;
   const type = intArg(args[2], 1);
   if (isErr(type)) return type;
+  if (isErr(list)) return list;
   const l = shaped(list);
   if (l.width !== 1 && l.rows !== 1) return new CellError('#N/A');
   let hit = -1;
@@ -829,7 +851,7 @@ const FUNCTIONS: Record<string, { min: number; max: number; fn: (args: Arg[]) =>
     max: 3,
     fn: dateFn((h, m, s) => {
       const secs = h! * 3600 + m! * 60 + s!;
-      return secs < 0 ? new CellError('#NUM!') : (secs % 86_400) / 86_400;
+      return !Number.isFinite(secs) || secs < 0 ? new CellError('#NUM!') : (secs % 86_400) / 86_400;
     }, ['int', 'int', 'int']),
   },
   DATEVALUE: {
@@ -1430,8 +1452,10 @@ function evaluate(node: Node, cell: (c: number, r: number, sheet?: string) => Va
           // Only the branch taken is worked out, as in Excel: the other may divide by zero.
           const c = toBool(scalar(ev(n.args[0]!)));
           if (isErr(c)) return c;
-          if (c) return scalar(ev(n.args[1]!));
-          return n.args[2] ? scalar(ev(n.args[2])) : false;
+          // A result left out (=IF(A1,,5)) is 0, as in Excel.
+          const taken = c ? n.args[1]! : n.args[2];
+          if (!taken) return false;
+          return taken.t === 'miss' ? 0 : scalar(ev(taken));
         }
         if (n.name === 'VLOOKUP') return vlookup(n.args.map(ev));
         const f = FUNCTIONS[n.name];
