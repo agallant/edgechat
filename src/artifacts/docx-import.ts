@@ -340,8 +340,9 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
             else pushReversed(stack, kids(e));
           }
           const base = { raw: false, bold: baseBold, italic: false, strike: false, href: href ?? fieldHref };
-          // An equation whose every part was deleted is gone, like any other deleted text.
-          if (plain && !text.trim()) continue;
+          // An equation whose every part was deleted is gone, like any other deleted text, even if
+          // its (now empty) structure is still there.
+          if (!text.trim()) continue;
           if (plain) out.push({ ...base, text, code: true });
           else {
             droppedEquations++;

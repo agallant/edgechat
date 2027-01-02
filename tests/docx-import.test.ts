@@ -283,8 +283,9 @@ describe('opening a Word file', () => {
   });
 
   it('leaves out an equation that was wholly deleted', () => {
-    const out = docxToMarkdown({ document: doc(p(r('Before') + `<m:oMath xmlns:m="m"><w:del w:id="1" w:author="a"><m:r><m:t>x=1</m:t></m:r></w:del></m:oMath>` + r(' after.'))) });
-    expect(out.markdown).toBe('Before after.\n');
+    const out = docxToMarkdown({ document: doc(p(r('Before') + `<m:oMath xmlns:m="m"><w:del w:id="1" w:author="a"><m:r><m:t>x=1</m:t></m:r></w:del></m:oMath>` + r(' after'))
+      + p(r('And') + `<m:oMath xmlns:m="m"><m:f><m:num><w:del w:id="2" w:author="a"><m:r><m:t>a</m:t></m:r></w:del></m:num><m:den><w:del w:id="3" w:author="a"><m:r><m:t>b</m:t></m:r></w:del></m:den></m:f></m:oMath>` + r(' this.'))) });
+    expect(out.markdown).toBe('Before after\n\nAnd this.\n');
     expect(out.droppedEquations).toBe(0);
   });
 
