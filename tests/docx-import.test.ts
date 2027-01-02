@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { docxImport, docxToMarkdown, escapeMarkdown, IMAGE_BUDGET, readCapped, TooLong } from '../src/artifacts/docx-import';
+import { docxImport, docxToMarkdown, escapeMarkdown, IMAGE_BUDGET, MEDIA_LIMIT, readCapped, TooLong } from '../src/artifacts/docx-import';
 import type { Link, List, Paragraph, Root, Table } from 'mdast';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
@@ -282,6 +282,19 @@ describe('opening a Word file', () => {
     expect(out.droppedEquations).toBe(0);
   });
 
+  it('leaves out an equation that was wholly deleted', () => {
+    const out = docxToMarkdown({ document: doc(p(r('Before') + `<m:oMath xmlns:m="m"><w:del w:id="1" w:author="a"><m:r><m:t>x=1</m:t></m:r></w:del></m:oMath>` + r(' after.'))) });
+    expect(out.markdown).toBe('Before after.\n');
+    expect(out.droppedEquations).toBe(0);
+  });
+
+  it('leaves deleted rows out of a table in a cell', () => {
+    const row = (t: string, deleted = false) => `<w:tr>${deleted ? '<w:trPr><w:del w:id="1" w:author="a"/></w:trPr>' : ''}<w:tc>${p(r(t))}</w:tc></w:tr>`;
+    const inner = `<w:tbl>${row('KEPT')}${row('DELETED', true)}</w:tbl>`;
+    const out = docxToMarkdown({ document: doc(`<w:tbl>${row('H')}<w:tr><w:tc>${inner}</w:tc></w:tr></w:tbl>`) });
+    expect(out.markdown).toBe('| H |\n| --- |\n| KEPT |\n');
+  });
+
   it('keeps text in bidirectional wrappers', () => {
     const out = docxToMarkdown({ document: doc(p(r('A ') + `<w:dir w:val="rtl">${r('שלום')}</w:dir>` + r(' B ') + `<w:bdo w:val="rtl">${r('عالم')}</w:bdo>`)) });
     expect(out.markdown).toBe('A שלום B عالم\n');
@@ -319,6 +332,25 @@ describe('opening a Word file', () => {
     const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array' }));
     expect(got.title).toBe('Round trip');
     expect(got.content).toBe(source);
+  });
+
+  it('unpacks only the pictures the document uses', async () => {
+    const unused = Math.ceil(MEDIA_LIMIT / IMAGE_BUDGET);
+    const rel = (id: string, target: string) => `<Relationship Id="${id}" Target="${target}"/>`;
+    const zip = new JSZip();
+    const rels = [];
+    for (let i = 0; i < unused; i++) {
+      rels.push(rel(`u${i}`, `media/unused${i}.png`));
+      zip.file(`word/media/unused${i}.png`, new Uint8Array(IMAGE_BUDGET));
+    }
+    rels.push(rel('used', 'media/small.png'));
+    zip.file('word/media/small.png', Uint8Array.from([1, 2, 3]));
+    zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="x">${rels.join('')}</Relationships>`);
+    const pic = `<w:r><w:drawing><wp:inline xmlns:wp="wp"><wp:docPr id="1" name="p" descr="kept"/><a:blip xmlns:a="a" r:embed="used"/></wp:inline></w:drawing></w:r>`;
+    zip.file('word/document.xml', doc(p(pic)));
+    const got = await docxImport('x.docx', await zip.generateAsync({ type: 'uint8array' }));
+    expect(got.content).toBe('![kept](data:image/png;base64,AQID)\n');
+    expect(got.droppedImages).toBe(0);
   });
 
   it('takes the title from the file’s properties, else the first heading, else the file name', async () => {

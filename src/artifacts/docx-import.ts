@@ -340,7 +340,9 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
             else pushReversed(stack, kids(e));
           }
           const base = { raw: false, bold: baseBold, italic: false, strike: false, href: href ?? fieldHref };
-          if (plain && text.trim()) out.push({ ...base, text, code: true });
+          // An equation whose every part was deleted is gone, like any other deleted text.
+          if (plain && !text.trim()) continue;
+          if (plain) out.push({ ...base, text, code: true });
           else {
             droppedEquations++;
             out.push({ ...base, text: '[equation]', code: false });
@@ -488,6 +490,8 @@ export function docxToMarkdown(src: DocxSource): DocxMarkdown {
       const c = stack.pop()!;
       const name = local(c.name);
       if (name === 'AlternateContent') pushReversed(stack, kids(chosen(c)));
+      // A nested table's deleted rows are gone too, as in a top-level table.
+      else if (name === 'tr' && kid(kid(c, 'trPr'), 'del')) continue;
       else if (name === 'p') {
         const outer = pendingBoxes;
         pendingBoxes = [];
@@ -809,8 +813,10 @@ export async function docxImport(fileName: string, data: ArrayBuffer | Uint8Arra
   const media = new Map<string, Uint8Array>();
   const tried = new Set<string>();
   let unpacked = 0;
-  for (const { target, external } of readRels(rels).values()) {
-    if (external || unpacked >= MEDIA_LIMIT) continue;
+  // A relationship no picture uses is skipped, so it can't spend the budget.
+  const used = new Set([...document.matchAll(/:embed="([^"]*)"/g)].map((m) => m[1]));
+  for (const [id, { target, external }] of readRels(rels)) {
+    if (external || !used.has(id) || unpacked >= MEDIA_LIMIT) continue;
     const path = partPath(target);
     const f = zip.file(path);
     if (!f || tried.has(path) || !/\.(?:png|jpe?g|gif)$/i.test(path)) continue;
